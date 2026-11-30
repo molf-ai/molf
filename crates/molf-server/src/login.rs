@@ -1,4 +1,4 @@
-//! The daemon's environment (D208): the login shell's, never that of whoever
+//! The daemon's environment: the login shell's, never that of whoever
 //! started it. A daemon outlives the terminal it was started from, and every
 //! session it ever starts would carry that terminal's leftovers — the
 //! `VSCODE_IPC_HOOK_CLI` of a VS Code long closed, another emulator's
@@ -14,7 +14,7 @@
 //! Measured on the owner's zsh with home-manager: 139 ms, once per daemon.
 //!
 //! Windows has no login shell to ask: the environment a new logon would get
-//! is in the registry, and the daemon takes that one (D266) — as each of its
+//! is in the registry, and the daemon takes that one — as each of its
 //! sessions does again when it starts, so that what a person installs while
 //! the daemon runs is found.
 
@@ -30,7 +30,7 @@ use std::{
 #[cfg(unix)]
 use molf_platform::process::Group;
 
-/// The person's environment as the registry has it now (D266).
+/// The person's environment as the registry has it now.
 #[cfg(windows)]
 pub fn environment(_runtime: &Path, _wait: Duration) -> Option<BTreeMap<String, String>> {
     let env: BTreeMap<String, String> = molf_platform::system::logon_environment()
@@ -54,7 +54,7 @@ const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/s
 /// What belongs to one connection or one shell, not to a daemon that
 /// outlives them: an ssh connection's addresses (its agent comes through the
 /// proxy's link), the shell's depth and folder, a runtime directory another
-/// login may see differently (D207), and what this lookup itself set.
+/// login may see differently, and what this lookup itself set.
 #[cfg(unix)]
 fn dropped(name: &str) -> bool {
     name.starts_with("SSH_")
@@ -63,7 +63,7 @@ fn dropped(name: &str) -> bool {
 
 /// The environment this daemon runs with and hands its sessions; `None`
 /// when the shell gave none, and the daemon keeps its own.
-/// `runtime` is where the answer is written: private to the user (D207).
+/// `runtime` is where the answer is written: private to the user.
 /// `wait` is how long each try may take (`Timing::login_shell`).
 #[cfg(unix)]
 pub fn environment(runtime: &Path, wait: Duration) -> Option<BTreeMap<String, String>> {

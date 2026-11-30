@@ -1,8 +1,8 @@
 //! Dictation: what turns a press of the key into text in the terminal, apart
-//! from the window itself (V1–V5 in `docs/spec/voice.md`).
+//! from the window itself.
 //!
-//! Three parts, each testable on its own, split between the two processes
-//! (D101): the recorder — the default microphone, open until it is told to
+//! Three parts, each testable on its own, split between the two processes:
+//! the recorder — the default microphone, open until it is told to
 //! stop (`record`, behind the `microphone` feature: it links the audio
 //! stack) — and the WAV the recording becomes (`wav`) are the window's,
 //! where the microphone is; the one request to the speech

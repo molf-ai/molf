@@ -1,5 +1,5 @@
 //! The pictures of a session as PNG, for the clients that are not on the
-//! daemon's machine (D363): made once a picture, whoever asks and however
+//! daemon's machine: made once a picture, whoever asks and however
 //! many, and kept while the screen still has the picture.
 //!
 //! A client here is sent the engine's own bytes and none of this is used.

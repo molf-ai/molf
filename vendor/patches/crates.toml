@@ -1,4 +1,4 @@
-# crates.io crates molf builds with patches of its own (D271). Each table pins
+# crates.io crates molf builds with patches of its own. Each table pins
 # the version the patches are cut against and the checksum of its `.crate` —
 # the one Cargo.lock carried before `[patch.crates-io]` replaced the entry. The
 # patches are vendor/patches/<name>/*.patch, applied in name order with

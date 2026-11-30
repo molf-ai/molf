@@ -1,4 +1,4 @@
-//! Files into a session (D315): dropped, pasted, chosen — the path of a
+//! Files into a session: dropped, pasted, chosen — the path of a
 //! file here into a session here, a copy and its path into a session on
 //! another host.
 
@@ -44,7 +44,7 @@ fn devbox_session(cx: &mut TestAppContext) -> (Daemon, AnyWindowHandle) {
     (Others::get(cx, "devbox"), window)
 }
 
-/// T5a: a file dropped on a session of this machine is there already
+/// A file dropped on a session of this machine is there already
 /// — its path goes in, quoted as a shell needs, and nothing is copied.
 #[gpui_kit::test]
 fn a_file_dropped_here_pastes_its_path(cx: &mut TestAppContext) {
@@ -60,7 +60,7 @@ fn a_file_dropped_here_pastes_its_path(cx: &mut TestAppContext) {
     assert_eq!(files_begun(&daemon), Vec::<String>::new(), "nothing copied");
 }
 
-/// T5a: on a session of devbox the file goes there and the
+/// On a session of devbox the file goes there and the
 /// path devbox answered goes in; a folder stays here, said why.
 #[gpui_kit::test]
 fn a_file_dropped_on_another_host_goes_there(cx: &mut TestAppContext) {
@@ -88,7 +88,7 @@ fn a_file_dropped_on_another_host_goes_there(cx: &mut TestAppContext) {
     assert_eq!(said, ["Folders can't be sent to devbox."]);
 }
 
-/// D343: files held over a session of devbox tint the panel — no
+/// Files held over a session of devbox tint the panel — no
 /// frame, no words, the same as here; let go elsewhere, the tint is gone.
 #[gpui_kit::test]
 fn files_held_over_a_session_tint_its_panel(cx: &mut TestAppContext) {
@@ -108,7 +108,7 @@ fn files_held_over_a_session_tint_its_panel(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("drop-hint").is_none(), "gone with the files");
 }
 
-/// T5a: a picture in the clipboard goes to the session's computer as a
+/// A picture in the clipboard goes to the session's computer as a
 /// file — this one's too, where it has no file yet — and its path goes in.
 /// Text in the clipboard is pasted as text, as ever.
 #[gpui_kit::test]
@@ -131,7 +131,7 @@ fn a_pasted_picture_goes_in_as_a_file(cx: &mut TestAppContext) {
     assert_eq!(files_begun(&daemon).len(), 1, "text is no file");
 }
 
-/// T5a, D341: files copied in a file manager come with their names as text
+/// Files copied in a file manager come with their names as text
 /// beside them (Finder, Nautilus); the files win, and go to devbox.
 #[gpui_kit::test]
 fn copied_files_go_as_files_not_as_their_names(cx: &mut TestAppContext) {
@@ -150,7 +150,7 @@ fn copied_files_go_as_files_not_as_their_names(cx: &mut TestAppContext) {
 
 /// A file that takes its time is an Activity entry after half a second,
 /// with how far it got, and its Stop stops it: deleted over there, nothing
-/// pasted (D343).
+/// pasted.
 #[gpui_kit::test]
 fn a_slow_file_is_an_entry_and_stops_on_stop(cx: &mut TestAppContext) {
     let (devbox, window) = devbox_session(cx);
@@ -176,7 +176,7 @@ fn a_slow_file_is_an_entry_and_stops_on_stop(cx: &mut TestAppContext) {
     assert_eq!(pasted(cx, session), Vec::<String>::new());
 }
 
-/// A file that does not arrive is a failure the person caused (D343): a
+/// A file that does not arrive is a failure the person caused: a
 /// toast that says so, kept in Activity with Retry; Retry sends the whole
 /// batch again, and its paths go in once it arrives.
 #[gpui_kit::test]

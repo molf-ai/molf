@@ -1,4 +1,4 @@
-//! Conditions in the window (D157, D330, D342): the Activity button and its
+//! Conditions in the window: the Activity button and its
 //! list with the buttons, a setting's line and the marks in the settings
 //! window's sidebar — all from one list.
 
@@ -127,7 +127,7 @@ fn a_settings_row_says_its_condition(cx: &mut TestAppContext) {
 
 /// Open file of another host's `daemon.json` opens that host's file — the
 /// path its daemon's hello named — in an editor there, in a terminal of
-/// that host (C5).
+/// that host.
 #[gpui_kit::test]
 fn open_file_of_another_hosts_file_starts_its_editor_there(cx: &mut TestAppContext) {
     let (devbox, window, local) = with_devbox_beside(cx);

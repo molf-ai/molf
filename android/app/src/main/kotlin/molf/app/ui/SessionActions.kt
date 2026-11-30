@@ -38,14 +38,14 @@ import androidx.compose.ui.unit.dp
 import molf.app.R
 import molf.core.SessionRow
 
-/// What a session's ⋮ does (D149). The same menu drops from a row of
+/// What a session's ⋮ does. The same menu drops from a row of
 /// the list and from the terminal's bar; order is not in it — a row is
 /// moved by holding it.
 class SessionMenu(
     val onRename: (SessionRow) -> Unit,
     val onResetName: (SessionRow) -> Unit,
     val onStop: (SessionRow) -> Unit,
-    /// Send a file (D315, D338): only in the terminal's bar, where the
+    /// Send a file: only in the terminal's bar, where the
     /// session is the one in front — rare enough for ⋮, not a button.
     val onSendFile: ((SessionRow) -> Unit)? = null,
 )
@@ -96,7 +96,7 @@ private fun Action(label: String, tag: String, color: Color = Ayu.text, onClick:
 }
 
 /// The name of the person's for a session; empty puts the automatic one
-/// back (P10). A dialog is a window of its own: its tags are exposed
+/// back. A dialog is a window of its own: its tags are exposed
 /// here again for the live layer.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -131,7 +131,7 @@ fun RenameDialog(session: SessionRow, onDismiss: () -> Unit, onRename: (String?)
 }
 
 /// The question before ending a session with `program` running in it, as
-/// the window asks it (S2, D302 — the daemon decides whether to ask).
+/// the window asks it (the daemon decides whether to ask).
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun StopDialog(session: SessionRow, program: String, onDismiss: () -> Unit, onStop: () -> Unit) {

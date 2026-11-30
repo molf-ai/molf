@@ -67,9 +67,8 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/// Layer 2 (spec/mobile.md, "Окружение и слои проверок"): every screen of
-/// the mockup, drawn on the JVM and compared with the reference image in
-/// `screenshots/`.
+/// Layer 2 of the checks: every screen of the mockup, drawn on the JVM
+/// and compared with the reference image in `screenshots/`.
 /// The screens take their state as values, so no daemon is needed here.
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -82,7 +81,7 @@ class ScreensTest {
         molf.app.ui.TerminalView.magnifying = false
     }
 
-    /// How a host stands, as the core says it (D254, D260): the screens
+    /// How a host stands, as the core says it: the screens
     /// only draw it.
     private val connected = HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null)
     private val away = HostStatus(HostKind.NOT_CONNECTED, HostReason.AWAY, HostAction.TRY_AGAIN)
@@ -131,7 +130,7 @@ class ScreensTest {
         SessionRow(5u, 1u, "~", "/home/me", running = true, agent = null, mark = null),
     )
     /// The rows a host shows before its daemon's: daemon.jsonc's, from
-    /// the core (MB6).
+    /// the core.
     private val defaultKeys = defaultExtraKeys()
     private val noMenu = SessionMenu(onRename = {}, onResetName = {}, onStop = {})
 
@@ -157,7 +156,7 @@ class ScreensTest {
     }
 
     /// Nothing paired: what the phone is for and how to pair, the camera
-    /// only behind a button (D149).
+    /// only behind a button.
     @Test
     fun connect() {
         compose.setContent { Home(hosts = emptyList()) }
@@ -167,7 +166,7 @@ class ScreensTest {
     }
 
     /// One host: its name and address in the bar, its sessions; the
-    /// name is the switch (D150).
+    /// name is the switch.
     @Test
     fun home() {
         compose.setContent { Home() }
@@ -177,7 +176,7 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/home.png")
     }
 
-    /// Out of reach past the first seconds (D342): the bar says the kind,
+    /// Out of reach past the first seconds: the bar says the kind,
     /// Not connected, not in the attention colour; the screen is the
     /// matter — why, Try now, and a way to another computer.
     @Test
@@ -195,7 +194,7 @@ class ScreensTest {
     }
 
     /// A lost link's first seconds: only "Connecting…" under the name, as
-    /// a messenger says it; the list stays, dimmed (D342).
+    /// a messenger says it; the list stays, dimmed.
     @Test
     fun homeConnecting() {
         compose.setContent { Home(hosts = listOf(workstation.copy(status = connecting))) }
@@ -204,8 +203,8 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/home-connecting.png")
     }
 
-    /// The host no longer lets this phone in (D250): Action needed, in
-    /// the attention colour; the screen says so, with Pair again (D342).
+    /// The host no longer lets this phone in: Action needed, in
+    /// the attention colour; the screen says so, with Pair again.
     @Test
     fun homeNotPaired() {
         val refused = workstation.copy(status = notPaired)
@@ -246,7 +245,7 @@ class ScreensTest {
     }
 
     /// The current one's ⋮ holds Forget and nothing of the phone's own
-    /// choices (D214).
+    /// choices.
     @Test
     fun homeHostsMore() {
         compose.setContent { Home(hosts = listOf(workstation.copy(voiceHost = true), laptop2), sheetUp = true) }
@@ -257,7 +256,7 @@ class ScreensTest {
         captureScreenRoboImage("screenshots/home-hosts-more.png")
     }
 
-    /// D214, D255: which host hears the phone is the phone's setting —
+    /// Which host hears the phone is the phone's setting —
     /// ⋮ in home's bar, Settings, Dictation, Runs on — while dictation is
     /// on in two hosts or more: said in words, chosen in a dialog of
     /// Automatic and the hosts.
@@ -285,7 +284,7 @@ class ScreensTest {
         org.junit.Assert.assertEquals(null, picked)
     }
 
-    /// D255: dictation on in one host — nothing to choose, no row; the
+    /// Dictation on in one host — nothing to choose, no row; the
     /// page says when there will be.
     @Test
     fun settingsWithOneHostThatHears() {
@@ -304,7 +303,7 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/settings-one.png")
     }
 
-    /// D258: a notice about a daemon in the window's words — with one
+    /// A notice about a daemon in the window's words — with one
     /// host it names none, with several it says whose.
     @Composable
     private fun DaemonNotices(daemonOn: String?) = MolfTheme {
@@ -332,7 +331,7 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/notice-daemon-two.png")
     }
 
-    /// D214, D246: the window's sentences under Runs on, as the core picks
+    /// The window's sentences under Runs on, as the core picks
     /// them — the chosen host out of reach is not "dictation off
     /// there".
     @Test
@@ -414,8 +413,7 @@ class ScreensTest {
         SessionRow(4u, 1u, "build", "/home/me/projects/molf", running = true, agent = null, mark = null),
     )
 
-    /// A tap opens; ⋮ drops the session's menu, the same items everywhere
-    /// (D149).
+    /// A tap opens; ⋮ drops the session's menu, the same items everywhere.
     @Test
     fun homeRowTapAndMenu() {
         val opened = mutableListOf<String>()
@@ -614,8 +612,8 @@ class ScreensTest {
         override fun copy(done: (String?) -> Unit) = done(null)
     }
 
-    /// T5 on the phone: a long press on the path asks the core for the word
-    /// at that cell of that absolute row; the selection is drawn over the
+    /// Selection on the phone: a long press on the path asks the core for the
+    /// word at that cell of that absolute row; the selection is drawn over the
     /// text, and a tap beside it ends it without the keyboard.
     @Test
     fun terminalSelected() {
@@ -647,7 +645,7 @@ class ScreensTest {
         assertEquals(listOf("word 12 95", "clear"), actions.asked)
     }
 
-    /// MB12: a tap is a finger that did not move, asked of the core by its
+    /// A tap is a finger that did not move, asked of the core by its
     /// cell; a swipe is never a tap. The keyboard has its key in the rows,
     /// and HOME, swiped up from ←, goes as the key.
     @Test
@@ -676,7 +674,7 @@ class ScreensTest {
         assertEquals(listOf("tap 5 3", "key HOME"), actions.asked)
     }
 
-    /// T8: a tap on a link opens it with the phone's own handler, and the
+    /// A tap on a link opens it with the phone's own handler, and the
     /// program, though it has the mouse, hears no click.
     @Test
     fun terminalTapOpensALink() {
@@ -693,7 +691,7 @@ class ScreensTest {
         assertEquals("https://example.com", started?.dataString)
     }
 
-    /// D365: a picture is a link to itself. A tap on one opens it — and the
+    /// A picture is a link to itself. A tap on one opens it — and the
     /// program, though it has the mouse, hears no click, nor does the
     /// keyboard come up; a link drawn over a picture is the link.
     @Test
@@ -740,7 +738,7 @@ class ScreensTest {
         }
     }
 
-    /// MB16: a picture opened to be looked at alone — on the theme's
+    /// A picture opened to be looked at alone — on the theme's
     /// ground, where the core laid it, with a bar along the bottom while a
     /// more detailed copy comes. The viewer says its size, a double tap
     /// and a drag go to the core, and the arrow closes it.
@@ -816,7 +814,7 @@ class ScreensTest {
         return bitmap
     }
 
-    /// MB15, T16: the pictures of a screen, where the core placed them and
+    /// The pictures of a screen, where the core placed them and
     /// in kitty's three layers. Top to bottom, on a screen scrolled half a
     /// row up — the pictures with the rows:
     /// - under the cells' backgrounds: the green row's own background
@@ -877,7 +875,7 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/terminal.png")
     }
 
-    /// V8: a host with voice off has no microphone key; the text line stays.
+    /// A host with voice off has no microphone key; the text line stays.
     @Test
     fun terminalWithoutVoice() {
         compose.setContent {
@@ -936,7 +934,7 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/pair-refused.png")
     }
 
-    // ------------------------------------------------------------ files (D315)
+    // ------------------------------------------------------------ files
 
     /// Story 7: the sheet lists the sessions it was handed, and a tap picks
     /// one; what was shared is named with its size.
@@ -954,7 +952,7 @@ class ScreensTest {
         assertEquals(listOf(2uL), picked)
     }
 
-    // ------------------------------------------------------------ activity (D342)
+    // ------------------------------------------------------------ activity
 
     private fun entry(
         seq: ULong,

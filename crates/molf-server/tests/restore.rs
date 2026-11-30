@@ -1,9 +1,9 @@
-//! Sessions that come back from disk (D327–D336, spec/daemon.md DM12–DM12e):
+//! Sessions that come back from disk:
 //! a daemon in this process stops — Shut down daemon, a logout's `SIGTERM`
 //! — and the next one on the same directories brings the sessions back with
 //! the same ids and names, their last output in the engine under a
 //! `Restored` mark, and a fresh shell. The output is sealed with the key in
-//! `sessions/key` beside it (D348).
+//! `sessions/key` beside it.
 
 mod common;
 
@@ -373,7 +373,7 @@ fn after_a_reboot_the_sessions_come_back_from_disk() {
 }
 
 /// A stop cut short by a crash leaves `stopping`, and the next daemon hangs
-/// up every holder it finds (DM18 item 5) — their records stay, so the
+/// up every holder it finds — their records stay, so the
 /// sessions come back from disk, once each.
 #[test]
 fn a_stop_cut_short_comes_back_from_disk_once() {

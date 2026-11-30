@@ -1,4 +1,4 @@
-//! What the settings window asks of the shell (C13): which host its
+//! What the settings window asks of the shell: which host its
 //! Daemon pages are about, that daemon's `daemon.json`, its restart.
 
 use gpui_kit::{AnyWindowHandle, Context, Entity};
@@ -48,7 +48,7 @@ impl Shell {
     }
 
     /// A settings page of a daemon that is not connected, in words that
-    /// name its host when there are several (D258).
+    /// name its host when there are several.
     pub fn daemon_away(&self, host: HostId) -> String {
         match self.daemon_named(host) {
             Some(name) => t!("settings-daemon-away-on", host = name.as_str()),
@@ -56,7 +56,7 @@ impl Shell {
         }
     }
 
-    /// What a host's daemon says is so (D330), as it said it.
+    /// What a host's daemon says is so, as it said it.
     #[cfg(test)]
     pub fn daemon_conditions_of(&self, host: HostId) -> &[molf_proto::Condition] {
         &self.link(host).conditions
@@ -102,14 +102,14 @@ impl Shell {
                 link.daemon_settings = Some(DaemonView { settings });
                 link.daemon_settings_revision += 1;
             }
-            // One build with the daemon (D99): a shape this side cannot read
+            // One build with the daemon: a shape this side cannot read
             // is a defect, said in the log rather than to the person.
             Err(error) => tracing::error!("daemon.json values unreadable: {error}"),
         }
         cx.notify();
     }
 
-    /// Changes of `daemon.json`, written by the daemon (C13). A refusal is
+    /// Changes of `daemon.json`, written by the daemon. A refusal is
     /// said; what is on screen follows the daemon's word either way.
     pub fn edit_daemon(&mut self, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
         let host = self.settings_host;

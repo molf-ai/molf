@@ -1,4 +1,4 @@
-//! The catalogue gate (D11): what `fl!` cannot check, this test does — for
+//! The catalogue gate: what `fl!` cannot check, this test does — for
 //! the window's catalogue and for `molf-server`'s, which is checked from
 //! here so that the gate stays one file.
 
@@ -75,7 +75,7 @@ fn rust_sources(dir: &Path, out: &mut Vec<String>) {
 }
 
 /// Keys the code shows: every literal handed to `t!`, however the call is
-/// wrapped across lines, plus the command labels the registry names (C10) —
+/// wrapped across lines, plus the command labels the registry names —
 /// those are shown by a key that is data, so the gate is the only thing that
 /// can vouch for them.
 fn keys_used(catalogue: &Catalogue) -> Vec<String> {
@@ -234,7 +234,7 @@ fn every_command_label_the_registry_names_has_a_message() {
 
 /// A translation may lag behind English (what is missing falls back, phrase by
 /// phrase), but it may not keep a message English no longer has, and it may
-/// not substitute other variables than English does (TS8).
+/// not substitute other variables than English does.
 #[test]
 fn translations_follow_the_english_catalogue() {
     for catalogue in Catalogue::ALL {

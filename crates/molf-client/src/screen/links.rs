@@ -1,4 +1,4 @@
-//! Links on a copy of the screen (T8): OSC 8 addresses the engine put into
+//! Links on a copy of the screen: OSC 8 addresses the engine put into
 //! the spans, and URLs recognised in the text itself. File paths and line
 //! numbers are not links in v1.
 //!

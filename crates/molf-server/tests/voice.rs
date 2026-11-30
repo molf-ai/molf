@@ -1,4 +1,4 @@
-//! `Transcribe` (V6, D101): the daemon holds the speech service, and says
+//! `Transcribe`: the daemon holds the speech service, and says
 //! why when it cannot ask it. The service itself is not called from here —
 //! the live layer does that with a key.
 
@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use molf_proto::*;
 
-/// Voice is off until `daemon.json` says otherwise (V8, D142), and off it
+/// Voice is off until `daemon.json` says otherwise, and off it
 /// answers `Disabled` before a key is looked for.
 fn with_voice() -> Daemon {
     let temp = common::temp_dir("molf-t");
@@ -48,7 +48,7 @@ fn a_recording_longer_than_one_request_carries_is_refused_at_once() {
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::TooLong));
 }
 
-/// A recording comes in pieces (D359), and the text is asked for once all
+/// A recording comes in pieces, and the text is asked for once all
 /// of them have: asked early, there is nothing to hear, and the recording
 /// is gone; nor is a recording a file.
 #[test]

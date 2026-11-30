@@ -154,13 +154,13 @@ impl App {
     /// The environment every `molf` of this test runs with. What the test
     /// adds — stand-in agents first on `PATH`, their gates, a key — goes
     /// where a person's own goes: into the login shell's environment, which
-    /// is the one the daemon gives its sessions (D208). The window gets it
+    /// is the one the daemon gives its sessions. The window gets it
     /// too, as it would from that shell.
     fn apply(&self, command: &mut Command) {
         self.env.apply(command);
         let mut exports: Vec<(String, String)> = self.options.env.clone();
         // Into every session through the login shell — the daemon asks it
-        // with a clean environment (D208): how a test finds what it left
+        // with a clean environment: how a test finds what it left
         // running (`procs::started_in`).
         exports.push((crate::procs::ROOT_VAR.into(), self.root.display().to_string()));
         if let Some(dir) = &self.options.path_prepend {
@@ -251,7 +251,7 @@ impl App {
     }
 
     /// Another `molf` with this test's directories and environment, run to
-    /// its end: the second start of A1.
+    /// its end: the second start of `molf`.
     pub fn run_molf(&self, args: &[&str]) -> Finished {
         let mut command = Command::new(&self.binary);
         command.args(self.dirs.as_args()).args(args);
@@ -280,7 +280,7 @@ impl App {
         procs::with_cmdline(|args| procs::is_daemon(args) && args.iter().any(|a| procs::mentions(a, &self.root)))
     }
 
-    /// The workers under those daemons (D308), found the same way.
+    /// The workers under those daemons, found the same way.
     pub fn workers(&self) -> Vec<u32> {
         procs::with_cmdline(|args| procs::is_worker(args) && args.iter().any(|a| procs::mentions(a, &self.root)))
     }
@@ -290,7 +290,7 @@ impl App {
         procs::with_cmdline(|args| procs::is_holder(args) && args.iter().any(|a| procs::mentions(a, &self.root)))
     }
 
-    /// The tray's processes (TR2): the daemon's children, found the same way.
+    /// The tray's processes: the daemon's children, found the same way.
     pub fn trays(&self) -> Vec<u32> {
         procs::with_cmdline(|args| {
             args.iter().any(|a| a == "--tray") && args.iter().any(|a| procs::mentions(a, &self.root))
@@ -316,7 +316,7 @@ impl App {
         self.x.windows_of(self.pid())
     }
 
-    /// The X window titled as layout window `number` is (W8): `molf` while it
+    /// The X window titled as layout window `number` is: `molf` while it
     /// is the only one, `molf — N` beside others.
     pub fn x_window(&self, number: u32) -> Win {
         wait_until(&format!("the X window of window {number}"), SOON, || {
@@ -385,7 +385,7 @@ impl App {
     }
 
     /// Waits until the written layout satisfies `test`. The window writes
-    /// within 300 ms of a change (ST6), so this is where a test sees one.
+    /// within 300 ms of a change, so this is where a test sees one.
     pub fn wait_layout(&self, what: &str, test: impl Fn(&Workspace) -> bool) -> Workspace {
         wait_until(what, SOON, || self.layout().filter(|layout| test(layout)))
     }
@@ -665,7 +665,7 @@ fn refuse_stale(binary: &Path) {
 }
 
 /// `/tmp` and short on purpose: the runtime directory holds the daemon's
-/// socket, and a unix socket path is capped near 108 bytes (A9).
+/// socket, and a unix socket path is capped near 108 bytes.
 const ROOT_PREFIX: &str = "/tmp/molf-live-";
 
 fn fresh_root() -> PathBuf {

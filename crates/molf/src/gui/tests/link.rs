@@ -1,9 +1,9 @@
 //! The link to this machine's daemon: seat, reconnect, the list in order with
-//! the answers, a daemon of another build (A4, PR7, DM13, DM20).
+//! the answers, a daemon of another build.
 
 use super::*;
 
-/// D105: a daemon stopped on purpose — from the tray or `molf --stop` — takes
+/// A daemon stopped on purpose — from the tray or `molf --stop` — takes
 /// every window with it.
 #[gpui_kit::test]
 fn a_daemon_stopped_on_purpose_closes_the_windows(cx: &mut TestAppContext) {
@@ -40,7 +40,7 @@ fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestApp
 }
 
 /// The daemon's conditions are a whole set each time: a later set replaces
-/// the earlier one, an empty one clears it (D330).
+/// the earlier one, an empty one clears it.
 #[gpui_kit::test]
 fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
@@ -105,7 +105,7 @@ fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
 }
 
 /// Another `molf` hands its request over between this process taking the
-/// seat and receiving the list (A4): the window is opened once the layout is
+/// seat and receiving the list: the window is opened once the layout is
 /// restored, and the daemon is told, which is what lets the other process
 /// leave. Found by the live layer, where `two_at_once` hung one run in five.
 #[gpui_kit::test]
@@ -157,7 +157,7 @@ fn a_program_that_ended_before_it_was_listed_gets_no_tab(cx: &mut TestAppContext
     assert_eq!(terminal_tabs(&model(cx), 0), 1);
 }
 
-/// DM13: a new daemon has none of the sessions the saved layout shows. The
+/// A new daemon has none of the sessions the saved layout shows. The
 /// window comes back where it was, with a fresh shell instead of nothing.
 #[gpui_kit::test]
 fn a_saved_layout_whose_sessions_are_all_gone_gets_a_fresh_shell(cx: &mut TestAppContext) {
@@ -178,7 +178,7 @@ fn a_saved_layout_whose_sessions_are_all_gone_gets_a_fresh_shell(cx: &mut TestAp
     assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::Spawn(_))));
 }
 
-/// DM13: a window that outlives its daemon finds none of its sessions at the
+/// A window that outlives its daemon finds none of its sessions at the
 /// new one, and gets a fresh shell rather than stand empty.
 #[gpui_kit::test]
 fn a_new_daemon_with_none_of_the_sessions_gives_the_window_a_shell(cx: &mut TestAppContext) {
@@ -197,7 +197,7 @@ fn a_new_daemon_with_none_of_the_sessions_gives_the_window_a_shell(cx: &mut Test
     assert!(!old.contains(&now[0]), "a new session");
 }
 
-/// D217: input refused because the program ended is said once per run of
+/// Input refused because the program ended is said once per run of
 /// the session, by its name and its host's; anything else refused
 /// without words of its own names the host.
 #[gpui_kit::test]
@@ -243,7 +243,7 @@ fn daemon_lines(cx: &mut TestAppContext, daemon: &Daemon) -> Vec<String> {
     })
 }
 
-/// D258: with one host a link about the daemon names none — "the
+/// With one host a link about the daemon names none — "the
 /// daemon" is the only one there is.
 #[gpui_kit::test]
 fn with_one_host_the_daemon_is_not_named(cx: &mut TestAppContext) {
@@ -260,7 +260,7 @@ fn with_one_host_the_daemon_is_not_named(cx: &mut TestAppContext) {
     );
 }
 
-/// D258: with two, every line about a daemon says whose — this machine's
+/// With two, every line about a daemon says whose — this machine's
 /// too, by the name it gives itself.
 #[gpui_kit::test]
 fn with_two_hosts_the_daemon_is_named(cx: &mut TestAppContext) {
@@ -284,7 +284,7 @@ fn with_two_hosts_the_daemon_is_named(cx: &mut TestAppContext) {
     assert_eq!(said, crate::t!("palette-disconnected-on", host = devbox.as_str()));
 }
 
-/// DM13–DM20: a window at a daemon of another build, when it did not
+/// A window at a daemon of another build, when it did not
 /// replace it, offers to reopen as that build, in the terminal's place and
 /// on the Activity button — and calls neither build newer.
 #[gpui_kit::test]
@@ -319,7 +319,7 @@ fn a_reopen_that_cannot_start_says_so_and_stays(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| shell.read(cx).quitting()), "the window stays");
 }
 
-/// D302, D336: Shut down daemon with nothing but shells at their prompts
+/// Shut down daemon with nothing but shells at their prompts
 /// ends everything without a question.
 #[gpui_kit::test]
 fn shut_down_daemon_without_programs_asks_nothing(cx: &mut TestAppContext) {
@@ -373,7 +373,7 @@ fn sessions_json(restore: bool, keep_output: bool) -> serde_json::Value {
     serde_json::json!({ "restore": restore, "keep_output": keep_output, "keep_output_lines": 2000 })
 }
 
-/// What the question promises comes back (D336), each case its own
+/// What the question promises comes back, each case its own
 /// sentence: the tabs and their output; with `sessions.keep_output:
 /// false` the tabs alone; with `sessions.restore: false` nothing.
 #[gpui_kit::test]
@@ -418,7 +418,7 @@ fn shut_down_daemon_is_not_offered_without_the_daemon(cx: &mut TestAppContext) {
     assert_eq!(unmet(cx), Some(away));
 }
 
-/// DM13–DM20: a daemon that says it restarts is not shown as gone for its
+/// A daemon that says it restarts is not shown as gone for its
 /// first seconds; the window does not quit, and reconnects.
 #[gpui_kit::test]
 fn a_restarting_daemon_is_not_news_for_its_first_seconds(cx: &mut TestAppContext) {

@@ -1,12 +1,12 @@
 //! "A daemon of my protocol, and a socket to it" — the one way every client
 //! on this machine gets there: the window, the commands of `molf-server`,
-//! and the proxy a window on another machine runs through `ssh` (DM1, D204).
+//! and the proxy a window on another machine runs through `ssh`.
 //!
 //! Whether a daemon runs and which protocol it speaks are read from its lock
 //! — held for its whole life, with its pid, build and the protocol's
-//! fingerprint written in it (D242, `molf_platform::running`) — because a
-//! daemon of another protocol must never be spoken to (D99, D204). One of
-//! another build with the same fingerprint is ours to speak to (D286): a
+//! fingerprint written in it (`molf_platform::running`) — because a
+//! daemon of another protocol must never be spoken to. One of
+//! another build with the same fingerprint is ours to speak to: a
 //! window of last week keeps working with today's daemon, and today's
 //! window with the daemon left running from last week. Only then is the
 //! socket connected, and the connection is kept and handed back: never one
@@ -43,18 +43,18 @@ const POLL: Duration = Duration::from_millis(10);
 /// the one before may have lost the race for the lock to a daemon that was
 /// just then leaving, and left with it. Only while the lock is free — a
 /// daemon that holds it is on its way, however slowly its login shell
-/// answers (D208), and a second start would only lose the race.
+/// answers, and a second start would only lose the race.
 const RESPAWN_AFTER: Duration = Duration::from_secs(2);
 
 /// Why there is no socket to a daemon of this protocol.
 #[derive(Debug)]
 pub enum NoDaemon {
-    /// A daemon of another protocol runs here (D204, D286) — always of
+    /// A daemon of another protocol runs here — always of
     /// another build too, hence the name: `build` is its own, as written
     /// beside its lock. It was not spoken to, and was left running;
-    /// replacing it would end nothing, its sessions live in holders (DM20).
+    /// replacing it would end nothing, its sessions live in holders.
     OtherBuild { build: String },
-    /// Nothing runs, and the caller asked not to start anything (PR16).
+    /// Nothing runs, and the caller asked not to start anything.
     NotRunning(io::Error),
     /// The daemon of another build was to be replaced and did not leave.
     NotStopped(io::Error),
@@ -84,8 +84,8 @@ impl std::fmt::Display for NoDaemon {
 
 impl std::error::Error for NoDaemon {}
 
-/// How long [`ensure`] waits for a daemon to answer. By default for ever
-/// (D66): a machine under load takes what it takes.
+/// How long [`ensure`] waits for a daemon to answer. By default for ever:
+/// a machine under load takes what it takes.
 #[derive(Default)]
 pub struct Wait {
     /// Set by someone else, it ends the wait: the person gave up, or
@@ -93,7 +93,7 @@ pub struct Wait {
     pub cancel: Option<Arc<AtomicBool>>,
     /// How long, all told, the lock may be seen free without a socket
     /// before the start is given up. A daemon on its way holds the lock
-    /// and is not counted against it, however slow its login shell (D208);
+    /// and is not counted against it, however slow its login shell;
     /// one that dies at start leaves the lock free, and without a bound is
     /// started again every two seconds for ever.
     pub give_up: Option<Duration>,
@@ -101,17 +101,17 @@ pub struct Wait {
 
 /// A socket to the daemon of `dirs` that speaks the protocol of
 /// fingerprint `wire` — [`molf_proto::WIRE`] outside tests — of whatever
-/// build (D286).
+/// build.
 ///
 /// A daemon of another protocol is named and left alone, unless `replace`:
 /// then it is replaced by ours, its sessions kept. `bring` is this build,
 /// given at the client's own start: a daemon of any other build is
-/// replaced by ours then, whatever protocol it speaks (DM20); a reconnect
+/// replaced by ours then, whatever protocol it speaks; a reconnect
 /// brings nothing, or two clients of two builds would replace each other
 /// in turn. Every replacement is a restart, never a stop: every build
-/// keeps its sessions in holders (D313). With `start` `None` nothing is
-/// started: a window must not bring back a daemon the person stopped
-/// (PR16), and a command that only looks must not leave one behind. `start` must return once the daemon is on its
+/// keeps its sessions in holders. With `start` `None` nothing is
+/// started: a window must not bring back a daemon the person stopped,
+/// and a command that only looks must not leave one behind. `start` must return once the daemon is on its
 /// way, not once it serves; it is called again when the lock stays free,
 /// and not at all while a daemon of this protocol holds the lock and has not
 /// bound its socket yet.
@@ -144,8 +144,8 @@ pub fn ensure(
                 return Err(NoDaemon::OtherBuild { build: other.clone() });
             }
         }
-        // A lock whose record is not whole is a daemon coming or going
-        // (D242): who would answer is not known, so nobody is asked yet.
+        // A lock whose record is not whole is a daemon coming or going:
+        // who would answer is not known, so nobody is asked yet.
         let answered = match daemon {
             Daemon::Changing => Err(io::Error::other("a daemon is starting or leaving")),
             _ => UnixStream::connect(dirs.socket()),
@@ -167,7 +167,7 @@ pub fn ensure(
             return Err(NoDaemon::Cancelled);
         }
         // The lock held and no socket yet: a daemon is on its way — bound
-        // only once its login shell has answered (D208). Another start
+        // only once its login shell has answered. Another start
         // would only lose the race for the lock; it is waited for, and
         // started anew only if the lock stays free without a socket.
         let held = running::lock_held(dirs).unwrap_or(false);
@@ -189,9 +189,9 @@ pub fn ensure(
 }
 
 /// `server daemon` on the directories of `dirs`, so the daemon and whoever
-/// started it look at the same files (A1). Started unconditionally: the lock
+/// started it look at the same files. Started unconditionally: the lock
 /// sorts out on the daemon's side which of several started at once gets to
-/// serve (DM2). Its standard output is nobody's — the proxy's is the
+/// serve. Its standard output is nobody's — the proxy's is the
 /// protocol — and its error output is the starter's until it detaches,
 /// so a daemon that cannot even get that far says so where someone looks.
 pub fn spawn(server: &Path, dirs: &Dirs) -> io::Result<()> {
@@ -232,8 +232,8 @@ impl From<NoServer> for io::Error {
     }
 }
 
-/// `molf-server` beside the running executable: one delivery, one build
-/// (D99). A helper, not a rule: which file starts a daemon or goes to
+/// `molf-server` beside the running executable: one delivery, one build.
+/// A helper, not a rule: which file starts a daemon or goes to
 /// another host is still the caller's to say — the window and its
 /// command line take this one, `molf-server` takes itself.
 pub fn server_beside_exe() -> Result<PathBuf, NoServer> {

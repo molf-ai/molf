@@ -1,7 +1,7 @@
-//! Changing `keymap.json` from the settings window (C13): give a command new
+//! Changing `keymap.json` from the settings window: give a command new
 //! keys, or give it its shipped ones back. The file stays the person's —
 //! comments, order and every row this does not concern are kept — because
-//! the edit goes through the syntax tree, as `settings.json`'s do (C12).
+//! the edit goes through the syntax tree, as `settings.json`'s do.
 //!
 //! What is written is the smallest set of rows that makes the layers say
 //! what the person asked for, in the person's layer only:
@@ -10,7 +10,7 @@
 //!   command's context, `null` for each shipped key of the command so the
 //!   old one stops working, and the person's earlier rows for the command
 //!   gone. A key another command had simply changes hands: the person's
-//!   layer is stronger than the shipped ones (K2).
+//!   layer is stronger than the shipped ones.
 //! * back to the shipped keys: the person's rows for the command gone, and
 //!   the `null`s over its shipped keys with them.
 //!

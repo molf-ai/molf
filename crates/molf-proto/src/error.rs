@@ -1,9 +1,9 @@
-//! Why a call was not carried out (PR8).
+//! Why a call was not carried out.
 //!
 //! A code and typed details, never a sentence: the window picks the words from
-//! its own catalogue by the code (L5), and `message` is a diagnostic for a log
+//! its own catalogue by the code, and `message` is a diagnostic for a log
 //! or an explicitly opened "details" — it is not parsed and not shown as the
-//! label. It never carries terminal input, output or a raw prompt (ST14).
+//! label. It never carries terminal input, output or a raw prompt.
 
 use serde::{Deserialize, Serialize};
 
@@ -13,12 +13,12 @@ pub enum ErrorCode {
     NoSuchSession,
     /// The session exists, but the process is already another one.
     StaleIncarnation,
-    /// The rows a selection named have shifted since it was made (T5);
+    /// The rows a selection named have shifted since it was made;
     /// nothing was read.
     Stale,
     /// The folder is absent. Not the same as empty.
     Missing,
-    /// A paste larger than the pty's input queue will ever take (PR5).
+    /// A paste larger than the pty's input queue will ever take.
     TooLarge,
     /// An unknown call, a capability this build lacks, or a format it cannot
     /// read.
@@ -40,11 +40,11 @@ pub enum ErrorCode {
 pub enum RefusedReason {
     Busy,
     QueueFull,
-    /// Another GUI process holds the seat (A4).
+    /// Another GUI process holds the seat.
     GuiAlreadyRegistered,
     /// `OpenWindow` with no GUI to open it.
     NoGui,
-    /// An observer tried to resize, scroll or type (DM10).
+    /// An observer tried to resize, scroll or type.
     Observer,
     SessionRunning,
     /// `Kill` with `if_idle`: a program other than a shell at its prompt is
@@ -52,31 +52,31 @@ pub enum RefusedReason {
     ProgramRunning,
     ShuttingDown,
     /// A call only a window of the daemon's own machine may make: one not
-    /// on the phone's allow-list (spec/mobile.md MB5), or the seat asked for
-    /// by a window afar (D234). Not "remote": that word is another host by
+    /// on the phone's allow-list, or the seat asked for
+    /// by a window afar. Not "remote": that word is another host by
     /// `ssh`; the phone's network is `net` (`net.*` in daemon.json,
-    /// `NetDisabled`, D250).
+    /// `NetDisabled`).
     LocalOnly,
     /// `OpenPairing` while `net.enabled` is `false` in daemon.json.
     NetDisabled,
     /// `Pair` with no window open, or with the wrong secret. A phone the
-    /// daemon already knows may pair again (D130).
+    /// daemon already knows may pair again.
     PairingClosed,
     /// `RevokeDevice` for a fingerprint nobody has.
     NoSuchDevice,
     /// `OpenPairing` while no named interface has an address to listen on.
     NoAddress,
-    /// Input into a session whose process has ended (D217): its own reason,
+    /// Input into a session whose process has ended: its own reason,
     /// so the window can say which session, rather than "it failed".
     Ended,
     /// Input typed into a connection that broke, and not sent again with
-    /// the next (D361): too old by then, another start of the daemon, or
+    /// the next: too old by then, another start of the daemon, or
     /// sent to several connections and taken by none. Said by the client's
     /// own connection, never by the daemon — once for all of a session's.
     Lost,
 }
 
-/// Why `Transcribe` gave no text (V6). Typed, so the window picks its own
+/// Why `Transcribe` gave no text. Typed, so the window picks its own
 /// words; the messages inside are the transport's and the service's, quoted
 /// as details — they are not ours to translate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,7 +85,7 @@ pub enum VoiceFailure {
     /// Neither `voice.gemini.api_key` in daemon.json nor the daemon's
     /// environment names a key.
     NoApiKey,
-    /// `voice.enabled` in daemon.json is off (V8): a client that heard
+    /// `voice.enabled` in daemon.json is off: a client that heard
     /// that voice is off never asks, so this is for one that did not.
     Disabled,
     /// More audio than one request carries.
@@ -110,7 +110,7 @@ pub struct ErrorDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actual: Option<u64>,
     /// For `program_running`: the program's process name, so the question
-    /// says what a yes ends (D302). A name the kernel keeps, not its
+    /// says what a yes ends. A name the kernel keeps, not its
     /// command line: arguments may hold anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,

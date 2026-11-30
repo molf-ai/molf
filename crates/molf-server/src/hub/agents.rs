@@ -1,4 +1,4 @@
-//! Agents (S7, S8): what they report about themselves and what their titles
+//! Agents: what they report about themselves and what their titles
 //! name.
 
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-//! The build's identifier, as `MOLF_BUILD` (D204, `tools/build-id.rs`).
+//! The build's identifier, as `MOLF_BUILD` (`tools/build-id.rs`).
 include!("../../tools/build-id.rs");
 
 fn main() {

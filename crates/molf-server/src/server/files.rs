@@ -1,7 +1,7 @@
-//! Files sent into sessions (D315): an upload in pieces, on the connection
+//! Files sent into sessions: an upload in pieces, on the connection
 //! that sends it. The pieces are written here, on the connection's own
 //! thread — a few kilobytes to disk is shorter than a screen — and the
-//! answers are what the sender paces the next ones by (D359). A recording
+//! answers are what the sender paces the next ones by. A recording
 //! for the speech service comes the same way, into memory (`voice`).
 
 use std::{

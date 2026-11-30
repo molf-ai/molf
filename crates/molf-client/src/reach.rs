@@ -1,5 +1,5 @@
 //! How a client gets to a daemon's socket: this machine's ([`Local`]), or
-//! another host's through the system's `ssh` ([`Ssh`], D201).
+//! another host's through the system's `ssh` ([`Ssh`]).
 //!
 //! Everything here blocks, so a window calls it from threads of its own.
 //! What ties it to one client is handed in, never reached for: its build,
@@ -27,7 +27,7 @@ use parking_lot::Mutex;
 
 use crate::daemon::{self, NoDaemon, Wait};
 
-/// This machine's daemon, of one protocol (D286).
+/// This machine's daemon, of one protocol.
 pub struct Local {
     dirs: Dirs,
     wire: String,
@@ -42,9 +42,9 @@ impl Local {
 
     /// A socket to the daemon, starting one from the file `server` names
     /// when none runs and `start`. Never gives up on a daemon that is
-    /// starting: a machine under load takes what it takes (DM1, D66). With
+    /// starting: a machine under load takes what it takes. With
     /// `replace`, a daemon of another protocol is replaced by this one, its
-    /// sessions kept (D204, DM20). Without `start`, a daemon that is not
+    /// sessions kept. Without `start`, a daemon that is not
     /// there is `NotRunning` at once: the one who restarted it starts the
     /// next (`molf_core::link::RESTART_HOLD`).
     pub fn reach(
@@ -89,7 +89,7 @@ pub enum Unreached {
     Answered(ProxyStatus),
 }
 
-/// The program `ssh` runs to ask a question (`SSH_ASKPASS`, D213), and what
+/// The program `ssh` runs to ask a question (`SSH_ASKPASS`), and what
 /// it needs to find whoever asks it.
 #[derive(Debug, Clone)]
 pub struct Askpass {
@@ -106,7 +106,7 @@ const STATUS_SLICE: Duration = Duration::from_millis(250);
 /// given up: the link is dead, and the progress must not show for ever.
 const INSTALL_STALL: Duration = Duration::from_secs(60);
 
-/// Another host's daemon (D201): the system's `ssh` to it, with its
+/// Another host's daemon: the system's `ssh` to it, with its
 /// configuration, keys, `ProxyJump` and `known_hosts` as in a terminal, and
 /// `molf-server proxy` there joining the stream to the daemon's socket. The
 /// stream is one end of a socket pair whose other end is `ssh`'s stdin and
@@ -167,7 +167,7 @@ fn end(mut child: Child) {
 
 /// What takes a copy in over there. Killing the local `ssh` reaches `cat`
 /// as a plain end of input, so `cat` succeeds on half a file: only the
-/// count of bytes tells a whole copy from one cut short (D345).
+/// count of bytes tells a whole copy from one cut short.
 fn copy_script(path: &str, size: u64) -> String {
     let file = format!("'{}'", path.replace('\'', r"'\''"));
     let part = format!("'{}.part'", path.replace('\'', r"'\''"));
@@ -210,7 +210,7 @@ impl Ssh {
 
     /// A question of this host's `ssh` is open, or no longer: the wait
     /// for the first link and a copy's stall do not count while a person
-    /// types (D213).
+    /// types.
     pub fn asking(&self, open: bool) {
         self.asking.store(open, Ordering::Release);
     }
@@ -243,12 +243,11 @@ impl Ssh {
     }
 
     /// `ssh` to this host with its options: one master connection per
-    /// host, questions asked through `askpass` (D201, D213).
+    /// host, questions asked through `askpass`.
     ///
     /// Not on Windows: Win32-OpenSSH has no connection sharing
     /// (PowerShell/Win32-OpenSSH#405, open since 2016), so every link there
-    /// is a handshake of its own and may ask its question again
-    /// (spec/windows.md, slice 9).
+    /// is a handshake of its own and may ask its question again.
     fn ssh(&self) -> Command {
         let mut ssh = Command::new(&self.program);
         ssh.arg("-T");
@@ -258,7 +257,7 @@ impl Ssh {
                 .arg(format!("ControlPath={}", self.control.display()))
                 .args(["-o", "ControlPersist=60"]);
         }
-        // A link that died is `ssh`'s to find out (D362): with nothing
+        // A link that died is `ssh`'s to find out: with nothing
         // from the server for fifteen seconds it asks, and three questions
         // unanswered end it — up to a minute, and its end closes our
         // stream; what was typed into the dead link is kept a little
@@ -342,7 +341,7 @@ impl Ssh {
         });
     }
 
-    /// Copies `local` to `path` over there (D212): into a file beside it,
+    /// Copies `local` to `path` over there: into a file beside it,
     /// made executable, then moved in place only if all of it arrived, so
     /// a copy cut short never passes for the server ([`copy_script`]).
     /// `progress` hears the bytes sent of all, from a thread of the copy's. A copy that stalls (not counting a question
@@ -444,9 +443,9 @@ impl Ssh {
 
     /// A socket to the daemon of `build` there, or why not. With `replace`,
     /// a daemon of another protocol there is replaced by the server's,
-    /// its sessions kept (D204, DM20). With `bring` — the window's first
+    /// its sessions kept. With `bring` — the window's first
     /// connection — a daemon of any other build is replaced by `build`'s
-    /// there, when a server of `build` is there to bring it (D313).
+    /// there, when a server of `build` is there to bring it.
     pub fn connect(self: &Arc<Self>, build: &str, bring: bool, replace: bool) -> Result<UnixStream, Unreached> {
         let failed = |error: io::Error| Unreached::Fault(Fault::Socket(error.to_string()));
         let (ours, theirs) = molf_platform::socket::pair().map_err(failed)?;
@@ -494,14 +493,14 @@ impl Ssh {
 
 /// What runs over there, through whatever shell the account has: the
 /// server of `build`, handed over to its proxy, from the first place that
-/// has one (D202, D228) — the copy a window puts there, a Linux archive's
+/// has one — the copy a window puts there, a Linux archive's
 /// `~/.local/bin`, a Mac's `molf.app`, then `PATH`, where nix and packages
-/// put it. Failing that, the first one of this protocol (D286): a window
+/// put it. Failing that, the first one of this protocol: a window
 /// of last week's build reaches a host updated since. One of another
-/// protocol is passed over: the window would not understand it (D99).
+/// protocol is passed over: the window would not understand it.
 /// `--bring` and `--replace` go only to a server of `build` itself: the
 /// one of the same protocol and another build runs a plain `proxy`, or it
-/// would put its own build in the place of the window's (D313). With
+/// would put its own build in the place of the window's. With
 /// none at all, a `missing` status line saying where the copy goes, and on
 /// what. Plain `sh` (`dash` will do) whatever
 /// the login shell is, and no single quote inside, so fish and csh pass it
@@ -530,7 +529,7 @@ fn remote_command(build: &str, bring: bool, replace: bool) -> String {
 }
 
 /// The proxy's first line, a byte at a time: whatever follows it is the
-/// protocol and must stay in the socket (D204). `wait` is counted only
+/// protocol and must stay in the socket. `wait` is counted only
 /// while nobody is answering a question of `ssh`'s (`asking`): a person
 /// typing a passphrase is not a host out of reach.
 fn status_line(host: &str, stream: &mut UnixStream, wait: Duration, asking: &AtomicBool) -> io::Result<ProxyStatus> {
@@ -574,8 +573,8 @@ fn status_line(host: &str, stream: &mut UnixStream, wait: Duration, asking: &Ato
 }
 
 /// What `uname -sm` says here: a server of this machine runs on a host
-/// that says the same (D212). Nothing on Windows: no far host is Windows
-/// (spec/windows.md), and a `uname` of Git's found on `PATH` would only
+/// that says the same. Nothing on Windows: no far host is Windows,
+/// and a `uname` of Git's found on `PATH` would only
 /// flash a console up.
 pub fn platform_here() -> Option<String> {
     if cfg!(windows) {
@@ -727,7 +726,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    /// No server of this build: one of this protocol does (D286), and one
+    /// No server of this build: one of this protocol does, and one
     /// of this build still goes before it, wherever it is.
     #[test]
     fn a_server_of_this_protocol_stands_in_for_this_build() {
@@ -746,7 +745,7 @@ mod tests {
     #[cfg(unix)]
     /// `--bring` and `--replace` go to a server of the window's build
     /// alone, `--bring` naming that build; one that only speaks the
-    /// protocol runs a plain `proxy` and replaces nothing (D313).
+    /// protocol runs a plain `proxy` and replaces nothing.
     #[test]
     fn only_this_build_is_asked_to_replace() {
         let home = tempfile::tempdir().unwrap();
@@ -907,7 +906,7 @@ mod tests {
     }
 
     /// molf there could not start its daemon: the answer is that, with
-    /// where its log is there — not "no answer" (RM5).
+    /// where its log is there — not "no answer".
     #[test]
     fn a_daemon_that_could_not_start_there_names_its_log() {
         let dir = tempfile::tempdir().unwrap();

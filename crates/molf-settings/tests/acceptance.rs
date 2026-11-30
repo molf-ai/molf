@@ -1,6 +1,5 @@
-//! The acceptance lists of `docs/spec/settings.md` here and of the archive's
-//! spec (`docs/spec/settings.md` on `archive/v1-full`), as far as they can be
-//! checked without a window or a daemon.
+//! Acceptance tests of the settings, as far as they can be checked without
+//! a window or a daemon.
 
 #![allow(
     clippy::float_cmp,
@@ -123,7 +122,7 @@ fn option_as_alt_is_a_bool_or_a_side() {
     assert_eq!(daemon.settings().terminal.option_as_alt, OptionAsAlt::Both(false), "the default stands");
 }
 
-/// Pictures in the terminal (D363): on unless said otherwise, and off is
+/// Pictures in the terminal: on unless said otherwise, and off is
 /// the engine's limit of zero, whatever the megabytes say.
 #[test]
 fn pictures_are_on_until_the_file_says_no() {
@@ -204,7 +203,7 @@ fn first_start_with_a_partly_bad_file_applies_the_good_keys() {
     assert_eq!(store.snapshot().source_of("terminal.bell"), Source::Default);
 }
 
-// --- last valid configuration (S7) ----------------------------------------
+// --- last valid configuration ----------------------------------------
 
 #[test]
 fn a_broken_live_file_keeps_the_last_valid_configuration() {
@@ -329,7 +328,7 @@ fn a_key_of_the_other_platform_is_not_a_typo() {
     assert!(store.snapshot().problems.is_empty(), "one file shared by two machines");
 }
 
-// --- writing (S8–S10) ------------------------------------------------------
+// --- writing ------------------------------------------------------
 
 #[test]
 fn the_first_edit_creates_the_file_with_its_schema_line() {
@@ -454,7 +453,7 @@ fn a_denied_write_is_an_error_and_not_a_saved_value() {
     assert_eq!(fs::read_dir(&config).unwrap().count(), 1, "no temporary left behind");
 }
 
-// --- the file changing under us (S11) --------------------------------------
+// --- the file changing under us --------------------------------------
 
 #[test]
 fn deleting_the_file_is_an_explicit_return_to_the_defaults() {

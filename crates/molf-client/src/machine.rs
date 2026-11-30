@@ -1,6 +1,6 @@
-//! What this machine is, as a client is told of it in the daemon's hello
-//! (spec/remote.md RM7, D231): read in one place, by the daemon for its hello
-//! and by the window for the moment before any daemon has answered (D231).
+//! What this machine is, as a client is told of it in the daemon's hello:
+//! read in one place, by the daemon for its hello
+//! and by the window for the moment before any daemon has answered.
 //! Not read by a window from its own machine: that is right only while the
 //! daemon is beside it.
 
@@ -10,7 +10,7 @@ use molf_proto::{Machine, Os, WirePath};
 /// This machine. Read once by the daemon as it starts: neither the host
 /// name nor the list of shells changes under a running daemon in a way
 /// worth a reread. `name` is the host's; the daemon puts the configured one
-/// in each hello (D218).
+/// in each hello.
 pub fn local(dirs: &Dirs) -> Machine {
     Machine {
         hostname: system::hostname().to_string(),

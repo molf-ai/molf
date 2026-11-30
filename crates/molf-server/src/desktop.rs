@@ -1,7 +1,7 @@
-//! Where the person's desktop is when no window of this machine has said
-//! (D321): what the session manager holds.
+//! Where the person's desktop is when no window of this machine has said:
+//! what the session manager holds.
 //!
-//! A window brings its desktop with its hello (D208, D215), as a tmux client
+//! A window brings its desktop with its hello, as a tmux client
 //! does with `update-environment`. Before any window has come — the daemon
 //! started over ssh or from a TTY, a phone opening a session, the tray
 //! asked for a window — the desktop is the graphical session's, and the
@@ -33,13 +33,13 @@ impl DesktopSource for NoDesktop {
 }
 
 /// The desktop as the user's service manager has it
-/// (`molf_platform::user_session`, D322): systemd on Linux; elsewhere the
+/// (`molf_platform::user_session`): systemd on Linux; elsewhere the
 /// system keeps none, and only a window says where the desktop is.
 pub struct ManagerDesktop(UserManager);
 
 impl ManagerDesktop {
     /// The manager this process's environment names, as it is now: taken
-    /// before the daemon's environment becomes the login shell's (D208),
+    /// before the daemon's environment becomes the login shell's,
     /// which names none.
     pub fn from_start() -> Self {
         Self(UserManager::from_env())
@@ -63,7 +63,7 @@ impl DesktopSource for ManagerDesktop {
 /// graphical login (a server, a login over ssh with lingering) still has a
 /// runtime directory and a bus, and a session told of them would be told
 /// of a desktop that is not there. And not the agent: the desk's agent
-/// belongs to the person at the desk, which a window says (D215); with no
+/// belongs to the person at the desk, which a window says; with no
 /// window the agent stays the newest ssh connection's, so that a forwarded
 /// agent is not replaced by the keys of a machine nobody sits at.
 fn of_manager(environment: Vec<(String, String)>) -> Option<Vec<(String, String)>> {

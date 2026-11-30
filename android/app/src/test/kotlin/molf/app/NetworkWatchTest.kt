@@ -4,7 +4,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/// MB7: which network callbacks restart the connections.
+/// Which network callbacks restart the connections.
 class NetworkWatchTest {
     /// The first network is where the phone is; another is a change.
     @Test

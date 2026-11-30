@@ -1,6 +1,6 @@
 //! Themes: the widget library's registry, fed with its own theme files,
 //! which ship inside the binary — no file on disk decides what the window
-//! looks like (the same reasoning as D12 for strings).
+//! looks like, for the same reason the strings are built in.
 //!
 //! The library's model is one light theme, one dark theme and a mode. The
 //! desktop's light/dark choice comes from GPUI (the portal on Linux); the
@@ -54,7 +54,7 @@ pub fn available(cx: &App) -> Vec<(SharedString, ThemeMode)> {
 }
 
 /// Install the two named themes and pick the mode. Fonts are ours on top of
-/// any theme: the families travel inside the binary (D2).
+/// any theme: the families travel inside the binary.
 pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) {
     let (light, dark) = {
         let registry = ThemeRegistry::global(cx);
@@ -88,7 +88,7 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
         theme.font_family = SharedString::from(crate::gui::fonts::UI_FAMILY);
         theme.mono_font_family = SharedString::from(crate::gui::fonts::MONO_FAMILY);
         // The Kit's `Root` makes this the window's rem, so the zoom reaches
-        // every size given in rems (D159). Set outright each time: no theme
+        // every size given in rems. Set outright each time: no theme
         // file carries a font size, so nothing else would put it back.
         theme.font_size = px(scale::BASE_REM * zoom);
         theme.mono_font_size = px(scale::BASE_MONO * zoom);

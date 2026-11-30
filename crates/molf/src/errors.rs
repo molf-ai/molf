@@ -16,7 +16,7 @@ pub fn describe(error: &CallError) -> String {
 }
 
 /// [`describe`], naming `host` where the sentence is about its daemon
-/// or says nothing of where: a toast tells where it happened (D217, D258).
+/// or says nothing of where: a toast tells where it happened.
 /// `None` with one host, where "the daemon" says it all.
 pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
     match error.code {
@@ -29,7 +29,7 @@ pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
             Some(host) => t!("error-unsupported-on", host = host),
             None => t!("error-unsupported"),
         },
-        // `Transcribe` says why in its own terms (V6); the details in slots
+        // `Transcribe` says why in its own terms; the details in slots
         // are the service's words, quoted, not ours to translate.
         ErrorCode::Failed => match error.voice_failure() {
             Some(VoiceFailure::NoApiKey) => match host {

@@ -1,4 +1,4 @@
-//! The snapshot against a change of `daemon.json` (D259): what a subscriber
+//! The snapshot against a change of `daemon.json`: what a subscriber
 //! holds last is what the file says, whichever comes first.
 
 use std::{

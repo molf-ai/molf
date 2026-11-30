@@ -1,4 +1,4 @@
-//! The icon in the notification area (TR1, WIN18), on the
+//! The icon in the notification area, on the
 //! Win32 shell API itself. `tray-icon` was the other candidate and fell: it
 //! brings `muda` and channels of its own for one icon and two menu items.
 //! What it does was read for the traps, which are these:
@@ -13,7 +13,7 @@
 //!   id serve.
 //!
 //! Windows 11 puts a new icon into the overflow until the person drags it
-//! out: the attention dot (TR5) is then not on the bar, and notifications
+//! out: the attention dot is then not on the bar, and notifications
 //! carry the news there. The icon is sized by `SM_CXSMICON`.
 
 use std::{

@@ -1,28 +1,30 @@
 //! `molf-server proxy [--replace]`: what a window on another machine runs
-//! through `ssh` (D201). It makes sure this machine's daemon runs — of this
-//! protocol, of whatever build (D286) — and then joins its own standard streams to the daemon's socket.
+//! through `ssh`. It makes sure this machine's daemon runs — of this
+//! protocol, of whatever build — and then joins its own standard streams
+//! to the daemon's socket.
 //! The protocol is the window's and the daemon's; the proxy is a pipe and
-//! reads none of it (D206).
+//! reads none of it.
 //!
 //! Before the pipe, one line, the only thing that must be read across
-//! builds (D204), so it is simpler than the protocol and never changes:
+//! builds, so it is simpler than the protocol and never changes:
 //! `molf_proto::ProxyStatus`, the type the window reads it with.
 //!
 //! Codes, not sentences: the window words them from its own catalogue.
 //! `failed` names the daemon's log there, where it says why; a window that
 //! does not know the field reads `failed` alone. On `build_mismatch` — a
 //! daemon of another protocol — the proxy leaves; `--replace` replaces that
-//! daemon with this one, its sessions kept in their holders (DM20).
+//! daemon with this one, its sessions kept in their holders.
 //! `--bring BUILD` is a window's first connection: a daemon of any build but
 //! the window's is replaced the same way — only when this proxy is of that
-//! build, since what it starts is itself (D313).
+//! build, since what it starts is itself.
 //!
 //! The daemon is found and started the way every client here finds it
-//! (`molf_client::daemon`), detached like the window's (DM1, DM2), so a
-//! dropped `ssh` or a closed window leaves it running; it goes by DM3. Its
+//! (`molf_client::daemon`), detached like the window's, so a
+//! dropped `ssh` or a closed window leaves it running; it leaves when idle
+//! like any daemon. Its
 //! environment is the login shell's, which every daemon takes for itself
-//! (`login.rs`, D208), not that of `ssh host cmd`, which on most systems
-//! has not read the person's profile (research/remote-ssh §2).
+//! (`login.rs`), not that of `ssh host cmd`, which on most systems
+//! has not read the person's profile.
 
 #[cfg(unix)]
 use std::path::Path;
@@ -41,8 +43,7 @@ use molf_proto::ProxyStatus;
 
 /// `start` is how long, all told, the daemon's lock may stay free without a
 /// socket before the proxy says `failed` (`Timing::start`). A daemon on its
-/// way holds the lock and is waited for, however long its login shell takes
-/// (D208).
+/// way holds the lock and is waited for, however long its login shell takes.
 pub fn run(dirs: &Dirs, bring: Option<&str>, replace: bool, build: &str, start: Duration) -> i32 {
     // Nothing tells this process that `ssh` is gone while it waits: it has
     // no terminal, so no SIGHUP comes. Its standard input closing is that
@@ -60,7 +61,7 @@ pub fn run(dirs: &Dirs, bring: Option<&str>, replace: bool, build: &str, start: 
             .output()
             .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
             .unwrap_or_default();
-        // Where a window puts its copy (D212): first of the places it looks.
+        // Where a window puts its copy: first of the places it looks.
         let home = std::env::var("HOME").unwrap_or_default();
         let path = format!("{home}/.molf/server/{build}/molf-server");
         tracing::warn!("proxy: no molf-hold beside this molf-server; the window is told to put one at {path}");

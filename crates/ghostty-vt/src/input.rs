@@ -4,7 +4,7 @@
 //! the engine knows — kitty keyboard flags, application cursor keys,
 //! `modifyOtherKeys`, the mouse tracking mode and format, bracketed paste,
 //! focus reporting. A host that kept its own table would be keeping a second
-//! copy of that state, one escape sequence behind (T20).
+//! copy of that state, one escape sequence behind.
 
 use std::ffi::c_void;
 use std::os::raw::c_int;

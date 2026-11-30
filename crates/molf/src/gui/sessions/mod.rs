@@ -1,11 +1,11 @@
-//! The session list beside the layout (S1–S3, W10): one list for every
-//! window, in the person's order (D210). The window shows it and sends
+//! The session list beside the layout: one list for every
+//! window, in the person's order. The window shows it and sends
 //! gestures as calls; the order and the names change only by a person or a
 //! reliable event of an agent.
 //!
-//! One list for every host (D211), as with one. A session of another host
+//! One list for every host, as with one. A session of another host
 //! carries its name under its own; this machine's carry none. What keeps a
-//! host from being served is an entry of Activity (D342): the list keeps
+//! host from being served is an entry of Activity: the list keeps
 //! infrastructure out of sight while all is well.
 
 use gpui_kit::component::{
@@ -33,11 +33,11 @@ mod row;
 
 use row::Row;
 
-/// The session's mark as a dot (S8, `molf_core::attention::mark`), on the
+/// The session's mark as a dot (`molf_core::attention::mark`), on the
 /// row and on the tab alike; nothing with neither an agent nor a program's
 /// notice. Colour is never the only signal: waiting — or a program asking —
 /// is a thick ring, a finished turn not yet seen a filled dot — of the
-/// danger colour when it ended in an error (D299) — working a filled dot of
+/// danger colour when it ended in an error — working a filled dot of
 /// the accent, anything else a thin ring.
 pub fn agent_dot(info: &SessionInfo, theme: &gpui_kit::component::Theme) -> Option<gpui_kit::Div> {
     let (color, hollow, thick) = match molf_core::attention::mark(info)? {
@@ -67,7 +67,7 @@ struct Editing {
 pub struct SessionList {
     window: molf_layout::WindowId,
     focus: FocusHandle,
-    /// The keyboard's row (S2).
+    /// The keyboard's row.
     cursor: Option<Key>,
     editing: Option<Editing>,
     /// The window this list is in: a tab dropped on the list goes to it.
@@ -96,7 +96,7 @@ impl SessionList {
     }
 
     /// Into the list: the cursor lands on this window's active session, else
-    /// on the first row (S2).
+    /// on the first row.
     pub fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
@@ -129,7 +129,7 @@ impl SessionList {
         cx.notify();
     }
 
-    /// Click or Enter (S2): raise the window where the session is open; a
+    /// Click or Enter: raise the window where the session is open; a
     /// hidden one opens in the active group of this window.
     fn show(&mut self, session: Key, cx: &mut Context<Self>) {
         let here = self.window;
@@ -180,7 +180,7 @@ impl SessionList {
         }
     }
 
-    /// Stop (S2, D302): the daemon decides whether to ask.
+    /// Stop: the daemon decides whether to ask.
     fn stop(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
         let handle = window.window_handle();
         shell::later(cx, move |shell, cx| shell.stop(session, handle, cx));
@@ -188,7 +188,7 @@ impl SessionList {
 
     /// A row let go over the list: to where the pointer last said, or to
     /// `fallback` when it said nothing. Anywhere: the order is this
-    /// window's, whichever host the rows are of (D210).
+    /// window's, whichever host the rows are of.
     fn drop_row(&mut self, drag: &Dragged, fallback: usize, cx: &mut Context<Self>) {
         let Dragged::Session(session) = *drag else { return };
         let to = self.drop_index.take().unwrap_or(fallback);
@@ -218,7 +218,7 @@ impl SessionList {
 
     // ── Drawing ─────────────────────────────────────────────────────────
 
-    /// Every host's rows, in the person's order (D211).
+    /// Every host's rows, in the person's order.
     fn rows(&self, focused: bool, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
         let sessions = shell.sessions();
         let count = sessions.len();
@@ -288,7 +288,7 @@ impl Render for SessionList {
                 }
             }))
             .on_action(cx.listener(|this, _: &LeaveList, _, cx| {
-                // Back to the terminal (S2).
+                // Back to the terminal.
                 this.cancel_rename(cx);
                 this.keyboard_to_terminal(cx);
             }))
@@ -340,7 +340,7 @@ pub(in crate::gui) fn shut_down_question(running: usize, program: &str, returns:
     (title, body)
 }
 
-/// The question before Shut down daemon while programs run (D302, D336):
+/// The question before Shut down daemon while programs run:
 /// how many, one of them by name, and what comes back afterwards — which
 /// `sessions.restore` and `sessions.keep_output` decide, each case its own
 /// sentence.
@@ -363,7 +363,7 @@ pub(in crate::gui) fn ask_shut_down((title, body): (String, String), window: &mu
     });
 }
 
-/// The question before a Stop that would end `program` (S2, D302); "no"
+/// The question before a Stop that would end `program`; "no"
 /// leaves the session as it was, a yes ends the process that was asked
 /// about, not one that replaced it meanwhile.
 pub(in crate::gui) fn ask_stop(

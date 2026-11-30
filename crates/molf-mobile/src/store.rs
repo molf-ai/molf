@@ -1,5 +1,5 @@
 //! What the phone keeps: its identity, its hosts, and what the person chose
-//! among them (MB4, D126, D214).
+//! among them.
 //!
 //! One blob, handed to the foreign side as bytes: on Android it goes into a
 //! file wrapped by a key from the Keystore, in tests into memory. The core
@@ -46,7 +46,7 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for StorageError {
 }
 
 /// A daemon the phone is paired with. Its identity is the fingerprint;
-/// the addresses are the last link's, refreshed by every rescan (MB4).
+/// the addresses are the last link's, refreshed by every rescan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredHost {
     pub fingerprint: String,
@@ -66,15 +66,15 @@ pub struct Stored {
     /// `key_pem` and `cert_pem`; `None` before the first pairing.
     pub identity: Option<(String, String)>,
     pub hosts: Vec<StoredHost>,
-    /// The host that turns dictation into text, by fingerprint (D203):
-    /// "Runs on" in the phone's settings (D214). `None` lets the core choose.
+    /// The host that turns dictation into text, by fingerprint:
+    /// "Runs on" in the phone's settings. `None` lets the core choose.
     pub voice_host: Option<String>,
     /// The person's order of the sessions, by host fingerprint and the
-    /// host's id (D210): the phone's own, not the window's.
+    /// host's id: the phone's own, not the window's.
     pub order: molf_core::order::Order<crate::types::SessionId>,
-    /// The host home shows, by fingerprint (D149): the app opens on it.
+    /// The host home shows, by fingerprint: the app opens on it.
     /// Which one it is is no secret, but one keeper of the phone's choices
-    /// beats two (D239).
+    /// beats two.
     pub current: Option<String>,
 }
 
@@ -163,8 +163,8 @@ mod tests {
         assert_eq!(Stored::load(&Unopenable), Stored::default());
     }
 
-    /// A blob written while the phone had a switch for pictures (D364,
-    /// taken out by D366) names a field there is no more: it loads, with
+    /// A blob written while the phone had a switch for pictures (since
+    /// taken out) names a field there is no more: it loads, with
     /// everything else it holds.
     #[test]
     fn a_blob_with_a_field_no_longer_kept_still_loads() {

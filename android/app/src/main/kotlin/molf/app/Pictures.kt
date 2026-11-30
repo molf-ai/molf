@@ -8,7 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import molf.core.CoreInterface
 
-/// The phone's copies of the pictures its terminals draw (MB15, D364).
+/// The phone's copies of the pictures its terminals draw.
 ///
 /// Which pictures there are, which to ask a daemon for and which to keep
 /// is the core's. Here is what only Android can do: turn the PNG a picture

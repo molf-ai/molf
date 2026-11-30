@@ -60,7 +60,7 @@ import molf.core.HostStatus
 // and lines, its state in words and the bar's ⋮.
 
 /// The kind beside a host when it is not simply there — Not connected
-/// or Action needed, the window's words (D260) — and its colour: the
+/// or Action needed, the window's words — and its colour: the
 /// attention colour only for what the person has to settle.
 @Composable
 internal fun kindWord(status: HostStatus): Pair<String, Color>? = when (status.kind) {
@@ -187,7 +187,7 @@ private fun CurrentHost(host: HostInfo, onForget: () -> Unit) {
     }
 }
 
-/// ⋮ in the bar: what is rare and the phone's own — its settings (D214).
+/// ⋮ in the bar: what is rare and the phone's own — its settings.
 @Composable
 internal fun Overflow(onSettings: () -> Unit) {
     var open by remember { mutableStateOf(false) }

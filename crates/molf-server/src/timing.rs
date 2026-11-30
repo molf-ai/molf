@@ -12,7 +12,7 @@ use std::time::Duration;
 /// The variable a test sets for a daemon or a proxy it runs as a program:
 /// `login_shell=2000,start=1000`, milliseconds, any of the names below.
 ///
-/// Read by the shipped program too, on purpose (D262): the tests run the
+/// Read by the shipped program too, on purpose: the tests run the
 /// program a person runs, and no gate keeps a test build apart from it
 /// (`cfg(test)` is off in an integration test's binary, a feature unifies
 /// into it). Harmless: whoever can set it owns the daemon, and it moves
@@ -22,22 +22,21 @@ pub const ENV: &str = "MOLF_TEST_TIMING";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timing {
     /// Both handshakes of a phone's connection together, TLS and WebSocket,
-    /// known certificate or not (MB5, D126).
+    /// known certificate or not.
     pub net_handshake: Duration,
     /// How long an unknown certificate has to send `Pair` once the
-    /// handshake is done; anything else, or silence, ends the connection
-    /// (MB4).
+    /// handshake is done; anything else, or silence, ends the connection.
     pub guest_wait: Duration,
     /// How long the login shell may take to print its environment; a
     /// profile that waits for input (a conda prompt, a `read`) must not
-    /// hang the daemon (D208).
+    /// hang the daemon.
     pub login_shell: Duration,
     /// How long, all told, the daemon's lock may stay free without a socket
     /// before the proxy says `failed`: a daemon that dies at start is not
-    /// started again for ever (RM5).
+    /// started again for ever.
     pub start: Duration,
     /// How often the folder of a shell without integration is read from the
-    /// kernel (T14). Two equal readings are needed, so the list may lag a
+    /// kernel. Two equal readings are needed, so the list may lag a
     /// `cd` by up to twice this — which is why integration is the default
     /// and this is the fallback.
     pub proc_poll: Duration,
@@ -45,19 +44,19 @@ pub struct Timing {
     /// the next ones are ten and sixty times as long (`master.rs`).
     pub worker_restart: Duration,
     /// How long a worker has to carry out a stop or a restart the master
-    /// handed on before the master ends it as a crash (D318, `master.rs`).
+    /// handed on before the master ends it as a crash (`master.rs`).
     pub worker_deadline: Duration,
     /// How long a holder found at the start has for each part of its
     /// greeting; one that took the connection and stays silent past it is
-    /// ended through the connection (DM18).
+    /// ended through the connection.
     pub holder_hello: Duration,
-    /// The least time between two writes of one session to disk (DM12a).
+    /// The least time between two writes of one session to disk.
     pub write_interval: Duration,
     /// How long an exited program's record waits to see whether the daemon
-    /// is stopping before it goes (DM12c).
+    /// is stopping before it goes.
     pub exit_grace: Duration,
     /// How long a client may take nothing of what is sent to it before its
-    /// connection ends (`molf_proto::send`, A7).
+    /// connection ends (`molf_proto::send`).
     pub write_patience: Duration,
 }
 

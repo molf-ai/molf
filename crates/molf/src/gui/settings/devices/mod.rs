@@ -1,4 +1,4 @@
-//! A host's Devices (C13, MB4, MB5, D220): whether
+//! A host's Devices: whether
 //! paired devices get in, the networks they reach it on, the paired ones
 //! and pairing another. The switch and the networks are `net` in its
 //! `daemon.json` — a network ticked is an `<interface>:<port>` entry of
@@ -97,7 +97,7 @@ impl State {
     }
 }
 
-/// What a network is to a person, by its interface (D220,
+/// What a network is to a person, by its interface (an
 /// assumption): Tailscale by its name or its 100.64.0.0/10 address.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -174,8 +174,8 @@ impl SettingsView {
             .into_iter()
             .enumerate()
             .map(|(index, network)| {
-                // Said by the daemon, the same condition Activity lists
-                // (D330), with its reason under the row.
+                // Said by the daemon, the same condition Activity lists,
+                // with its reason under the row.
                 let key = network.entry.clone().map(|entry| ["net".to_string(), "listen".into(), entry]);
                 let refused = key.as_ref().is_some_and(|key| {
                     let key: Vec<&str> = key.iter().map(String::as_str).collect();
@@ -445,7 +445,7 @@ fn network_row(
 ) -> AnyElement {
     let Network { name, label, addrs, entry } = network;
     let ticked = entry.is_some();
-    // A refusal is the daemon's condition about this entry (D330). Bound
+    // A refusal is the daemon's condition about this entry. Bound
     // is still asked of the status: an interface with no address now is
     // neither refused nor listened on.
     let bound = !refused

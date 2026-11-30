@@ -1,4 +1,4 @@
-//! `ssh`'s question as a sheet under the top bar (D213).
+//! `ssh`'s question as a sheet under the top bar.
 
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{AnyElement, Context, Focusable, SharedString, Window, div, prelude::*};
@@ -10,7 +10,7 @@ use crate::t;
 
 impl WindowView {
     /// `ssh`'s question, in the window in front, as a sheet under the top
-    /// bar (D213): the known ones in words of ours, anything else as `ssh`
+    /// bar: the known ones in words of ours, anything else as `ssh`
     /// put it. Enter answers, Escape and Cancel say no.
     pub(super) fn ask_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::askpass::Asked;

@@ -1,5 +1,5 @@
-//! A session's holder and the daemon's end of talking to it
-//! (docs/spec/daemon.md DM16–DM18). The holder keeps the program alive
+//! A session's holder and the daemon's end of talking to it.
+//! The holder keeps the program alive
 //! across the daemon's restarts and crashes; the daemon keeps the screen.
 //!
 //! What a holder decides is `core.rs`, without I/O or a clock. On Linux and
@@ -34,11 +34,11 @@ pub const VERSION: u16 = 1;
 /// The oldest daemon protocol that understands what this build's holder
 /// says (`Hello::min_daemon`). The protocol only grows, so it stays 1 until
 /// a frame changes meaning — and a daemon older than that leaves the holder
-/// alone rather than end it (D313).
+/// alone rather than end it.
 pub const MIN_DAEMON: u16 = 1;
 
 /// The name a holder listens under: random, drawn by the daemon that starts
-/// it (D311). Neither the session's id nor a pid — a pid outlives nothing,
+/// it. Neither the session's id nor a pid — a pid outlives nothing,
 /// and a name that outlived its holder must never lead to another process.
 /// 64 bits on Unix, where the private directory is what keeps it; 128 on
 /// Windows, where the pipe's name is in a namespace the whole machine
@@ -89,7 +89,7 @@ pub fn is_holder_name(path: &std::path::Path) -> bool {
 }
 
 /// `molf-hold` beside `program`: where every build puts it — cargo, the
-/// package, the installer, the window's copy on another host (RM4). There
+/// package, the installer, the window's copy on another host. There
 /// is no other place to look: a holder found anywhere else could be another
 /// build's, and a session would then run under a protocol nobody chose.
 pub fn beside(program: &std::path::Path) -> std::path::PathBuf {

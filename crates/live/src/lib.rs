@@ -1,4 +1,4 @@
-//! Layer 3 (TS3): the built application, driven and observed from outside.
+//! Layer 3: the built application, driven and observed from outside.
 //!
 //! Each test starts **its own world**: a display, a session bus with an
 //! accessibility stack and a stand-in notification server ([`env`]), its own
@@ -18,13 +18,13 @@
 //! loop never builds them, and `#[ignore]` keeps its meaning — a test that is
 //! temporarily broken.
 //!
-//! On macOS ([`mac`], TS9) the application runs on the real desktop of the
+//! On macOS ([`mac`]) the application runs on the real desktop of the
 //! console user, is driven over the daemon's protocol and observed through
 //! it, its files and the WindowServer's list of windows: synthetic input and
 //! the accessibility tree need permissions a process from ssh or a runner
 //! does not have. The scenarios are `tests/live/macos.rs`.
 //!
-//! On Windows ([`win`], spec/windows.md slice 3) the application runs on the
+//! On Windows ([`win`]) the application runs on the
 //! desktop of the stand's logged-on user, reached through the stand's
 //! bridge; it is driven over the protocol and, where a key is the point,
 //! with `SendInput`, and observed through the protocol, its files and UI
@@ -137,7 +137,7 @@ pub mod role {
 }
 
 /// `button[name='Split right']`: a role and the label `control(role, label)`
-/// gave the element (TS7).
+/// gave the element.
 pub fn named(role: &str, label: &str) -> String {
     // The selector grammar takes either quote and has no escape.
     let quote = if label.contains('\'') { '"' } else { '\'' };
@@ -150,7 +150,7 @@ pub fn centre(bounds: Rect) -> (i32, i32) {
     (bounds.x + bounds.width as i32 / 2, bounds.y + bounds.height as i32 / 2)
 }
 
-/// A login shell for a test (D208): the person's own, with `exports` added
+/// A login shell for a test: the person's own, with `exports` added
 /// after their profile, written under `root` and named by `SHELL`. The
 /// daemon asks `$SHELL -l -i -c COMMAND` for its environment; this puts the
 /// exports in front of the command, so they win over whatever the profile

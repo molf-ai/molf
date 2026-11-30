@@ -1,5 +1,4 @@
-//! A session's output as it lies on disk: gzip, then sealed (D329, D335,
-//! D348).
+//! A session's output as it lies on disk: gzip, then sealed.
 //!
 //! The output is what the person saw in their terminal — commands, paths,
 //! now and then a token — so it is never on disk in the clear, for a search
@@ -9,7 +8,7 @@
 //! associated data, so a file moved into another session's folder, or read
 //! as another version, fails like a corrupted one. ChaCha20 rather than
 //! AES-GCM: the same speed with AES instructions and no table lookups
-//! without them; either is ~0.1 ms for a 500 KiB tail (write-cost.md).
+//! without them; either is ~0.1 ms for a 500 KiB tail.
 //!
 //! The file: `MOLF`, the format byte, the nonce, the sealed gzip stream.
 //! Inside, before gzip: the marks, the history, the frame, each with its
@@ -49,7 +48,7 @@ pub struct Output {
 
 /// A `Restored` caption: the line of the history it sits on and when the
 /// output it closes was written. No words — the caption is worded in the
-/// viewer's language when it is shown (D330).
+/// viewer's language when it is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mark {
     pub line: u32,

@@ -1,4 +1,4 @@
-//! S11 against a real directory and a real watcher.
+//! Watching settings files, against a real directory and a real watcher.
 
 #![cfg(feature = "watch")]
 

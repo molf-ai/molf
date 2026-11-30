@@ -1,11 +1,11 @@
 //! The recorder: a microphone — the system's default, or one the person
 //! named in the settings window — through the platform's own audio stack,
-//! PipeWire on Linux, CoreAudio on macOS, by way of cpal (V3, D135).
+//! PipeWire on Linux, CoreAudio on macOS, by way of cpal.
 //!
-//! In-process rather than an external command (D100 said the opposite): a
-//! command has to be installed — macOS ships none — cannot be asked which
-//! microphones there are, and names a device in its own syntax each; a
-//! settings window with a list of inputs needs the library anyway.
+//! In-process rather than an external command, though a command was the
+//! first plan: a command has to be installed — macOS ships none — cannot
+//! be asked which microphones there are, and names a device in its own
+//! syntax each; a settings window with a list of inputs needs the library anyway.
 //!
 //! The stream is opened in the device's own format and rate, and the
 //! recording is brought to mono 16 kHz here, once, at the stop. Asking the
@@ -103,7 +103,7 @@ impl Feed {
     }
 }
 
-/// How loud the microphone is right now, for a meter (V5): the RMS of the
+/// How loud the microphone is right now, for a meter: the RMS of the
 /// last stretch the microphone gave, 0.0–1.0 of full scale.
 ///
 /// An `f32` in an atomic, because the audio callback writes it every few

@@ -62,7 +62,7 @@ pub(crate) fn leaves(tree: &Value) -> Vec<String> {
 ///
 /// Arrays replace rather than concatenate, and that is a decision, not an
 /// omission: a person who lists sixteen colours means those sixteen, not "the
-/// defaults plus sixteen" (S3).
+/// defaults plus sixteen".
 pub(crate) fn merge(into: &mut Value, from: &Value) {
     match (into, from) {
         (Value::Object(target), Value::Object(source)) => {

@@ -4,20 +4,19 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# The daemon (A2) and the program that runs it (spec/remote.md RM1, D202).
+# The daemon and the program that runs it.
 #
 # The library is the daemon: everything that must outlive the window — ptys
 # and the terminal engine, the list of sessions, what agents report and the
 # daemon's own settings. No GPUI here — nothing in it knows a window exists. It is a
 # library and not only the binary's modules because tests (here and the
-# phone's core in `molf-mobile`) run the same daemon inside their own process
-# (DM7).
+# phone's core in `molf-mobile`) run the same daemon inside their own process.
 #
 # The binary is that daemon as a program of its own and the commands beside
 # it: no GPUI, nothing it shows, no sound, no C library — static under musl,
 # so the file that runs here every day is the one that goes to a server. On
 # Linux it asks the session bus where the desktop is, through
-# `molf-platform`'s pure-Rust zbus (D322).
+# `molf-platform`'s pure-Rust zbus.
 [lib]
 name = "molf_server"
 path = "src/lib.rs"
@@ -29,22 +28,21 @@ path = "src/main.rs"
 [dependencies]
 molf-proto.workspace = true
 molf-session.workspace = true
-# A session's pictures as PNG for the clients further off (`pictures.rs`,
-# D363). Pure Rust, as everything in this tree but `ring` is.
+# A session's pictures as PNG for the clients further off (`pictures.rs`). Pure Rust, as everything in this tree but `ring` is.
 png = "0.18"
 # The holder's protocol version for the lock's record, and its sockets'
-# names (DM13–DM20).
+# names.
 molf-hold.workspace = true
 # The note a holder keeps for the next daemon (`hub/holders.rs`).
 serde_json.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
-# Sessions on disk, to come back after a reboot (spec/daemon.md DM12–DM12e).
+# Sessions on disk, to come back after a reboot.
 molf-restore.workspace = true
-# The speech request behind `Transcribe` (D101): the provider and its key are
+# The speech request behind `Transcribe`: the provider and its key are
 # the daemon's, so any client dictates through one configuration.
 molf-voice = { workspace = true, features = ["service"] }
-# The phone's channel (MB5): TLS on the named interfaces, and the addresses
+# The phone's channel: TLS on the named interfaces, and the addresses
 # of those interfaces from the kernel.
 molf-tls.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
@@ -53,11 +51,11 @@ tungstenite.workspace = true
 tracing.workspace = true
 # The commands without a window (`cli.rs`) are clients of the daemon.
 molf-client.workspace = true
-# The pairing code in a terminal, as half blocks (MB4).
+# The pairing code in a terminal, as half blocks.
 qrcode = { version = "0.14", default-features = false }
 # The paired phones' dates in the host's own time zone.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# What it says on the command line, from a catalogue like the window's (D11).
+# What it says on the command line, from a catalogue like the window's.
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "0.10"
 rust-embed = "8"

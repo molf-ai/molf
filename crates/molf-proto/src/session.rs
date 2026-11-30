@@ -1,4 +1,4 @@
-//! Sessions and what the list shows of them (DM6, S1).
+//! Sessions and what the list shows of them.
 
 use serde::{Deserialize, Serialize};
 
@@ -6,7 +6,7 @@ use crate::path::WirePath;
 
 /// A session's identity for the life of its daemon. Random, so a tab in
 /// `windows.json` left from an earlier daemon cannot bind to a new session
-/// that happens to get its number (D216); below 2^53, so a JSON client keeps
+/// that happens to get its number; below 2^53, so a JSON client keeps
 /// every bit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -33,7 +33,7 @@ impl Lifecycle {
     }
 }
 
-/// P21, as the program reports it (OSC 7501, D297, D299): `Present` is at
+/// An agent's state, as the program reports it (OSC 7501): `Present` is at
 /// rest, `Failed` is a turn that ended in an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,7 +55,7 @@ pub enum AgentNeed {
     Auth,
 }
 
-/// The program's own report, kept as it said it (D299): the label is the
+/// The program's own report, kept as it said it: the label is the
 /// client's to choose, the message is data to show as it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentInfo {
@@ -70,7 +70,7 @@ pub struct AgentInfo {
     /// already checked for control characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// Whether the person has looked since the state last changed (P36).
+    /// Whether the person has looked since the state last changed.
     pub seen: bool,
 }
 
@@ -79,7 +79,7 @@ pub struct SessionInfo {
     pub id: SessionId,
     /// Grows with every new pty in this session.
     pub incarnation: u32,
-    /// The name the ladder chose (S4): person > agent > folder.
+    /// The name the ladder chose: person > agent > folder.
     pub name: String,
     #[serde(default)]
     pub user_name: Option<String>,
@@ -90,7 +90,7 @@ pub struct SessionInfo {
     pub lifecycle: Lifecycle,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
-    /// What a program here asked the person to see (OSC 9, OSC 777, D300),
+    /// What a program here asked the person to see (OSC 9, OSC 777),
     /// until someone has: a look takes it away. Boxed: rare, and every
     /// update about a session carries the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]

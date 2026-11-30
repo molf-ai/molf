@@ -1,7 +1,7 @@
-//! Layer 3 on Windows (spec/windows.md, slice 3): the built application on
-//! the desktop of the stand's logged-on user, driven over the daemon's
-//! protocol and observed through it, its files, the desktop's list of
-//! windows and the accessibility tree GPUI gives UI Automation.
+//! Layer 3 on Windows: the built application on the desktop of the stand's
+//! logged-on user, driven over the daemon's protocol and observed through it,
+//! its files, the desktop's list of windows and the accessibility tree GPUI
+//! gives UI Automation.
 //!
 //! Unlike macOS, nothing here needs a permission a dialog grants: UIA and
 //! `SendInput` work for any process on the same desktop. What they need is
@@ -9,9 +9,9 @@
 //! sees no window — so the tests run through the stand's bridge
 //! (`cargo xtask windows-live layer3`, or `cargo xtask windows desk -- …`).
 //!
-//! One desktop for every test, and the keyboard goes to whichever window is
-//! in front: the scenarios run one at a time (`--test-threads=1`), as the
-//! plan says, and type over the protocol unless a key is what is tested.
+//! One desktop for every test, and the keyboard goes to whichever window is in
+//! front: the scenarios run one at a time (`--test-threads=1`), and type over
+//! the protocol unless a key is what is tested.
 //!
 //! Every test has its own root under `%TEMP%\molf-live-<pid>-<n>` with the
 //! three directories, and its processes are found by that root in their
@@ -77,7 +77,7 @@ pub struct App {
     spawned: Cell<u32>,
     observer: RefCell<Observer>,
     /// A client of its own for typing: an observer attach must not be the
-    /// one that types, or the daemon would take its size (DM8).
+    /// one that types, or the daemon would take its size.
     typist: RefCell<Option<Arc<Client>>>,
     provider: Arc<dyn xa11y::Provider>,
     a11y: Option<xa11y::App>,
@@ -239,8 +239,8 @@ impl App {
     }
 
     /// `molf` typed in a terminal and run to its end: `molf.com` beside the
-    /// window's `molf.exe` (D279), with this test's directories and
-    /// environment — the second start of A1, or `--status` and `--stop`.
+    /// window's `molf.exe`, with this test's directories and
+    /// environment — the second start of `molf`, or `--status` and `--stop`.
     pub fn run_molf(&self, args: &[&str]) -> Finished {
         let mut command = Command::new(self.binary.with_file_name("molf-com.exe"));
         command.args(self.dirs.as_args()).args(args);
@@ -277,7 +277,7 @@ impl App {
         })
     }
 
-    /// The daemons' workers (DM15), under their masters.
+    /// The daemons' workers, under their masters.
     pub fn workers(&self) -> Vec<u32> {
         procs::with_cmdline(|name, line| {
             name.eq_ignore_ascii_case("molf-server.exe")
@@ -286,7 +286,7 @@ impl App {
         })
     }
 
-    /// The holders of this test's sessions (WIN9a): their command line
+    /// The holders of this test's sessions: their command line
     /// names its runtime directory.
     pub fn holders(&self) -> Vec<u32> {
         procs::with_cmdline(|name, line| {
@@ -294,7 +294,7 @@ impl App {
         })
     }
 
-    /// The tray's processes (TR2), found the same way.
+    /// The tray's processes, found the same way.
     pub fn trays(&self) -> Vec<u32> {
         procs::with_cmdline(|_, line| line.contains("--tray") && procs::mentions(line, &self.root))
     }
@@ -348,7 +348,7 @@ impl App {
     }
 
     /// Types `line` and Enter into `session`, over the protocol — what the
-    /// window sends when a key is pressed in it (T4).
+    /// window sends when a key is pressed in it.
     pub fn type_line(&self, session: SessionId, line: &str) {
         let info = wait_until("the session to type into", SOON, || self.observer().session(session));
         let client = self.typist();
@@ -527,7 +527,7 @@ impl App {
     }
 
     /// How many of molf's toasts the shell holds that say `text`: its
-    /// notification history for molf's app identity (WIN17), read through
+    /// notification history for molf's app identity, read through
     /// WinRT from PowerShell. A toast on screen is out of UI Automation's
     /// and `EnumWindows`'s reach — the shell keeps it in a band of its own.
     pub fn toasts_saying(&self, text: &str) -> usize {
@@ -641,7 +641,7 @@ impl Drop for App {
         }
         procs::sweep(&self.root);
         // A failed test keeps its root: the stderr files and the daemon's
-        // log are the evidence (TS4).
+        // log are the evidence.
         if !std::thread::panicking() {
             let _ = std::fs::remove_dir_all(&self.root);
         }

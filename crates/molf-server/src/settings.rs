@@ -1,5 +1,5 @@
-//! `daemon.json`: the daemon reads it, watches it and is its one writer (C1,
-//! C13). A window does not touch the file: it asks for the values with
+//! `daemon.json`: the daemon reads it, watches it and is its one writer.
+//! A window does not touch the file: it asks for the values with
 //! `SubscribeDaemonSettings` and hands edits over with `EditDaemonSettings`,
 //! which land here and go through the same syntax-tree edit as the window's
 //! own file, comments kept. An editor's save and an edit end the same way:
@@ -36,12 +36,12 @@ pub struct SettingsFile {
 }
 
 /// Read `daemon.json` and start watching it — the directory, not the inode,
-/// so an editor that saves through a rename is still seen (C4). The watch
+/// so an editor that saves through a rename is still seen. The watch
 /// starts from what the store read, so a save in between is not lost.
 pub fn open(dirs: &Dirs) -> DaemonConfigFile {
     let store = Store::<DaemonSettings>::open(dirs.daemon_file(), Platform::current());
     // Written only when it differs: the schema is what makes the file
-    // checkable in an editor (C2).
+    // checkable in an editor.
     if let Err(error) = molf_settings::schema::write_all(&dirs.schemas_dir(), Platform::current()) {
         tracing::warn!("schemas not written: {error}");
     }
@@ -145,7 +145,7 @@ fn state(store: &Store<DaemonSettings>) -> DaemonSettingsState {
     DaemonSettingsState { values: snapshot.values.clone(), overridden: snapshot.overridden.clone() }
 }
 
-/// The phone's extra key rows (MB6), in the protocol's shape.
+/// The phone's extra key rows, in the protocol's shape.
 pub fn extra_keys(settings: &DaemonSettings) -> Vec<Vec<molf_proto::ExtraKey>> {
     settings
         .mobile
@@ -159,8 +159,8 @@ pub fn extra_keys(settings: &DaemonSettings) -> Vec<Vec<molf_proto::ExtraKey>> {
         .collect()
 }
 
-/// What the file could not apply, as conditions every window shows (C3,
-/// D330). Replaced whole on every read: a fixed key is gone from the next
+/// What the file could not apply, as conditions every window shows.
+/// Replaced whole on every read: a fixed key is gone from the next
 /// set.
 fn conditions(store: &Store<DaemonSettings>) -> Vec<Condition> {
     store.snapshot().problems.iter().filter_map(condition).collect()
@@ -188,7 +188,7 @@ fn condition(problem: &Problem) -> Option<Condition> {
             key: key.map(|key| key.split('.').map(str::to_string).collect()).unwrap_or_default(),
             place: problem.place.map(|place| FilePlace { line: place.line, column: place.column }),
         }),
-        // One button, Open file (D330): a fix written into the person's
+        // One button, Open file: a fix written into the person's
         // file from a list is a decision the file's owner makes there.
         remedies: vec![Remedy::OpenFile],
     })

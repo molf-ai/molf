@@ -1,4 +1,4 @@
-//! Putting loaded bindings into a GPUI application (K3).
+//! Putting loaded bindings into a GPUI application.
 //!
 //! This is the whole of the host's share of the keymap: GPUI owns the matcher,
 //! the chord state and the dispatch tree. What is decided here is only how our
@@ -16,7 +16,7 @@ use crate::load::{Binding, Loaded, Source};
 ///
 /// The widget library binds keys of its own before us — an input field's
 /// editing keys, a menu's arrows, `tab` on the window root — and clearing them
-/// leaves a dead text field (D14). GPUI can only clear everything, so
+/// leaves a dead text field. GPUI can only clear everything, so
 /// everything is cleared and the bindings that are not ours are put straight
 /// back, in their order, underneath ours. "Ours" is every binding carrying a
 /// meta: the library sets none, and we always set one.

@@ -1,4 +1,4 @@
-//! The hosts of the window (D201): this machine and every other one
+//! The hosts of the window: this machine and every other one
 //! `hosts` names, each with a link to its daemon. Here the shell carries
 //! out what `molf_core::hosts` decides of the list — follows
 //! `hosts`, tries a new one, takes one out — and names them; the files
@@ -73,7 +73,7 @@ impl Shell {
         molf_core::window::home_or_root(self.home_of(host))
     }
 
-    /// What a host is called (D218): the name its daemon gives itself,
+    /// What a host is called: the name its daemon gives itself,
     /// the same in every window and on every phone; before its hello, the
     /// name it is known by.
     pub fn host_name(&self, host: HostId) -> String {
@@ -91,21 +91,20 @@ impl Shell {
     }
 
     /// A host's name when it is another one than this: what a
-    /// sentence about it names (D211, D217). `None` for this machine,
+    /// sentence about it names. `None` for this machine,
     /// which goes without saying.
     pub fn far_name(&self, host: HostId) -> Option<String> {
         self.links.get(&host).filter(|link| !link.reach.is_local()).map(|_| self.host_name(host))
     }
 
     /// A host's name where a sentence about its daemon has to say
-    /// which (D258): while the window has more than one host, this
+    /// which: while the window has more than one host, this
     /// machine's too. `None` with one — "the daemon" says it all.
     pub fn daemon_named(&self, host: HostId) -> Option<String> {
         (self.hosts().len() > 1).then(|| self.host_name(host))
     }
 
-    /// "The daemon is not connected", naming it when there are several
-    /// (D258).
+    /// "The daemon is not connected", naming it when there are several.
     pub fn disconnected(&self, host: HostId) -> String {
         match self.daemon_named(host) {
             Some(name) => crate::t!("palette-disconnected-on", host = name.as_str()),
@@ -161,7 +160,7 @@ impl Shell {
 
     /// Whose daemon recognises a dictation into a session of `near`: the
     /// rule is the core's and the phone's (`molf_core::provider`), the
-    /// choice `voice.host` in `settings.json` (D214). `None`: nobody would.
+    /// choice `voice.host` in `settings.json`. `None`: nobody would.
     pub fn voice_host(&self, near: Option<HostId>) -> Option<HostId> {
         let near = near.map(|c| self.host_key(c));
         let chosen = self.settings().voice.host.clone();
@@ -169,7 +168,7 @@ impl Shell {
         self.host_by_key(&key).0
     }
 
-    /// The Runs on row (D255): `None` while there is nothing to choose
+    /// The Runs on row: `None` while there is nothing to choose
     /// from; else what the choice in `voice.host` means now.
     pub fn voice_choice(&self) -> Option<provider::Choice<String>> {
         let chosen = self.settings().voice.host.clone();
@@ -235,7 +234,7 @@ impl Shell {
         self.sync_activity(cx);
     }
 
-    /// "Add a host" (D221): a link to `destination` that is not in `hosts`
+    /// "Add a host": a link to `destination` that is not in `hosts`
     /// yet. `None` when the window already has it.
     pub fn try_host(&mut self, destination: String, cx: &mut Context<Self>) -> Option<HostId> {
         let before = self.links.len();
@@ -257,7 +256,7 @@ impl Shell {
 
     /// The host tried answered: into `hosts` — in the place of
     /// `replacing`, when it is a new way to reach that one — and, with a
-    /// `name`, so called in its own `daemon.json` (D218, D221).
+    /// `name`, so called in its own `daemon.json`.
     pub fn adopt_trial(
         &mut self,
         host: HostId,
@@ -282,8 +281,8 @@ impl Shell {
     }
 
     /// Try again, Start, Restart with this build: a try now and the quick
-    /// tries again (D222); with `replace`, a daemon of another build there
-    /// is replaced by this build's, its sessions kept (D204, DM20).
+    /// tries again; with `replace`, a daemon of another build there
+    /// is replaced by this build's, its sessions kept.
     pub fn retry_host(&mut self, host: HostId, replace: bool, cx: &mut Context<Self>) {
         self.drive(host, Event::TryNow { replace }, cx);
         cx.notify();
@@ -300,8 +299,8 @@ impl Shell {
     /// This machine's daemon is of another build that this window did not
     /// replace: the window starts again as that build — the window beside
     /// the daemon's own program, as its lock names it — and the layout goes
-    /// with it through `windows.json` (W12). A button, never by itself: on
-    /// Wayland a window started anew loses its place (DM13–DM20). A
+    /// with it through `windows.json`. A button, never by itself: on
+    /// Wayland a window started anew loses its place. A
     /// window that cannot start says so and stays: quitting would leave the
     /// person with no window at all.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
@@ -335,7 +334,7 @@ impl Shell {
     }
 }
 
-/// "Disconnect a host…": another host out of the window (D211).
+/// "Disconnect a host…": another host out of the window.
 pub(crate) fn disconnect_picker(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     let choices = {
         let shell = crate::gui::shell::shell(cx);

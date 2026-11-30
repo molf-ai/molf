@@ -1,8 +1,8 @@
-//! The window's own pages: Appearance, Terminal, Notifications (C13). Every
+//! The window's own pages: Appearance, Terminal, Notifications. Every
 //! control here is one key of `settings.json`, written as the palette's
-//! theme commands write it — through the syntax tree, comments kept (C12) —
+//! theme commands write it — through the syntax tree, comments kept —
 //! except Option
-//! as Alt on a Mac, which the daemon's engine reads (D133).
+//! as Alt on a Mac, which the daemon's engine reads.
 
 use crate::gui::problems::ConfigFile;
 use gpui_kit::component::{Sizable as _, ThemeMode, ThemeRegistry, h_flex, v_flex};
@@ -100,7 +100,7 @@ impl SettingsView {
             menu
         });
         // The same steps as the keys, through the same call: the stepper is
-        // the zoom keys under a mouse (D159).
+        // the zoom keys under a mouse.
         let percent = (scale::clamp(appearance.zoom.get()) * 100.0).round() as i64;
         let zoom = stepper(
             colors,
@@ -306,7 +306,7 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// Option as Alt is the daemon's (D133): its engine encodes the keys.
+    /// Option as Alt is the daemon's: its engine encodes the keys.
     /// Shown here all the same, where a person looks for it — when the
     /// daemon's machine is a Mac, whatever this one is.
     fn option_as_alt(&self, colors: Colors, cx: &App) -> Option<AnyElement> {

@@ -1,9 +1,9 @@
-//! Terminals after a reboot, a logout and Shut down daemon (spec/daemon.md
-//! DM12–DM12e, D327–D336): the daemon writes its sessions down, and the
-//! next `molf` brings them back — the same ids, so the same tabs, each in
-//! its folder with a fresh shell. A reboot is played the way systemd ends a
-//! user's cgroup: `SIGTERM` to every process of molf and every program in
-//! its sessions at once, the window among them; a power cut as `kill -9`.
+//! Terminals after a reboot, a logout and Shut down daemon: the daemon
+//! writes its sessions down, and the next `molf` brings them back — the
+//! same ids, so the same tabs, each in its folder with a fresh shell. A
+//! reboot is played the way systemd ends a user's cgroup: `SIGTERM` to
+//! every process of molf and every program in its sessions at once, the
+//! window among them; a power cut as `kill -9`.
 //!
 //! These tests run with `sessions.keep_output: false` (the harness's
 //! default); the history itself is the daemon's tests'
@@ -67,7 +67,7 @@ fn on_disk(app: &App) -> BTreeSet<u64> {
 }
 
 /// Waits until every session's record on disk names the folder the daemon
-/// knows it in: a change is written at most five seconds later (DM12a),
+/// knows it in: a change is written at most five seconds later,
 /// and a power cut keeps only what was written.
 fn written(app: &App, sessions: &[SessionInfo]) {
     wait_until("the folders written down", Duration::from_secs(15), || {

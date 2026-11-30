@@ -1,6 +1,5 @@
-//! The phone's core against a daemon in this process, over TCP+TLS (layer
-//! 1 of spec/mobile.md): pairing by link, the live list, rescanning,
-//! forgetting, and coming back after the daemon restarts.
+//! The phone's core against a daemon in this process, over TCP+TLS: pairing
+//! by link, the live list, rescanning, forgetting, and coming back after the daemon restarts.
 
 use std::{
     net::TcpListener,
@@ -27,7 +26,7 @@ fn grid(cols: u16, rows: u16) -> Grid {
     Grid { cols, rows, cell: None }
 }
 
-/// Whether `host`'s daemon has voice input on, as the phone heard (V8).
+/// Whether `host`'s daemon has voice input on, as the phone heard.
 fn voice(core: &Core, host: &str) -> bool {
     core.hosts().iter().any(|h| h.id == host && h.voice)
 }
@@ -43,7 +42,7 @@ fn daemon_json(config: &Path, port: u16) {
 }
 
 /// The network on, and `extra` — more members of the object — as written.
-/// Sessions are not brought back after a stop (`sessions.restore`, D336):
+/// Sessions are not brought back after a stop (`sessions.restore`):
 /// the phone's tests stop a daemon to see its sessions end, and sessions
 /// coming back are the daemon's own tests' (`molf-server/tests/restore.rs`).
 /// On Windows the shell is Git Bash's `sh`: the tests type POSIX into it,
@@ -394,7 +393,7 @@ fn the_stored_state_brings_identity_and_hosts_back() {
     assert_eq!(again.fingerprint(), Some(fingerprint), "a new identity: a second device");
     assert_eq!(again.hosts().len(), 1);
     assert_eq!(again.hosts()[0].id, host);
-    assert_eq!(again.current(None), Some(host.clone()), "the app opens on it (D149)");
+    assert_eq!(again.current(None), Some(host.clone()), "the app opens on it");
     // And it logs in with the certificate alone: no pairing, one device.
     assert!(until(|| again.hosts()[0].status.kind == HostKind::Connected), "{:?}", again.hosts());
     assert_eq!(devices(&desk), 1);
@@ -470,7 +469,7 @@ fn screen_text(core: &Core, host: &str, session: u64) -> String {
 }
 
 /// The daemon's own picture of the session, read by an observer that
-/// looks and leaves (DM10).
+/// looks and leaves.
 fn daemon_text(desk: &Client, id: SessionId) -> String {
     let text = match desk.call_blocking(
         Call::Attach { session: id, cols: 60, rows: 20, interval_ms: None, observer: true, overscan: 0, cell: None },
@@ -506,10 +505,10 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
 
-    // The extra key rows came with the connection (MB6).
+    // The extra key rows came with the connection.
     assert!(until(|| noted.settings.lock().unwrap().contains(&host)));
     assert_eq!(core.extra_keys(host.clone())[0].keys[0].key, "ESC");
-    assert!(!voice(&core, &host), "voice is off until daemon.json says (V8)");
+    assert!(!voice(&core, &host), "voice is off until daemon.json says");
 
     core.attach(host.clone(), session.id.0, grid(40, 12));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()), "no screen");
@@ -536,13 +535,13 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
         InputEvent::Key(KeyInput { key: "enter".into(), mods: 0, text: None, action: KeyAction::Press }),
     );
     // The desk holds no attachment here, so its input alone does not
-    // resize; a phone `Resize` does (MB7).
+    // resize; a phone `Resize` does.
     core.resize(host.clone(), session.id.0, grid(60, 20));
     assert!(until(|| size_of(&daemon, session.id) == (60, 20)));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 60)));
 
     // A paste is one piece; the shell's bracketed paste keeps the text in
-    // the line until Enter, as the phone's text line sends it (MB6).
+    // the line until Enter, as the phone's text line sends it.
     core.paste(host.clone(), session.id.0, "echo pasted-whole".into());
     core.key(host.clone(), session.id.0, "enter".into(), 0, None);
     assert!(until(|| screen_text(&core, &host, session.id.0).contains("\npasted-whole\n")));
@@ -578,7 +577,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
         screen_text(&core, &host, session.id.0)
     );
 
-    // A program with the mouse (D107): the swipe is its wheel, pressed
+    // A program with the mouse: the swipe is its wheel, pressed
     // once a row over the finger's cell, and the viewport stays put.
     // Without the mouse a tap is the interface's: nothing is sent.
     assert!(!core.tap(host.clone(), session.id.0, 3, 2));
@@ -588,7 +587,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     core.scroll(host.clone(), session.id.0, -1.5, 3, 2);
     core.scroll(host.clone(), session.id.0, -0.5, 3, 2);
     core.scroll(host.clone(), session.id.0, 1.0, 3, 2);
-    // A tap is its click there: the left button pressed and let go (MB12).
+    // A tap is its click there: the left button pressed and let go.
     assert!(core.tap(host.clone(), session.id.0, 3, 2));
     // `cat -v` prints them once the line ends. Linux's tty shows them as
     // they come too (`echoctl`); Cygwin's console under ConPTY echoes no
@@ -630,7 +629,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| noted.said(&ActivityWhat::Refused { call: RefusedCall::NoSuchSession })));
 }
 
-/// DM13: after a stop the next daemon has none of the old sessions. The
+/// After a stop the next daemon has none of the old sessions. The
 /// phone connects to it by itself, and the session it showed is gone from
 /// its list and its screen (a showing that survives a reconnect: the
 /// network change below).
@@ -659,7 +658,7 @@ fn a_new_daemon_takes_the_shown_session_away() {
     assert!(!daemon.hub.has_session(session.id));
 }
 
-/// DM13–DM20: a daemon that says it restarts keeps its sessions, and the
+/// A daemon that says it restarts keeps its sessions, and the
 /// phone treats it as the window does — the host stays shown as connected
 /// for the first seconds, the next daemon is tried for at once, and what
 /// was typed in the gap reaches the same session there.
@@ -724,13 +723,13 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
         let shown = core.sessions(host.clone()).into_iter().find(|s| s.id == other.id.0).unwrap().cwd;
         assert_eq!(shown, other.cwd.display());
     }
-    // Dragged to the top, then to the end: the order is the phone's (D210).
+    // Dragged to the top, then to the end: the order is the phone's.
     core.reorder(host.clone(), other.id.0, 0);
     assert!(until(|| core.sessions(host.clone()).first().is_some_and(|s| s.id == other.id.0)));
     core.reorder(host.clone(), other.id.0, 1);
     assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0)));
 
-    // A shell at its prompt goes without a question (S2, D302). One still
+    // A shell at its prompt goes without a question. One still
     // reading its startup files may be running something there, and is
     // asked about: the Stop is repeated until the shell waits.
     assert!(until(|| {
@@ -776,7 +775,7 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
     assert!(until(|| noted.said(&ActivityWhat::Refused { call: RefusedCall::NoSuchSession })));
 }
 
-/// D210: the order is the phone's, so rows of a host away still move.
+/// The order is the phone's, so rows of a host away still move.
 #[test]
 fn rows_of_a_host_away_still_move() {
     let daemon = start(free_port());
@@ -918,7 +917,7 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     assert_eq!(core.hosts()[0].waiting, 1);
 }
 
-/// D157: with two computers paired, a note says which one its session is
+/// With two computers paired, a note says which one its session is
 /// on — by the name the host gives itself, as the hosts list shows it.
 #[test]
 fn a_note_names_its_computer_while_there_are_several() {
@@ -985,7 +984,7 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     let session = spawn(&desk, &folder, "dictate");
     assert!(until(|| !names(&core, &host).is_empty()));
 
-    // Off until daemon.json says so (V8), and the phone hears of it live.
+    // Off until daemon.json says so, and the phone hears of it live.
     assert!(!voice(&core, &host));
     let port = daemon.hub.net_addrs()[0].port();
     daemon_json_with(&daemon.dirs.config, port, r#", "voice": { "enabled": true }"#);
@@ -996,7 +995,7 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     assert!(core.dictation_feed(vec![0; 3200]) < 0.01);
     assert!(core.dictation_feed(loud) > 0.3);
     assert!((core.dictation_seconds() - 1.1).abs() < 0.05, "{}", core.dictation_seconds());
-    // Without a key the daemon says so instead of asking (V7); the call
+    // Without a key the daemon says so instead of asking; the call
     // itself reached the service's door.
     core.dictation_stop();
     let done = noted.dictations.lock().unwrap().clone();
@@ -1259,7 +1258,7 @@ fn until_some<T>(mut check: impl FnMut() -> Option<T>) -> T {
     found.unwrap()
 }
 
-/// T8 on the phone: a tap on a link opens it in the phone's browser. A URL in
+/// Links on the phone: a tap on a link opens it in the phone's browser. A URL in
 /// the text and an OSC 8 address are links; a file on the daemon's disk is
 /// not.
 #[test]
@@ -1332,8 +1331,8 @@ fn a_held_handle_at_the_edge_keeps_the_selection_while_the_picture_scrolls() {
     assert!(selection.start_row < row - 50, "{selection:?}");
 }
 
-/// D203: with two hosts, the one that hears a dictation is the one
-/// chosen under Runs on (D214); without a choice, the session's own when it
+/// With two hosts, the one that hears a dictation is the one
+/// chosen under Runs on; without a choice, the session's own when it
 /// has voice on, else the first that has; and the choice is kept.
 #[test]
 fn a_dictation_is_heard_by_the_host_chosen_for_it() {
@@ -1350,7 +1349,7 @@ fn a_dictation_is_heard_by_the_host_chosen_for_it() {
     daemon_json_with(&second.dirs.config, port, r#", "voice": { "enabled": true }"#);
     assert!(until(|| voice(&core, &two)));
     assert_eq!(core.dictation_host(one.clone()), Some(two.clone()), "the first that hears");
-    assert_eq!(core.runs_on(), None, "one host hears: nothing to choose (D255)");
+    assert_eq!(core.runs_on(), None, "one host hears: nothing to choose");
 
     let port = first.hub.net_addrs()[0].port();
     daemon_json_with(&first.dirs.config, port, r#", "voice": { "enabled": true }"#);
@@ -1363,7 +1362,7 @@ fn a_dictation_is_heard_by_the_host_chosen_for_it() {
     let name = core.hosts().into_iter().find(|h| h.id == two).unwrap().name;
     assert_eq!(core.runs_on(), Some(RunsOn::There { name: name.clone() }));
     // What the hearer's daemon refuses names the hearer, not the session's
-    // host (D258).
+    // host.
     if std::env::var_os(molf_voice::API_KEY_VARIABLE).is_none() {
         let folder = first.dirs.state.parent().unwrap().to_path_buf();
         let session = spawn(&desk1, &folder, "dictate");
@@ -1389,7 +1388,7 @@ fn a_dictation_is_heard_by_the_host_chosen_for_it() {
     assert_eq!(again.runs_on(), None, "one host left");
 }
 
-/// D218: the host's own name replaces the one it was paired under, live,
+/// The host's own name replaces the one it was paired under, live,
 /// and stays for when it is away.
 #[test]
 fn a_renamed_host_is_renamed_on_the_phone() {
@@ -1406,7 +1405,7 @@ fn a_renamed_host_is_renamed_on_the_phone() {
     assert_eq!(again.hosts()[0].name, "studio", "remembered");
 }
 
-/// D250: a phone the daemon revoked is told it is no longer paired there,
+/// A phone the daemon revoked is told it is no longer paired there,
 /// rather than "Can't reach", and is not knocked on again; Try again asks
 /// once more and gets the same answer.
 #[test]
@@ -1420,10 +1419,10 @@ fn a_revoked_phone_knows_it_is_no_longer_paired() {
     let fingerprint = core.fingerprint().unwrap();
     assert!(matches!(desk.call_blocking(Call::RevokeDevice { fingerprint }, WAIT), CallResult::Ok));
     assert!(until(|| core.hosts()[0].status.reason == HostReason::NotPaired), "{:?}", core.hosts());
-    // D260: only the person can settle it, and by pairing anew.
+    // Only the person can settle it, and by pairing anew.
     let status = core.hosts()[0].status;
     assert_eq!((status.kind, status.action), (HostKind::ActionNeeded, Some(molf_mobile::HostAction::PairAgain)));
-    // The same standing is the host's Activity entry (D342).
+    // The same standing is the host's Activity entry.
     let listed = noted.listed();
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert_eq!(listed[0].what, ActivityWhat::Host { reason: HostReason::NotPaired });
@@ -1434,7 +1433,7 @@ fn a_revoked_phone_knows_it_is_no_longer_paired() {
     assert!(until(|| core.hosts()[0].status.reason == HostReason::NotPaired), "{:?}", core.hosts());
 }
 
-/// D250: Pair again after a revocation is a pairing — the new link's
+/// Pair again after a revocation is a pairing — the new link's
 /// secret lets the phone in again, and the line is back.
 #[test]
 fn pair_again_lets_a_revoked_phone_back_in() {
@@ -1553,7 +1552,7 @@ fn a_phone_pairs_with_a_daemon_on_another_machine() {
 }
 
 /// The phone paints a screen in its own theme, Ayu Dark, whatever the desk
-/// told the daemon of its own (T11, D283): the red of the program is the
+/// told the daemon of its own: the red of the program is the
 /// phone's red, the background the phone's.
 #[test]
 fn the_phone_paints_a_screen_in_its_own_theme() {
@@ -1592,7 +1591,7 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-/// MB15, D364: a program draws a picture in a session the phone shows and
+/// A program draws a picture in a session the phone shows and
 /// types into. The phone asks its daemon for it and hands the interface
 /// the PNG, to be decoded as coarsely as it is drawn; once the interface
 /// says its copy is there, the screen draws it on the cells the program
@@ -1643,7 +1642,7 @@ fn a_picture_a_program_draws_is_fetched_decoded_by_the_interface_and_drawn() {
     let whole: PictureRect = one.cells;
     assert_eq!(one.what, PictureWhat::Here { picture, shown: whole, whole }, "all of it, on its cells");
 
-    // The finger on it (MB16): the picture is found under its cells and
+    // The finger on it: the picture is found under its cells and
     // not beside them, and opened it is drawn from the copy the screen
     // holds. Zoomed to one of its pixels a pixel, a copy of all of it is
     // asked for — for the viewer alone — and let go when the viewer closes.
@@ -1694,7 +1693,7 @@ fn a_picture_a_program_draws_is_fetched_decoded_by_the_interface_and_drawn() {
     assert!(!noted.dropped.lock().unwrap().contains(&picture));
 
     // The phone typed last, so its cell is the session's: a program that
-    // asks what a cell measures hears four by eight (T3a).
+    // asks what a cell measures hears four by eight.
     core.paste(host.clone(), id, "sh -c \"while read line; do printf '\\033[16t'; done\"".into());
     core.key(host.clone(), id, "enter".into(), 0, None);
     core.text(host.clone(), id, "ask".into());
@@ -1745,9 +1744,9 @@ impl OutgoingFile for Piecewise {
     fn finished(&self) {}
 }
 
-/// D315 from the phone: a screenshot goes to the session's computer, and
+/// Files from the phone: a screenshot goes to the session's computer, and
 /// its path into the terminal once it is there; arriving says nothing.
-/// One that goes on is a task with its progress (D343), and Stop leaves
+/// One that goes on is a task with its progress, and Stop leaves
 /// nothing over there and pastes nothing.
 #[test]
 fn a_file_from_the_phone_lands_on_the_host_and_its_path_in_the_terminal() {
@@ -1798,7 +1797,7 @@ fn a_file_from_the_phone_lands_on_the_host_and_its_path_in_the_terminal() {
     assert!(!screen_text(&core, &host, session.id.0).contains("big.bin"), "nothing pasted");
 }
 
-/// D343: a batch that did not arrive is a failure with Retry — a toast and
+/// A batch that did not arrive is a failure with Retry — a toast and
 /// an entry that stays; Retry sends the same batch again, the path goes
 /// into the terminal, and the entry is gone.
 #[test]

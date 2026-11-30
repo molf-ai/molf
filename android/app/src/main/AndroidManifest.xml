@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- To hear of a change of network and reconnect at once (MB7). -->
+    <!-- To hear of a change of network and reconnect at once. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -10,8 +10,7 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <!-- No backup: the phone's key would otherwise travel to another phone,
-         which would be a second device without pairing (spec/mobile.md,
-         "Android"). -->
+         which would be a second device without pairing. -->
     <application
         android:name=".MolfApplication"
         android:allowBackup="false"
@@ -20,7 +19,7 @@
         android:theme="@style/Theme.Molf">
         <!-- No recreation on rotation, keyboard or split screen: the
              terminal view keeps its state and only changes size, which is
-             a Resize (MB7). Compose redraws for the new configuration on
+             a Resize. Compose redraws for the new configuration on
              its own. -->
         <activity
             android:name=".MainActivity"
@@ -32,7 +31,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- The pairing link (MB4): from the camera app, a browser or
+            <!-- The pairing link: from the camera app, a browser or
                  `adb shell am start -d`. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -40,7 +39,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="molf" android:host="pair" />
             </intent-filter>
-            <!-- Files into a session (D315): Share → molf, one or several. -->
+            <!-- Files into a session: Share → molf, one or several. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

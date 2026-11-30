@@ -42,8 +42,7 @@ pub fn hostname() -> &'static str {
 /// input runs in canonical mode. The password entry is what the user chose.
 ///
 /// Windows has neither, and `SHELL` is not read there (as VS Code and Zed
-/// do not): PowerShell 7, then Windows PowerShell, then `%COMSPEC%`
-/// (spec/windows.md, slice 2).
+/// do not): PowerShell 7, then Windows PowerShell, then `%COMSPEC%`.
 #[cfg(windows)]
 pub fn login_shell() -> String {
     windows_shells().into_iter().next().unwrap_or_else(|| "cmd.exe".to_string())
@@ -213,7 +212,7 @@ pub fn program_in(dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// The person's environment as a new logon would have it, read from the
-/// registry now, not inherited (D266): what a person installs while the
+/// registry now, not inherited: what a person installs while the
 /// daemon runs is there. The process's own when Windows will not make one.
 #[cfg(windows)]
 pub fn logon_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {

@@ -12,7 +12,7 @@
 //! on this console, and its exit code is this one's. For the window — `molf`,
 //! `molf DIR` — it waits only until the window is up (`WaitForInputIdle`) or
 //! `molf.exe` has left: a folder that is not there, an option it does not
-//! know, or a window opened by the molf already running (A4) end it at once,
+//! know, or a window opened by the molf already running end it at once,
 //! with its word on this console and its code. Then the prompt comes back
 //! and the window goes on.
 

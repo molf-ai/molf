@@ -1,14 +1,14 @@
-//! molf-server: the daemon and what runs beside it, without a window (D202).
+//! molf-server: the daemon and what runs beside it, without a window.
 //!
 //!   molf-server daemon    the service that owns the sessions; `molf` starts
 //!                         it from the same directory when none answers. It
 //!                         is the master (`master.rs`), and runs the daemon
 //!                         proper as `molf-server worker` under it
 //!   molf-server restart   replace the daemon with this build's, the
-//!                         sessions kept (DM13–DM20)
+//!                         sessions kept
 //!   molf-server status    whether the daemon runs, and with how many sessions
-//!   molf-server stop      stop the daemon and every session in it (DM4)
-//!   molf-server pair      show a code for pairing a phone (MB4)
+//!   molf-server stop      stop the daemon and every session in it
+//!   molf-server pair      show a code for pairing a phone
 //!   molf-server devices   the paired phones; with --revoke FINGERPRINT,
 //!                         forget one
 //!   molf-server proxy     for a window on another machine, through ssh:
@@ -20,7 +20,7 @@
 //!   molf-server print-env FILE
 //!                         this environment into FILE, for `login.rs`
 //!   molf-server version   this build
-//!   molf-server wire      the fingerprint of its protocol (D286): a window
+//!   molf-server wire      the fingerprint of its protocol: a window
 //!                         of another build looks for it through ssh
 //!
 //! `molf --status` and its kin run these. Every command but `version` and
@@ -38,7 +38,7 @@ mod proxy;
 
 use molf_platform::{Dirs, logging};
 
-/// This build (D204, `build.rs`).
+/// This build (`build.rs`).
 pub const BUILD: &str = env!("MOLF_BUILD");
 
 /// The flags that take a directory; `Dirs` reads them.
@@ -75,7 +75,7 @@ fn main() {
             };
             let (dirs, _) = options(rest, false);
             logging::init(logging::Role::Daemon);
-            // Not the environment it was started with (D208).
+            // Not the environment it was started with.
             let runtime = dirs.runtime.clone();
             let timing = molf_server::Timing::from_env();
             let settle = move || match login::environment(&runtime, timing.login_shell) {
@@ -169,15 +169,15 @@ fn options(args: Vec<String>, revoke: bool) -> (Dirs, Option<String>) {
     (Dirs::resolve(&flags), revoked)
 }
 
-/// The tray is `molf --tray` with the daemon's directories (TR2), when `molf`
-/// lies beside this file, or the tray's bundle in `molf.app` (D326). On a
+/// The tray is `molf --tray` with the daemon's directories, when `molf`
+/// lies beside this file, or the tray's bundle in `molf.app`. On a
 /// server neither does, and there is no tray — nor a desktop to show one on.
 fn start_tray(dirs: &Dirs) -> Option<molf_server::StartTray> {
     if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
-    // macOS: the tray's own bundle inside `molf.app` (D326); a build without
+    // macOS: the tray's own bundle inside `molf.app`; a build without
     // the bundle — cargo's — runs the `molf` beside.
     let helper = if cfg!(target_os = "macos") { molf_platform::bundle::tray_beside(&exe) } else { None };
     let molf = helper.unwrap_or_else(|| exe.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX)));
@@ -187,7 +187,7 @@ fn start_tray(dirs: &Dirs) -> Option<molf_server::StartTray> {
     let args = dirs.as_args();
     // The tray is a process of the desktop, like the window, not a session:
     // it starts in the environment the daemon was started from, taken now,
-    // before the daemon's becomes the login shell's (D208) — which knows no
+    // before the daemon's becomes the login shell's — which knows no
     // display and no bus to put an icon on.
     let started_with: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
     Some(Box::new(move || {

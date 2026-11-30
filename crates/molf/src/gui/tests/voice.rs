@@ -1,12 +1,12 @@
-//! Dictation (V1–V8, D203, D214).
+//! Dictation.
 
 use super::*;
 
-/// V1–V2: the key opens the microphone for the terminal it is pressed in,
+/// The key opens the microphone for the terminal it is pressed in,
 /// and there is one recording for the whole window process: cancelled from
 /// another terminal, it is gone. Stopping is not tested here — it sends the
 /// recording to the service from a thread of its own, which the test
-/// scheduler cannot follow (TS2); the live layer does that end to end.
+/// scheduler cannot follow; the live layer does that end to end.
 #[gpui_kit::test]
 fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &mut TestAppContext) {
     launch(cx, Daemon::default());
@@ -39,7 +39,7 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
     assert_eq!(dictation(cx), None);
 }
 
-/// V8: with voice off in the daemon the key does nothing at all; the
+/// With voice off in the daemon the key does nothing at all; the
 /// daemon turning it on, the same key records.
 #[gpui_kit::test]
 fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppContext) {
@@ -84,7 +84,7 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
     assert!(!recording(cx));
 }
 
-/// V5, D342: the pill sits in the terminal the text will go to, and a
+/// The pill sits in the terminal the text will go to, and a
 /// window that does not show that terminal says so on its Activity button
 /// instead. Escape discards while the microphone is open, and so does the
 /// pill's cross.
@@ -128,7 +128,7 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
     assert!(!recording(cx), "the cross discards");
 }
 
-/// D203: whose daemon recognises — the one `voice.host` names; without a
+/// Whose daemon recognises — the one `voice.host` names; without a
 /// name, the session's own host when its daemon has voice on, else the
 /// first that has.
 #[gpui_kit::test]
@@ -159,7 +159,7 @@ fn dictation_goes_to_the_host_that_can_hear_it(cx: &mut TestAppContext) {
     assert_eq!(hearer(cx, Some(0)), Some(1));
 }
 
-/// D214: which host recognises is the app's setting, on Microphone,
+/// Which host recognises is the app's setting, on Microphone,
 /// and says in words what that means now; a daemon's Dictation page only
 /// points there.
 #[gpui_kit::test]
@@ -178,7 +178,7 @@ fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
     assert_eq!(hearer, Some(1));
 }
 
-/// D255: Runs on is there only while there is something to choose — voice
+/// Runs on is there only while there is something to choose — voice
 /// on in two hosts or more — and the daemon's Dictation page points to
 /// it only then; with one, neither is drawn.
 #[gpui_kit::test]
@@ -210,7 +210,7 @@ fn runs_on_only_with_two_hosts_that_hear(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("go-runs-on").is_some(), "two hear: the pointer is back");
 }
 
-/// D214: with "Runs on" naming a host that cannot hear, the reason
+/// With "Runs on" naming a host that cannot hear, the reason
 /// said is that host's — out of reach, or dictation off there — and
 /// not "set voice.enabled in daemon.json", which would send the person
 /// to the wrong file.

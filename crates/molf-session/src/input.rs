@@ -6,7 +6,7 @@
 //! daemon's connection threads and the engine's own reply hook, which runs
 //! under the engine lock on the thread that reads the pty. Neither may wait on
 //! a program. So nothing writes to the pty but one thread, and everything
-//! else hands it bytes and leaves (PR12).
+//! else hands it bytes and leaves.
 
 use std::{
     collections::VecDeque,
@@ -19,7 +19,7 @@ use ghostty_vt::{MouseAction, MouseEvent};
 
 /// A key press as the window saw it, in GPUI's vocabulary: `a`, `enter`,
 /// `f5`, `pageup`. Turning it into bytes is the engine's business, because
-/// the bytes depend on modes only the engine knows (T4, T20).
+/// the bytes depend on modes only the engine knows.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Key {
     pub key: String,
@@ -105,7 +105,7 @@ impl std::error::Error for InputError {}
 
 /// How much input may wait for a program that is not reading.
 ///
-/// Not a quota on pasting (A20): a paste is limited by memory like anything
+/// Not a quota on pasting: a paste is limited by memory like anything
 /// else, and a program that reads gets all of it. The number exists only so
 /// that a program which stopped reading — suspended, wedged, or `sleep` —
 /// cannot make the daemon grow without bound while someone leans on a key or

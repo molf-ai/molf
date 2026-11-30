@@ -1,4 +1,4 @@
-//! Everything molf tells a person beside a terminal's own content (D342):
+//! Everything molf tells a person beside a terminal's own content:
 //! one list of entries, each with what it is about, what the person has to
 //! do, and what they can do — as data, so that a daemon's condition, a task
 //! of this client and a refused call are drawn by the same code, on every
@@ -9,7 +9,7 @@
 //! its own but a consequence of how long an entry lives and who caused it
 //! (`toasts`): no place can forget to pop one up, or pop up the wrong kind.
 //! Each source replaces its own entries as a whole, as a daemon's
-//! conditions do (D330): no subscriptions, no "take it down when…".
+//! conditions do: no subscriptions, no "take it down when…".
 //!
 //! The words are each client's (the window's catalogue, the phone's
 //! resources); `What` is typed so that every message is a whole variant
@@ -79,13 +79,13 @@ impl About {
 pub enum Source<K: Key> {
     /// How a host stands ([`status::of`](crate::status::of)).
     Link(K::HostId),
-    /// A daemon's conditions (D330).
+    /// A daemon's conditions.
     Conditions(K::HostId),
     /// The client's own file of settings.
     Config(ConfigFile),
     /// A batch of files on its way to a session.
     Upload(u64),
-    /// The one dictation there can be (V1).
+    /// The one dictation there can be.
     Voice,
     /// Said once: a refused call, news.
     Said(u64),
@@ -153,13 +153,13 @@ pub enum Voice {
 }
 
 /// A call the daemon refused, by what was asked: the same refusal reads
-/// differently for a rename and for a keystroke (D91).
+/// differently for a rename and for a keystroke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
     Input,
     NoSuchSession,
     /// The rows moved before the selection was read: nothing was copied
-    /// rather than other text (T5).
+    /// rather than other text.
     SelectionMoved,
     Copy,
     Rename,
@@ -171,13 +171,13 @@ pub enum Refused {
 }
 
 /// What an entry says. Every message is a whole variant; its facts go into
-/// its fields (L3, L4).
+/// its fields.
 #[derive(Debug, Clone, PartialEq)]
 pub enum What {
     /// How a host stands, when it is not simply connected; the words come
     /// with the facts the client reads from the link itself.
     Host(Reason),
-    /// A daemon's condition (D330).
+    /// A daemon's condition.
     Condition(ConditionKind),
     /// Files on their way to a session: the file going now, and how many
     /// the batch has.

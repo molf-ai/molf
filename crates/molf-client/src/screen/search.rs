@@ -1,4 +1,4 @@
-//! Matches of a search on a copy of the screen (T7).
+//! Matches of a search on a copy of the screen.
 //!
 //! The daemon searches the history and scrolls to a match; a client marks the
 //! other matches on the rows it shows. Both must agree on what matches, or a

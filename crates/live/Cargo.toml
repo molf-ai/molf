@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# Layer 3 (TS3): the built application under a display, a session bus and an
+# Layer 3: the built application under a display, a session bus and an
 # accessibility bus of each test's own. Not `molf-*` on purpose: the root
 # manifest's `default-members` takes every `crates/molf-*`, and the quick loop
-# must not build zbus and atspi for tests nobody asked to run (TS6). Run with
+# must not build zbus and atspi for tests nobody asked to run. Run with
 # `cargo xtask live`.
 
 [lib]
@@ -29,10 +29,10 @@ molf-proto.workspace = true
 molf-layout.workspace = true
 molf-platform.workspace = true
 
-# Linux: the display, the buses and the accessibility tree (TS3).
+# Linux: the display, the buses and the accessibility tree.
 [target.'cfg(target_os = "linux")'.dependencies]
-# One API over AT-SPI with selectors and a tree dump; research/ui-automation in
-# the archive says why this and not atspi by hand. `testing` opens
+# One API over AT-SPI with selectors and a tree dump, rather than atspi by
+# hand. `testing` opens
 # `create_provider`: a provider per test, each on its own bus, instead of the
 # process-wide singleton that would tie every test to the first bus it saw.
 xa11y = { version = "0.15", features = ["testing"] }
@@ -40,7 +40,7 @@ xa11y = { version = "0.15", features = ["testing"] }
 # own bus. The same major as xa11y's, so one copy is built.
 zbus = "5"
 
-# Windows (spec/windows.md, slice 3): the same xa11y over UI Automation and
+# Windows: the same xa11y over UI Automation and
 # `SendInput`; the desktop's windows through the Win32 API.
 [target.'cfg(windows)'.dependencies]
 xa11y = { version = "0.15", features = ["testing"] }
@@ -50,7 +50,7 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# macOS: the WindowServer's list of what is on screen (TS9), the one thing a
+# macOS: the WindowServer's list of what is on screen, the one thing a
 # process without the accessibility permission can still read.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { version = "0.3", default-features = false, features = [

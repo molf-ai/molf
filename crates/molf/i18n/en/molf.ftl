@@ -20,7 +20,7 @@ cli-window-shown-there = molf showed its window on the desktop where it is runni
 cli-stop-all-asked-there = molf asks on the desktop where it is running whether to shut down the daemon.
 cli-window-unconfirmed = molf on its desktop did not confirm that the window opened.
 
-## The tray icon (TR4)
+## The tray icon
 
 tray-title = molf
 tray-sessions = { $count ->
@@ -49,7 +49,7 @@ daemon-seat-taken = Another molf window follows these sessions now. This one no 
 daemon-seat-taken-on = Another molf window follows the sessions on { $host } now. This one no longer does; close it and use the other.
 daemon-net-listen = This entry of net.listen in daemon.json is not listened on.
 daemon-net-identity = molf cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone.
-# Sessions whose holders need a newer daemon (D313): left running, not shown.
+# Sessions whose holders need a newer daemon: left running, not shown.
 daemon-newer-sessions-place = Sessions
 daemon-newer-sessions = { $count ->
     [one] One session was started by a newer molf, which this one cannot show. It is left running.
@@ -207,7 +207,7 @@ cmd-daemon-open-file = Open daemon.json
 cmd-daemon-pair-phone = Pair a phone
 cmd-daemon-paired-devices = Paired devices
 
-## Pairing a phone (MB4)
+## Pairing a phone
 
 pair-title = Pair a phone
 pair-paired-title = Paired
@@ -295,7 +295,7 @@ session-reset-name = Reset name
 session-open-in-new-window = Open in new window
 session-stop = Stop
 
-## Other hosts in the list (spec/remote.md RM11)
+## Other hosts in the list
 
 host-connecting-to = Connecting to { $host }…
 host-cant-reach-title = molf can't reach { $host }
@@ -481,7 +481,7 @@ keymap-keystroke-not-a-key = “{ $written }”: “{ $key }” is not a key.
 keymap-bound-twice = “{ $keystrokes }” is bound twice in the same context: “{ $winner }” wins over “{ $loser }”.
 keymap-refused = This binding was not accepted: { $detail }
 
-## The settings window (C13)
+## The settings window
 
 settings-title = Settings
 settings-close = Close settings
@@ -490,7 +490,7 @@ settings-group-hosts = Hosts
 settings-add-host = Add a host…
 settings-host-here-about = This host
 settings-host-about = Another host, reached over SSH
-# The three kinds a host is in, said beside it (D254, D260): whether
+# The three kinds a host is in, said beside it: whether
 # to wait or to act. The reason is said where the person looks closer.
 host-connected = Connected
 host-not-connected = Not connected
@@ -785,7 +785,7 @@ settings-idle = Stop when idle
 settings-idle-about = Seconds after the last window closes with no terminal left.
 settings-idle-net = Not used while devices are let in: molf stays up for them.
 
-## Activity (D342): the button in the top bar, its list, its toasts.
+## Activity: the button in the top bar, its list, its toasts.
 activity-title = Activity
 activity-button = Activity: { $entries }
 activity-percent = { $what } · { $percent }%

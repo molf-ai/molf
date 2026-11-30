@@ -1,10 +1,10 @@
 {
-  # Two ways to build molf, one toolchain (A10): `cargo build` in the dev
+  # Two ways to build molf, one toolchain: `cargo build` in the dev
   # shell (nix/shell.nix) and `nix build`, the package (nix/package.nix), so
   # the tarball and the daemon are one build with one compiler. Both read
   # every pin from one file of the tree, and cargo needs no Nix to read them:
   # Rust from rust-toolchain.toml, Ghostty from vendor/ghostty.toml, the
-  # patched crates from vendor/patches/crates.toml (D273).
+  # patched crates from vendor/patches/crates.toml.
   description = "molf — native terminal workspace for coding agents";
 
   inputs = {
@@ -24,7 +24,7 @@
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
           # The Android SDK is Google's and comes under Google's licence; the
-          # phone client (spec/mobile.md, MB-0) is built with it, and this is
+          # phone client is built with it, and this is
           # the consent nix asks for before it fetches anything of it.
           config = {
             allowUnfree = true;
@@ -41,7 +41,7 @@
           wayland libxkbcommon libxcb libx11 libxcursor
           vulkan-loader fontconfig freetype
         ];
-        # The microphone (V3): cpal's PipeWire host links libpipewire and
+        # The microphone: cpal's PipeWire host links libpipewire and
         # generates its bindings with bindgen at build time; ALSA is cpal's
         # fallback host and is always linked on Linux. On macOS the backend
         # is CoreAudio, in the SDK.

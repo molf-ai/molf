@@ -1,4 +1,4 @@
-//! Files sent into sessions (D315): the folder they land in, their names,
+//! Files sent into sessions: the folder they land in, their names,
 //! and how long they stay.
 //!
 //! The file is the agent's to read by the path pasted for it, so the path
@@ -15,7 +15,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// How long a sent file stays (D338): long enough for `claude --resume`
+/// How long a sent file stays: long enough for `claude --resume`
 /// days later to read it again by its path, short enough that nobody has
 /// to clean up after screenshots.
 pub const KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -68,7 +68,7 @@ impl Folder {
 
     /// What uploads of an earlier run left: a daemon that crashed or was
     /// killed never dropped them. Only at the start: the master starts one
-    /// worker after the last has ended (D312), so no other daemon writes
+    /// worker after the last has ended, so no other daemon writes
     /// here, and no client of this one has begun yet. A part file goes with
     /// its name's empty placeholder; a name that has content is a file that
     /// did arrive.

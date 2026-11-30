@@ -1,9 +1,9 @@
-//! The session list (S2, S3, D289): rows, names, closing, and the list as a
+//! The session list: rows, names, closing, and the list as a
 //! tab.
 
 use super::*;
 
-/// S2: into the list and out again with the keyboard; F2 renames in place and
+/// Into the list and out again with the keyboard; F2 renames in place and
 /// Escape gives the keyboard straight back to the terminal.
 #[gpui_kit::test]
 fn the_list_renames_and_hands_the_keyboard_back(cx: &mut TestAppContext) {
@@ -21,7 +21,7 @@ fn the_list_renames_and_hands_the_keyboard_back(cx: &mut TestAppContext) {
     assert!(terminal_focused(window, 2, cx), "Escape gives the keyboard back at once");
 }
 
-/// S2: a click on a hidden session's row opens it in the active group of
+/// A click on a hidden session's row opens it in the active group of
 /// this window, and the keyboard goes with it.
 #[gpui_kit::test]
 fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
@@ -36,7 +36,7 @@ fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
     assert!(terminal_focused(window, 2, cx));
 }
 
-/// D289: closing the tab of a session with a program running hides the tab
+/// Closing the tab of a session with a program running hides the tab
 /// and asks nothing; the session lives on in the list. One at its prompt
 /// ends with its tab.
 #[gpui_kit::test]
@@ -77,7 +77,7 @@ fn delete_in_the_name_field_is_not_stop(cx: &mut TestAppContext) {
     assert_eq!(sessions(cx).len(), 1, "a shell at its prompt, so no question");
 }
 
-/// S2, S3: a row dragged above another moves there.
+/// A row dragged above another moves there.
 #[gpui_kit::test]
 fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
     let window = start(cx, 3);
@@ -92,7 +92,7 @@ fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
     assert!(ws.windows()[0].groups().any(|g| g.only_list()));
 
     // Let go below the rows, near the bottom edge of the list's group: still
-    // the list's, not a split under it (D115).
+    // the list's, not a split under it.
     let list_group = ws.find_tab(ws.windows()[0].list_tab().unwrap()).unwrap().1;
     let mut vcx = VisualTestContext::from_window(window, cx);
     let second = center(&mut vcx, "session-2");
@@ -104,7 +104,7 @@ fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
     assert_eq!(sessions(cx), vec![3, 1, 2], "and nothing moved: no line stood anywhere");
 }
 
-/// S2: a row dropped on the right edge of a group splits with its session;
+/// A row dropped on the right edge of a group splits with its session;
 /// a hidden one is opened there.
 #[gpui_kit::test]
 fn a_row_dropped_on_an_edge_splits(cx: &mut TestAppContext) {
@@ -121,7 +121,7 @@ fn a_row_dropped_on_an_edge_splits(cx: &mut TestAppContext) {
     assert_eq!(ws.windows()[0].active().tabs()[0].session().unwrap(), SessionId::new(0, 2));
 }
 
-/// Acceptance 2 of sessions.md, the last part: Reset name gives the automatic
+/// Reset name gives the automatic
 /// name back. The menu dispatches the same command.
 #[gpui_kit::test]
 fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
@@ -138,7 +138,7 @@ fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
     assert_eq!(name(cx), "session 1");
 }
 
-/// Acceptance 4 of sessions.md: a session open in another window is shown
+/// A session open in another window is shown
 /// there — the click makes that window the active one, and moves nothing.
 #[gpui_kit::test]
 fn a_row_open_elsewhere_raises_that_window(cx: &mut TestAppContext) {
@@ -157,7 +157,7 @@ fn a_row_open_elsewhere_raises_that_window(cx: &mut TestAppContext) {
     assert_eq!(ws.find_tab(ws.tab_of(SessionId::new(0, 2)).unwrap()).unwrap().0, second, "not moved");
 }
 
-/// D84: the session list is a tab — dragged by its tab to the right edge it
+/// The session list is a tab — dragged by its tab to the right edge it
 /// stands there, and a terminal dropped on its group joins it.
 #[gpui_kit::test]
 fn the_list_moves_like_a_tab_and_takes_terminals(cx: &mut TestAppContext) {
@@ -186,7 +186,7 @@ fn the_list_moves_like_a_tab_and_takes_terminals(cx: &mut TestAppContext) {
     assert_eq!(ws.find_tab(ws.tab_of(SessionId::new(0, 2)).unwrap()).unwrap().1, list_group);
 }
 
-/// P16, W22 in the archive: a session in another window is brought here from
+/// A session in another window is brought here from
 /// the list, and a window of one terminal puts it back with its button.
 #[gpui_kit::test]
 fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext) {
@@ -198,7 +198,7 @@ fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext
     assert!(ws.reattach_target(torn).is_some(), "the torn window has somewhere to go back");
 
     // Its "Bring here" in the first window's list pulls the session back:
-    // shown on hover, as in the archive.
+    // shown on hover.
     let mut vcx = VisualTestContext::from_window(window, cx);
     let row = center(&mut vcx, "session-2");
     vcx.simulate_mouse_move(row, None, Modifiers::default());
@@ -212,7 +212,7 @@ fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext
 }
 
 /// A question asked in a dialog keeps the keyboard while the layout changes
-/// behind it: here the Stop question about a running program (D302), and
+/// behind it: here the Stop question about a running program, and
 /// another session ending — with a tab and without one.
 #[gpui_kit::test]
 fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext) {

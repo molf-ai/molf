@@ -1,4 +1,4 @@
-//! What was typed outlives the connection it was typed on (D361): a
+//! What was typed outlives the connection it was typed on: a
 //! client types as one typist on every connection it makes, sends again
 //! what the daemon did not say it took, and the daemon takes each input
 //! once.

@@ -1,4 +1,4 @@
-//! The pictures of the terminals the phone shows (MB15, T16, D363, D364).
+//! The pictures of the terminals the phone shows.
 //!
 //! What to ask the daemons for, in which order, how much at a time and
 //! what to keep is `molf_client::images::ImageStore`'s, the same rules the
@@ -142,7 +142,7 @@ struct Decoding {
     made_for: For,
 }
 
-/// The picture a person opened to look at alone (MB16): whose it is, and
+/// The picture a person opened to look at alone: whose it is, and
 /// how closely the viewer draws it now.
 struct Viewer {
     host: Fingerprint,

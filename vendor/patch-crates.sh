@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds vendor/crates/<name> for every crate in vendor/patches/crates.toml:
 # the `.crate` at the pinned version and checksum, unpacked, with
-# vendor/patches/<name>/*.patch applied in name order (D271). Cargo takes the
+# vendor/patches/<name>/*.patch applied in name order. Cargo takes the
 # result through `[patch.crates-io]` and cannot resolve the workspace without
 # it. The dev shell runs this on entry; a stamp of the pin and the patches
 # makes that free when nothing moved, and a moved patch never builds stale.

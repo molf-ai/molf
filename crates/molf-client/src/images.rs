@@ -1,4 +1,4 @@
-//! The pictures of the screens a client shows (D363): which to ask the
+//! The pictures of the screens a client shows: which to ask the
 //! daemon for, in which order and how much at a time, and which to keep.
 //!
 //! A screen names its pictures by key (`Placement::image`) and carries no

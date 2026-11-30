@@ -7,7 +7,7 @@ pub(crate) struct Request {
     /// `runtime/h`, where the holder's socket — its marker on Windows — goes.
     pub(crate) dir: PathBuf,
     /// `--name`: what the socket, the marker and the pipe are called, drawn
-    /// by the daemon (D311).
+    /// by the daemon.
     pub(crate) name: String,
     pub(crate) id: u64,
     pub(crate) cols: u16,

@@ -1,7 +1,6 @@
 # The width the code was written to, and the long single-line forms it uses
 # (an `if` on one line, a call with all its arguments on one line). Chosen
 # against the tree as it was: these two settings moved the fewest lines of
-# the stable options. Spikes under `research/` are workspaces of their own
-# and frozen; `cargo fmt --all` does not reach them.
+# the stable options.
 max_width = 120
 use_small_heuristics = "Max"

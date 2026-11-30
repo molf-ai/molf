@@ -1,7 +1,6 @@
 //! A tab carried out of the window by the mouse becomes a window of its own
 //! at the release point, with the same process in it; carried back, it
-//! rejoins the first window and the second one closes (windowing.md,
-//! acceptance 2 and 3; W5–W8). What layer 2 cannot show: real X windows, a
+//! rejoins the first window and the second one closes. What layer 2 cannot show: real X windows, a
 //! real pointer grab, and the drop outside every window.
 
 use live::{SOON, app::App, centre, named, nonce, procs, role, wait_until};
@@ -34,7 +33,7 @@ fn tearoff() {
     let second = app.x_window(2);
     let (x, y, _, _) = app.x.geometry(second).unwrap();
     // The window puts the tab's strip under the pointer: its corner is a
-    // little above and to the left of the release (W7).
+    // little above and to the left of the release.
     assert!(near((x, y), (release.0 - 60, release.1 - 15)), "window 2 at {x},{y}, released at {release:?}");
     let layout = app.layout().unwrap();
     assert_eq!(window_of(&layout, torn), Some(2));
@@ -59,7 +58,7 @@ fn tearoff() {
     // The last tab of a window, dragged to empty desktop, goes where any tab
     // released there goes: a new window at the release point. The window it
     // leaves has no tab and closes, as a window without tabs does beside
-    // other windows (W2, W5).
+    // other windows.
     drag_until(&app, 1, &tab, release, "the tab out again", |l| l.windows().len() == 2);
     let before = app.x_window(2);
     let elsewhere = (400, 930);

@@ -1,11 +1,11 @@
 //! Sessions on disk, so that they come back after a reboot, a logout or
-//! Shut down daemon (D327–D336; spec/daemon.md DM12–DM12e).
+//! Shut down daemon.
 //!
 //! What a session leaves behind, in `sessions/<id>/` of the daemon's state
 //! folder:
 //! - `record.json` — the open part ([`Record`]): id, name, order, folder,
 //!   size, when it was written, and the slot an agent will fill
-//!   (agent-resume.md) so that step does not change the format;
+//!   so that step does not change the format;
 //! - `output.bin` — its recent output ([`Output`]: history, a full-screen
 //!   program's frame, the `Restored` marks), gzip'd and sealed with the key
 //!   in `sessions/key` ([`seal`], [`Key`]).

@@ -3,7 +3,7 @@
 //!
 //! Fixtures `exec` their last command explicitly. Left implicit, Linux's
 //! `/bin/sh` does it anyway and Darwin's does not, and the test is then about
-//! the shell (A18).
+//! the shell.
 
 use std::path::Path;
 
@@ -56,8 +56,8 @@ mod events {
     }
 
     /// A child that left the pty's session and kept the terminal open
-    /// (`setsid`, a daemonising server) does not hold the exit back either
-    /// (DM10): the hangup reaches every open file of the terminal, not only
+    /// (`setsid`, a daemonising server) does not hold the exit back either:
+    /// the hangup reaches every open file of the terminal, not only
     /// the processes of its session.
     #[cfg(target_os = "linux")]
     #[test]
@@ -95,7 +95,7 @@ mod events {
         assert_eq!(decode("kitty-shell-cwd://desktop"), None, "no path after the host");
     }
 
-    /// A shell over ssh reports the remote folder (T13). The same path here
+    /// A shell over ssh reports the remote folder. The same path here
     /// is some other folder, or none.
     #[test]
     fn a_folder_on_another_machine_is_not_a_folder_here() {
@@ -357,7 +357,7 @@ mod paste_mouse_focus {
 mod queue {
     use super::*;
 
-    /// PR12: no way in ever waits for the program, and what does not fit is
+    /// No way in ever waits for the program, and what does not fit is
     /// refused whole.
     #[test]
     fn input_to_a_program_that_does_not_read_queues_and_then_refuses() {
@@ -423,7 +423,7 @@ mod queue {
 
     /// Claude Code asks for the status protocol and sends DA1 behind the
     /// question: the answer must come first, or the protocol reads as
-    /// unsupported (D297).
+    /// unsupported.
     #[test]
     fn the_status_query_is_answered_before_the_da1_behind_it() {
         let mut probe = Probe::start(
@@ -449,7 +449,7 @@ mod queue {
 
 /// What a Unix daemon after this one must not do again: answer a query,
 /// ring a bell. Windows' console host answers the device-attributes query
-/// itself, so the test is this system's (DM18).
+/// itself, so the test is this system's.
 mod adoption {
     use super::super::adoption::{listener, socket_of};
     use super::*;
@@ -485,7 +485,7 @@ mod adoption {
 mod cell {
     use super::*;
 
-    /// D363: the pixels of a cell come with the size, and the program is
+    /// The pixels of a cell come with the size, and the program is
     /// told the same by the pty (`TIOCGWINSZ`) and by the engine
     /// (`CSI 16 t`) — a picture sized by one and placed by the other would
     /// not fit. Until a window says its own, the cell is the nominal one.
@@ -550,7 +550,7 @@ mod cell {
 mod images {
     use super::*;
 
-    /// D363: a picture a program drew comes with the rows it stands on, by
+    /// A picture a program drew comes with the rows it stands on, by
     /// absolute row and in the cell the terminal is sized with — and with
     /// the rows around the viewport as with the viewport itself, so a
     /// client that asked for rows around holds the pictures on them before

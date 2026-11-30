@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
         Log.i(TAG, "onTrimMemory $level")
         super.onTrimMemory(level)
         // In the background and asked for memory: what the screens do not
-        // name of pictures goes (MB15). Levels below that are of an app in
+        // name of pictures goes. Levels below that are of an app in
         // front, where scrolling back to a picture is the next thing done.
         if (level >= TRIM_MEMORY_BACKGROUND) bridge.memoryTrimmed()
     }
@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /// The app is in front: connections proved alive or made anew, the
-    /// showings attached again (MB7).
+    /// showings attached again.
     override fun onStart() {
         super.onStart()
         Log.i(TAG, "onStart")
@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /// Out of sight: showings detached now, connections closed after the
-    /// grace (D126).
+    /// grace.
     override fun onStop() {
         Log.i(TAG, "onStop")
         unwatchNetwork()
@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
 
     /// A change of network — Wi-Fi to mobile, the VPN up — remakes every
     /// connection at once rather than waiting for a socket to admit it is
-    /// dead (MB7).
+    /// dead.
     private fun watchNetwork() {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /// An agent's notification tapped: its session opens (D149). Taken
+    /// An agent's notification tapped: its session opens. Taken
     /// once, like the link.
     private fun takeNotification(intent: Intent?) {
         val host = intent?.getStringExtra(Notifier.EXTRA_HOST) ?: return
@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
         if (session >= 0) bridge.openFromNotification(host, session.toULong())
     }
 
-    /// Shared to molf from another app (D315, story 7): one file or
+    /// Shared to molf from another app: one file or
     /// several; the Send to sheet asks which session. Taken once.
     private fun takeShare(intent: Intent?) {
         val action = intent?.action ?: return
@@ -164,11 +164,11 @@ fun android.content.Context.outgoing(uri: android.net.Uri): Outgoing {
     return Outgoing(name ?: uri.lastPathSegment ?: "file", size, preview) { resolver.openInputStream(uri) }
 }
 
-/// Which default networks count as a change (MB7). The first one heard
+/// Which default networks count as a change. The first one heard
 /// after watching starts is where the phone already is; a different one
 /// after it is a change, and so is any one after the default was lost
 /// with nothing in its place — the quick tries that gave up meanwhile
-/// start over (D238).
+/// start over.
 internal class NetworkWatch<N> {
     private var last: N? = null
     private var lostAll = false

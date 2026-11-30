@@ -3,21 +3,20 @@
 //!
 //! One thread owns the socket, and never waits in a write: what is said
 //! goes through `molf_proto::send::Sender` — the same on the daemon's side
-//! (D360) — which sends by each message's own lane, reads on while the
+//! — which sends by each message's own lane, reads on while the
 //! socket is full, and ends a connection whose other side takes nothing. A
 //! keystroke stuck behind an incoming screen, or behind a file, is a
-//! keystroke the person feels (PR14). Replies and updates go to whoever
+//! keystroke the person feels. Replies and updates go to whoever
 //! registered for them. Nothing here waits for the daemon on the caller's
 //! thread unless the caller asks for exactly that, which only the command
-//! line and tests do (PR15).
+//! line and tests do.
 //!
-//! What was typed outlives a connection that broke under it (`typist`,
-//! D361).
+//! What was typed outlives a connection that broke under it (`typist`).
 //!
-//! Beside the connection, the replica of a screen and what is read off it
-//! (D232): what every client does with the daemon's diffs. What a client
+//! Beside the connection, the replica of a screen and what is read off it:
+//! what every client does with the daemon's diffs. What a client
 //! decides — about its hosts, its list, its windows — is not here but
-//! in `molf-core` (D249): this crate is the wire, and the way to it —
+//! in `molf-core`: this crate is the wire, and the way to it —
 //! this machine's daemon or another host's through `ssh` (`reach`). The
 //! connection itself has no tests here — every path through it is a path to
 //! a daemon, and `molf-server`'s tests drive it against a real one.
@@ -61,7 +60,7 @@ pub use typist::Typist;
 pub enum Event {
     Update(Box<Update>),
     /// The connection is over. `intended` means the daemon said it was
-    /// stopping on purpose — and then a new one must not be started (PR16).
+    /// stopping on purpose — and then a new one must not be started.
     Closed {
         intended: bool,
     },
@@ -114,7 +113,7 @@ impl Client {
 impl Client {
     /// Takes over a connection whose handshake is done, and starts its
     /// thread. Over whatever the connection runs on: the unix socket of the
-    /// window, TLS over TCP of the phone (MB5). What is typed on it is
+    /// window, TLS over TCP of the phone. What is typed on it is
     /// numbered for this connection alone and lost with it — the command
     /// line's way, and the tests'.
     pub fn start<S: Transport>(framed: Framed<S>, hello: ServerHello, sink: Sink) -> Result<Arc<Self>, ProtocolError> {
@@ -123,7 +122,7 @@ impl Client {
 
     /// `start`, for a client a person types at: `typist` is the one of
     /// every connection it makes to this host, and what it kept of the
-    /// last one goes to the daemon first (D361).
+    /// last one goes to the daemon first.
     pub fn start_typing<S: Transport>(
         mut framed: Framed<S>,
         hello: ServerHello,
@@ -167,7 +166,7 @@ impl Client {
             sink(Event::Closed { intended });
             // Whoever is still waiting for an answer gets one: the outcome
             // of their call is unknown, and that is what they are told —
-            // never silence, and never an invitation to retry (PR16). Not
+            // never silence, and never an invitation to retry. Not
             // under the lock: a slot may call in again.
             let slots: Vec<ReplySlot> = thread.pending.lock().drain().map(|(_, slot)| slot).collect();
             for slot in slots {
@@ -221,7 +220,7 @@ impl Client {
     }
 
     /// A call to `await`. Dropping the receiver abandons the wait, not the
-    /// call: whatever the daemon had accepted still happens (PR15).
+    /// call: whatever the daemon had accepted still happens.
     pub fn request(&self, call: Call) -> oneshot::Receiver<CallResult> {
         let (tx, rx) = oneshot::channel();
         self.request_with(call, move |result| {
@@ -237,7 +236,7 @@ impl Client {
     }
 
     /// Blocks the calling thread. For the command line, tests and background
-    /// threads — never for a handler of the interface (PR15).
+    /// threads — never for a handler of the interface.
     pub fn call_blocking(&self, call: Call, wait: Duration) -> CallResult {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         self.request_with(call, move |result| {
@@ -252,7 +251,7 @@ impl Client {
     /// This is the connection its holder speaks through — the one a
     /// window's link took for its own, not a try that finished after it
     /// was given up on: what the typist kept of the last one goes through
-    /// here, and what it lets go is said here (D361). Said by whoever
+    /// here, and what it lets go is said here. Said by whoever
     /// starts the client, once it has decided to keep it and before it
     /// attaches to anything. A client nobody says this of types and sends
     /// nothing again.
@@ -261,9 +260,9 @@ impl Client {
         self.waker.wake();
     }
 
-    /// Input for a session. Returns the id a rejection would name (PR12).
+    /// Input for a session. Returns the id a rejection would name.
     /// On a connection already gone it is still the typist's: kept for the
-    /// next one, if a person types here (D361).
+    /// next one, if a person types here.
     pub fn input(&self, session: SessionId, incarnation: u32, event: InputEvent) -> u64 {
         self.typist.typed(self.connection, session, incarnation, event, Instant::now(), |input| {
             self.enqueue(ClientMessage::Input { input })
@@ -333,7 +332,7 @@ impl Thread {
     /// that died is seen where bytes are acknowledged — by TCP, told to
     /// give up in a quarter of a minute (`notice_a_dead_link`), and by
     /// `ssh`, which asks its server every few seconds (`reach::Ssh`) — and
-    /// reaches this loop as a read or a write that fails (D362). From
+    /// reaches this loop as a read or a write that fails. From
     /// here it cannot be seen: a question to the daemon waits behind
     /// whatever is being sent, and silence while a megabyte crosses a slow
     /// link is the same silence as a dead one's.
@@ -355,7 +354,7 @@ impl Thread {
                 return Ok(());
             }
             self.accepted(serving, framed, sink)?;
-            // Outgoing first (PR14).
+            // Outgoing first.
             loop {
                 match outgoing.try_recv() {
                     Ok(message) => {
@@ -392,7 +391,7 @@ impl Thread {
                         match &update {
                             Update::ShuttingDown => *intended = true,
                             // The daemon waits for this before the next
-                            // screen (D144): it is said now, not after
+                            // screen: it is said now, not after
                             // whatever the interface does with the screen,
                             // and its lane takes it past whatever waits to
                             // be sent.

@@ -1,5 +1,5 @@
 //! How a session's process is started: which shell, in what environment, with
-//! which integration (DM9, T13).
+//! which integration.
 //!
 //! Shell integration is injected through the pty's environment and never by
 //! editing a file of the person's. The scripts are ordinary files in this
@@ -34,7 +34,7 @@ pub struct Start {
     pub args: Vec<String>,
     pub cols: u16,
     pub rows: u16,
-    /// The colours the program is told of (T11).
+    /// The colours the program is told of.
     pub theme: Option<molf_proto::Theme>,
 }
 
@@ -50,7 +50,7 @@ const POWERSHELL: &str = include_str!("../shell/molf.ps1");
 const CMD_PROMPT: &str = "$e]9;9;$P$e\\$e]133;A$e\\";
 
 /// Where the desktop is, as variables for a session's environment; `None`
-/// when no desktop is known (D321).
+/// when no desktop is known.
 pub type Desktop = Option<Vec<(String, String)>>;
 
 pub struct Launcher {
@@ -61,10 +61,10 @@ pub struct Launcher {
     /// One writer of the scripts at a time: two shells starting together
     /// would share the temporary file `write_if_changed` names by pid.
     writing: Mutex<()>,
-    /// Where the desktop is, as this machine's windows said (D208).
+    /// Where the desktop is, as this machine's windows said.
     windows: Mutex<Windows>,
     /// Where it is when no window is there to say: the user's service
-    /// manager (D321).
+    /// manager.
     manager: Box<dyn DesktopSource>,
 }
 
@@ -79,7 +79,7 @@ struct Windows {
 
 impl Launcher {
     /// Writes the integration scripts. A failure is not fatal: sessions then
-    /// start without integration and their folder comes from polling (T14).
+    /// start without integration and their folder comes from polling.
     /// `holder` is the `molf-hold` sessions start under: the one beside the
     /// daemon's program (`molf_hold::beside`), or a test's. `manager` says
     /// where the desktop is when no window is there to.
@@ -125,7 +125,7 @@ impl Launcher {
         self.windows.lock().unwrap().connected.retain(|(said, _)| *said != client);
     }
 
-    /// Where whatever the daemon starts for the desktop draws (D321, D322):
+    /// Where whatever the daemon starts for the desktop draws:
     /// the desktop of the newest window of this machine that is connected —
     /// it knows most, the cursor and the desk's agent among it, and while it
     /// draws its desktop is alive; else the service manager's, which the
@@ -153,16 +153,16 @@ impl Launcher {
         let is_shell = start.program.is_none();
         let mut launch = self.shape(config, start);
 
-        // The environment is the daemon's own (DM9); a client's PATH or env
+        // The environment is the daemon's own; a client's PATH or env
         // is never mixed in. The PATH is the session's own: on Windows the
-        // registry's of this moment (D266), elsewhere the daemon's.
+        // registry's of this moment, elsewhere the daemon's.
         let mut env = vec![("PATH".to_string(), session_path().to_string_lossy().into_owned())];
-        // Where the desktop is (D321); one the source did not name is taken
+        // Where the desktop is; one the source did not name is taken
         // out, or a session would be told of the window before it.
         if let Some(desktop) = &desktop {
             env.extend(desktop.iter().cloned());
         }
-        // The agent: the desk's, when this machine's window has one (D215);
+        // The agent: the desk's, when this machine's window has one;
         // otherwise the newest ssh connection's, through a link the proxy
         // moves (tmux's `update-environment`). The login shell's never
         // counts: the daemon drops `SSH_*` from it.
@@ -186,7 +186,7 @@ impl Launcher {
     }
 
     /// The process without its environment: what a session whose program
-    /// already runs under its holder is taken over with (DM17). Its
+    /// already runs under its holder is taken over with. Its
     /// environment was given when it started, and asking where the desktop
     /// is for each of them would ask the session manager once per session
     /// while the daemon restarts.
@@ -267,7 +267,7 @@ fn hold_place(dirs: &Dirs, exe: PathBuf) -> molf_session::HoldPlace {
 }
 
 /// On Windows from a copy of the holder and of molf's ConPTY under
-/// `%LOCALAPPDATA%\molf\hold\<hash>\` (WIN9a): a holder lives for weeks, and
+/// `%LOCALAPPDATA%\molf\hold\<hash>\`: a holder lives for weeks, and
 /// a program file a process runs cannot be replaced — the installation's own
 /// would stay locked until the last session ends. A copy that cannot be
 /// made leaves the holder beside this program, said in the log.
@@ -301,7 +301,7 @@ fn hold_place(dirs: &Dirs, exe: PathBuf) -> molf_session::HoldPlace {
 
 /// The `PATH` a session starts from: that of its base environment
 /// (`molf_session::base_environment`) — on Windows the registry's of this
-/// moment (D266), elsewhere the daemon's.
+/// moment, elsewhere the daemon's.
 fn session_path() -> std::ffi::OsString {
     molf_session::base_environment()
         .into_iter()
@@ -329,7 +329,7 @@ fn write_scripts(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// daemon.json's spelling of Option-as-Alt (T4) in the engine's terms.
+/// daemon.json's spelling of Option-as-Alt in the engine's terms.
 fn option_as_alt(setting: OptionAsAlt) -> molf_session::OptionAsAlt {
     match setting {
         OptionAsAlt::Both(false) => molf_session::OptionAsAlt::False,
@@ -365,7 +365,7 @@ mod tests {
         config
     }
 
-    /// What `dirhelper` did on the laptop (D292): the
+    /// What `dirhelper` did on the laptop: the
     /// scripts went while the daemon ran. The next shell finds them again.
     #[test]
     fn a_shell_after_a_cleaner_finds_its_scripts_again() {
@@ -426,7 +426,7 @@ mod tests {
         vec![("WAYLAND_DISPLAY".into(), name.into())]
     }
 
-    /// D321, D322: with no window, the manager's desktop; a connected
+    /// With no window, the manager's desktop; a connected
     /// window's wins, and the manager is not asked while it is there; once
     /// it leaves, the manager's again. A session taken over from its holder
     /// does not ask at all.

@@ -1,4 +1,4 @@
-//! The person's login session as the system keeps it (D322) — the user's,
+//! The person's login session as the system keeps it — the user's,
 //! not one of molf's terminal sessions.
 //!
 //! On Linux that is the environment of the user's systemd, where the
@@ -12,7 +12,7 @@
 //! macOS and Windows put a window on the session its process is in.
 //!
 //! What else the system says of the login — logind's lingering and its
-//! inhibitors, which docs/plan/ wants — belongs here too, behind operations
+//! inhibitors, which notifications will want — belongs here too, behind operations
 //! like this one, with how they are reached kept inside.
 
 use std::io;

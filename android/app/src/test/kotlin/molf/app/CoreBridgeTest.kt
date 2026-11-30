@@ -46,13 +46,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/// Layer 2 (spec/mobile.md, "Окружение и слои проверок"): the bridge
-/// between the core and the screens, on the JVM. The core here answers
-/// from a script and writes down what it was asked — its own behaviour is
-/// layer 1 (`molf-mobile/tests/core.rs`) — and the scope runs inline, so
-/// every `launch` has finished when the call returns. What is checked is
-/// the Kotlin side of the contract: the state each callback produces,
-/// and the core call each tap makes.
+/// Layer 2 of the checks: the bridge between the core and the screens, on the
+/// JVM. The core here answers from a script and writes down what it was asked —
+/// its own behaviour is layer 1 (`molf-mobile/tests/core.rs`) — and the scope
+/// runs inline, so every `launch` has finished when the call returns. What is
+/// checked is the Kotlin side of the contract: the state each callback
+/// produces, and the core call each tap makes.
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class CoreBridgeTest {
@@ -201,7 +200,7 @@ class CoreBridgeTest {
     }
 
     /// The rows are the core's for every host: its daemon's, or the
-    /// defaults until they come (MB6); a new host's are asked once.
+    /// defaults until they come; a new host's are asked once.
     @Test
     fun settingsChangedKeepsRowsPerHost() {
         val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null, KeyRole.ENGINE, null))))
@@ -217,7 +216,7 @@ class CoreBridgeTest {
     }
 
     /// Whether the microphone is offered is a field of the state, asked of
-    /// the core when settings or hosts move (D203), not while drawing.
+    /// the core when settings or hosts move, not while drawing.
     @Test
     fun whoHearsADictationFollowsTheSettings() {
         core.hosts = listOf(host("a"), host("b"))
@@ -234,7 +233,7 @@ class CoreBridgeTest {
         assertEquals(setOf("a"), state.hearing)
     }
 
-    /// Runs on is the core's answer, taken as it moves (D255): Kotlin
+    /// Runs on is the core's answer, taken as it moves: Kotlin
     /// does not count hosts itself.
     @Test
     fun runsOnIsTheCores() {
@@ -262,7 +261,7 @@ class CoreBridgeTest {
         assertEquals(emptyList<String>(), core.calls)
     }
 
-    /// D157: with several computers the subtext is the session's computer;
+    /// With several computers the subtext is the session's computer;
     /// a program's title it pushes out opens the expanded text. With one,
     /// the subtext is the program's title.
     @Test
@@ -294,7 +293,7 @@ class CoreBridgeTest {
     private fun entry(seq: ULong, kind: ActivityKind, what: ActivityWhat, acts: List<ActivityAct> = emptyList()) =
         ActivityEntry(seq, kind, what, "a", "laptop", null, null, 0u, null, acts)
 
-    /// A toast waits in the queue until its Snackbar is asked for (D342).
+    /// A toast waits in the queue until its Snackbar is asked for.
     @Test
     fun toastsQueueUntilShown() {
         val renamed = entry(1u, ActivityKind.FAILURE, ActivityWhat.Refused(RefusedCall.RENAME))
@@ -361,7 +360,7 @@ class CoreBridgeTest {
         assertEquals(listOf(shell), state.sessions["h"])
     }
 
-    // ------------------------------------------------------------ the current host (D149)
+    // ------------------------------------------------------------ the current host
 
     /// Which host stands is the core's rule (`types::current`, layer
     /// 1); here: the bridge shows what the core answers and keeps it.
@@ -471,13 +470,13 @@ class CoreBridgeTest {
         assertEquals(Screen.Home, state.screen)
     }
 
-    // ------------------------------------------------------------ files (D315)
+    // ------------------------------------------------------------ files
 
     private fun file(name: String, bytes: String) = Outgoing(name, bytes.length.toLong()) { bytes.byteInputStream() }
 
     /// Story 7: shared to molf, the sheet asks; the session picked opens,
-    /// and the batch goes to the core whole — it sends, pastes and retries
-    /// (D343). Each file is read from the start every time it is opened.
+    /// and the batch goes to the core whole — it sends, pastes and retries.
+    /// Each file is read from the start every time it is opened.
     @Test
     fun sharedFilesGoToThePickedSessionAsOneBatch() {
         core.hosts = listOf(host("a"))
@@ -548,7 +547,7 @@ class CoreBridgeTest {
         assertEquals(listOf("attach a 1 60x30", "screen a 1", "resize a 1 61x31"), core.calls)
     }
 
-    /// D364: what a cell of the view measures goes with how many fit —
+    /// What a cell of the view measures goes with how many fit —
     /// the session's pictures are sized by it while the typing comes from
     /// the phone — and a terminal opened before any view measured itself
     /// says no cell at all.
@@ -568,7 +567,7 @@ class CoreBridgeTest {
         assertEquals(Grid(47u, 30u, CellSize(21.6f, 49f)), core.grid)
     }
 
-    // ------------------------------------------------------------ pictures (MB15)
+    // ------------------------------------------------------------ pictures
 
     private fun png(width: Int, height: Int): ByteArray {
         val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
@@ -631,7 +630,7 @@ class CoreBridgeTest {
         listener.pictureViewChanged()
     }
 
-    /// MB16: a tap on a picture tells the core, and the viewer is there
+    /// A tap on a picture tells the core, and the viewer is there
     /// when the core says so — what it draws is the core's word; Back
     /// closes the viewer and leaves the terminal; a gesture is answered
     /// with where the picture lies.
@@ -730,7 +729,7 @@ class CoreBridgeTest {
         assertEquals(Screen.Home, state.screen)
     }
 
-    // ------------------------------------------------------------ managing (MB-4)
+    // ------------------------------------------------------------ managing
 
     @Test
     fun newSessionSpawnsAtTheLastKnownSizeAndOpensIt() {
@@ -808,7 +807,7 @@ class CoreBridgeTest {
         assertEquals(listOf("reorder a 1 2"), core.calls)
     }
 
-    /// Whether Stop asks is the daemon's (D302): the bridge only sends it,
+    /// Whether Stop asks is the daemon's: the bridge only sends it,
     /// asks the person when the core comes back with a program, and ends
     /// that incarnation on a yes.
     @Test
@@ -843,7 +842,7 @@ class CoreBridgeTest {
         assertEquals(listOf("forget a"), core.calls)
     }
 
-    // ------------------------------------------------------------ dictation (MB12)
+    // ------------------------------------------------------------ dictation
 
     @Test
     fun dictationFeedsTheMicrophoneToTheCoreAndStopsIntoTranscribing() {

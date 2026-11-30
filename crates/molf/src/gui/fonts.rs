@@ -1,4 +1,4 @@
-//! Fonts shipped inside the binary (D2). These two families are the ones
+//! Fonts shipped inside the binary. These two families are the ones
 //! GPUI's own fallback chain starts with, so an unknown name from the settings
 //! costs one miss and one hit, never nine probes per text measurement.
 
@@ -10,7 +10,7 @@ pub const MONO_FAMILY: &str = "Lilex";
 const UI_REGULAR: &[u8] = include_bytes!("../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
 const UI_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf");
 // All four cuts of the terminal face: bold and italic are attributes a
-// program sets (T11), and the text system does not synthesise them.
+// program sets, and the text system does not synthesise them.
 const MONO_REGULAR: &[u8] = include_bytes!("../../assets/fonts/lilex/Lilex-Regular.ttf");
 const MONO_BOLD: &[u8] = include_bytes!("../../assets/fonts/lilex/Lilex-Bold.ttf");
 const MONO_ITALIC: &[u8] = include_bytes!("../../assets/fonts/lilex/Lilex-Italic.ttf");

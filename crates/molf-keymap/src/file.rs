@@ -1,5 +1,5 @@
 //! The person's `keymap.json` as the window holds it: what is loaded now and
-//! the reaction to the file changing. Written by hand (C5) or by the settings
+//! the reaction to the file changing. Written by hand or by the settings
 //! window's Keyboard page (`edit`), which goes through the same file.
 
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ pub struct Keymap {
     path: PathBuf,
     revision: Revision,
     /// The last text that was a keymap file. While the file on disk is broken
-    /// — a person is half way through a line — this is what stays bound (S7).
+    /// — a person is half way through a line — this is what stays bound.
     last_valid: Option<String>,
     loaded: Loaded,
 }

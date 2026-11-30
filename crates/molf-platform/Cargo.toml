@@ -15,11 +15,11 @@ serde_json.workspace = true
 # getifaddrs(3) for `net`.
 libc.workspace = true
 tracing.workspace = true
-# The one subscriber of each molf process (D102): the window's and the
+# The one subscriber of each molf process: the window's and the
 # server's install the same one.
 tracing-subscriber.workspace = true
 
-# The user's login session as systemd keeps it (`user_session`, D322): a
+# The user's login session as systemd keeps it (`user_session`): a
 # client of the session bus, never a service on it; one deadline over the
 # whole exchange, which zbus's method timeout alone does not give.
 [target.'cfg(target_os = "linux")'.dependencies]

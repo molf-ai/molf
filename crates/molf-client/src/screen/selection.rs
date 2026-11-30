@@ -1,4 +1,4 @@
-//! Selection on a copy of the screen (T6). Entirely the client's: the daemon
+//! Selection on a copy of the screen. Entirely the client's: the daemon
 //! hears about it only when the text is copied.
 //!
 //! Rows are absolute ([`Pos`]), so a selection stays on its text while the
@@ -38,7 +38,7 @@ pub struct Selection {
     cols: u16,
 }
 
-/// What a word is made of besides letters and digits (T6): enough to take a
+/// What a word is made of besides letters and digits: enough to take a
 /// path or an identifier in one double click.
 fn is_word(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/')
@@ -162,7 +162,7 @@ impl Selection {
 
 /// The selected text taken from the rows a client holds alone. The fallback
 /// for when the daemon cannot be asked: soft-wrapped lines come out with a
-/// line break at the wrap, which the daemon's own reading avoids (T6).
+/// line break at the wrap, which the daemon's own reading avoids.
 pub fn text_from_screen(selection: &Selection, rows: &[Line], offset: u64, cols: u16) -> String {
     let mut lines = Vec::new();
     for (index, row) in rows.iter().enumerate() {

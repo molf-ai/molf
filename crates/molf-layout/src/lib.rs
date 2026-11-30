@@ -1,4 +1,4 @@
-//! The layout of every window (W1, D79).
+//! The layout of every window.
 //!
 //! ```text
 //! Workspace
@@ -8,13 +8,13 @@
 //!                      Tab { id, content: Session(id) | SessionList }
 //! ```
 //!
-//! Every change is a method of [`Workspace`] that leaves the invariants of W2
+//! Every change is a method of [`Workspace`] that leaves the layout's invariants
 //! intact — [`Workspace::check`] states them, and the tests run random
 //! sequences of operations against it. The window draws this model and turns
 //! gestures into these calls; it never edits the tree itself. That is the whole
-//! point of the crate: in the archive the truth about the layout lived in two
-//! places (our tab model and the dock's tree), and every defect the owner found
-//! in the window was born where the two disagreed.
+//! point of the crate: in an earlier version the truth about the layout lived
+//! in two places (our tab model and the dock's tree), and every defect found in
+//! the window was born where the two disagreed.
 //!
 //! Sessions are not the model's: a tab refers to one by id, the host's and
 //! its daemon's. Which sessions exist is the daemon's knowledge; the model
@@ -39,7 +39,7 @@ macro_rules! id {
 }
 
 /// A session: which host's daemon holds it, and that daemon's name for
-/// it (spec/remote.md RM9). The model never makes one up, and knows
+/// it. The model never makes one up, and knows
 /// nothing of hosts beyond telling two of them apart: which number is
 /// which machine is the window's to say.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
@@ -54,23 +54,23 @@ impl SessionId {
     }
 }
 id!(
-    /// A tab's own id, the window's and not the daemon's (DM6).
+    /// A tab's own id, the window's and not the daemon's.
     TabId
 );
 id!(WindowId);
 id!(GroupId);
 id!(SplitId);
 
-/// Where a tab goes: the targets of `move_tab { to }` in W1.
+/// Where a tab goes: the targets of `move_tab { to }`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Place {
     /// Into a group's strip, at `index` or after its selected tab.
     Group { group: GroupId, index: Option<usize> },
-    /// A new group beside `group`, on `side` (W5: the outer quarter).
+    /// A new group beside `group`, on `side` (dropped on its outer quarter).
     Edge { group: GroupId, side: Side },
     /// A window of its own.
     NewWindow { bounds: Option<Bounds> },
-    /// The active group of another window (W5: dropped over it).
+    /// The active group of another window (dropped over it).
     Window(WindowId),
 }
 
@@ -80,11 +80,11 @@ pub enum Error {
     NoSuchGroup(GroupId),
     NoSuchWindow(WindowId),
     NoSuchSplit(SplitId),
-    /// The session already has a tab (W2), or the window its list: reveal
+    /// The session already has a tab, or the window its list: reveal
     /// that one instead.
     AlreadyShown(TabId),
     /// The last window is not closed by the model: closing it is quitting
-    /// the window process, and the layout is kept for the next start (W9).
+    /// the window process, and the layout is kept for the next start.
     LastWindow,
 }
 
@@ -96,7 +96,7 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// A broken invariant of W2, as [`Workspace::check`] finds it. For developers
+/// A broken invariant of the layout, as [`Workspace::check`] finds it. For developers
 /// only: a layout that breaks one is a defect of the model or a damaged
 /// `windows.json`, and the person is told that the file was set aside, not
 /// which invariant it broke.
@@ -174,7 +174,7 @@ impl std::fmt::Display for Invalid {
 
 impl std::error::Error for Invalid {}
 
-/// Where a session is shown, as one window sees it (S1): the session list
+/// Where a session is shown, as one window sees it: the session list
 /// draws each row by this.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Whereabouts {
@@ -198,9 +198,9 @@ fn list_share() -> f32 {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Window {
     pub id: WindowId,
-    /// The smallest number no other window had when this one opened (W8), not
+    /// The smallest number no other window had when this one opened, not
     /// a counter over the process's life: a counter gave `molf — 7` to the
-    /// second window of the day (F5 in the archive).
+    /// second window of the day.
     pub number: u32,
     /// Where the window last was, in screen pixels; `None` until the window
     /// reports it. Only a hint: on Wayland the compositor places windows.
@@ -228,7 +228,7 @@ impl Window {
 
     /// The group that keyboard commands act on.
     pub fn active(&self) -> &Group {
-        self.root.group(self.active_group).expect("the active group is in the tree (W2)")
+        self.root.group(self.active_group).expect("the active group is in the tree")
     }
 
     /// Every group, in the order they are drawn.
@@ -255,7 +255,7 @@ impl Window {
     }
 
     /// Every group's place in the unit square. Neighbours for keyboard focus
-    /// are found here (W11), so pixels and minimum sizes do not enter into it.
+    /// are found here, so pixels and minimum sizes do not enter into it.
     pub fn rects(&self) -> Vec<(GroupId, Rect)> {
         let mut out = Vec::new();
         self.root.rects(Rect::UNIT, &mut out);
@@ -273,8 +273,8 @@ impl Window {
             && self.active_group == other.active_group
     }
 
-    /// The group next to `from` on `side`, by geometry rather than tree order
-    /// (W11): the tree of `[[a / b] | c]` has no notion that `b` is left of `c`.
+    /// The group next to `from` on `side`, by geometry rather than tree order:
+    /// the tree of `[[a / b] | c]` has no notion that `b` is left of `c`.
     pub fn neighbour(&self, from: GroupId, side: Side) -> Option<GroupId> {
         geometry::neighbour(&self.rects(), from, side)
     }
@@ -290,7 +290,7 @@ struct Taken {
 }
 
 /// Where a tab came from when it was carried into a window of its own, so that
-/// `DetachTab` in that window can take it back (W11).
+/// `DetachTab` in that window can take it back.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Origin {
     window: WindowId,
@@ -459,7 +459,7 @@ impl Workspace {
         }
     }
 
-    /// The window numbered `number` (W8), as `MoveTabToWindow` names it.
+    /// The window numbered `number`, as `MoveTabToWindow` names it.
     pub fn window_numbered(&self, number: u32) -> Option<&Window> {
         self.windows.iter().find(|w| w.number == number)
     }
@@ -486,7 +486,7 @@ impl Workspace {
         self.window(window)?.active().selected()?.session()
     }
 
-    /// The session the person is looking at (S10): the selected one of the
+    /// The session the person is looking at: the selected one of the
     /// active window. A session shown in a second, inactive group is not.
     pub fn front_session(&self) -> Option<SessionId> {
         self.selected_session(self.active_window)
@@ -523,8 +523,8 @@ impl Workspace {
         })
     }
 
-    /// Carry `tab` to `place` (W1). The same tab arrives: its view is not
-    /// rebuilt and not detached from the daemon (W3). A move that would leave
+    /// Carry `tab` to `place`. The same tab arrives: its view is not
+    /// rebuilt and not detached from the daemon. A move that would leave
     /// nothing changed — a lone tab to the edge of its own group — is a no-op.
     pub fn move_tab(&mut self, tab: TabId, place: Place) -> Result<(), Error> {
         self.change(|ws| {
@@ -564,7 +564,7 @@ impl Workspace {
                 Place::NewWindow { .. } if !lone => Some(Origin { window: from_window, group: from_group }),
                 _ => None,
             };
-            // The target is made first and the tab taken out after (W6); in the
+            // The target is made first and the tab taken out after; in the
             // model both happen in one call, so the order only matters for which
             // group survives: a lone tab dropped on the edge of another group
             // must not collapse its own group before the target is found.
@@ -596,7 +596,7 @@ impl Workspace {
     }
 
     /// Hide `tab`: it leaves the layout, the session lives and stays in the
-    /// list (W3). Returns what it showed.
+    /// list. Returns what it showed.
     pub fn close_tab(&mut self, tab: TabId) -> Result<Content, Error> {
         self.change(|ws| {
             if ws.tab(tab).is_some_and(Tab::is_list) {
@@ -667,7 +667,7 @@ impl Workspace {
     }
 
     /// Hide the session list of `window`; a window left with nothing closes,
-    /// unless it is the last (W2). Its width is kept for the next show when
+    /// unless it is the last. Its width is kept for the next show when
     /// it stood the full height of the window at an edge.
     pub fn hide_list(&mut self, window: WindowId) -> Result<(), Error> {
         self.change(|ws| {
@@ -718,7 +718,7 @@ impl Workspace {
         }
     }
 
-    /// Every strip in the order of the session list (D123): a strip is the
+    /// Every strip in the order of the session list: a strip is the
     /// list laid on its side, showing the sessions open in its group. The
     /// list's tab stands first; a session the list does not rank keeps its
     /// place after the ranked ones. The model does not know the list — the
@@ -732,7 +732,7 @@ impl Workspace {
         })
     }
 
-    /// The session is gone at the daemon (DM10): its tab, if any, goes too.
+    /// The session is gone at the daemon: its tab, if any, goes too.
     pub fn remove_session(&mut self, session: SessionId) -> Option<TabId> {
         self.change(|ws| {
             let tab = ws.tab_of(session)?;
@@ -790,7 +790,7 @@ impl Workspace {
     }
 
     /// `MoveTabToPane { dir }`: the selected tab goes to the neighbour on that
-    /// side; with no neighbour there, it splits off to that side (W11).
+    /// side; with no neighbour there, it splits off to that side.
     pub fn move_to_pane(&mut self, window: WindowId, side: Side) -> Result<(), Error> {
         self.change(|ws| {
             let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
@@ -806,7 +806,7 @@ impl Workspace {
 
     /// `DetachTab`: the selected tab gets a window of its own. In a window
     /// with one terminal there is nothing to detach from, so the terminal
-    /// goes back to where it was taken from, if there is anywhere (W11).
+    /// goes back to where it was taken from, if there is anywhere.
     ///
     /// The session list does not count as a tab here: detaching the only
     /// terminal of `[terminal | list]` would carry the list along (`move_tab`)
@@ -842,11 +842,11 @@ impl Workspace {
         })
     }
 
-    /// Where the only terminal of `window` goes back to (W22, P17 in the
-    /// archive): the group it was taken from, while it is there; else the
+    /// Where the only terminal of `window` goes back to: the group it
+    /// was taken from, while it is there; else the
     /// oldest other window. `None` with more terminals than one, or with no
     /// other window. Not written down: after a restart only the fallback is
-    /// left, as in the archive.
+    /// left.
     pub fn reattach_target(&self, window: WindowId) -> Option<Place> {
         let w = self.window(window)?;
         if w.terminals() != 1 {
@@ -866,7 +866,7 @@ impl Workspace {
 
     // ── Windows and splits ──────────────────────────────────────────────
 
-    /// Close `window`: its tabs are hidden, their sessions live (W9). Returns
+    /// Close `window`: its tabs are hidden, their sessions live. Returns
     /// the sessions that lost their tab. The last window is not closed here.
     pub fn close_window(&mut self, window: WindowId) -> Result<Vec<SessionId>, Error> {
         self.change(|ws| {
@@ -924,7 +924,7 @@ impl Workspace {
 
     // ── Restore ─────────────────────────────────────────────────────────
 
-    /// A layout read back from `windows.json` (W12), with the tabs of
+    /// A layout read back from `windows.json`, with the tabs of
     /// sessions the daemon no longer has taken out. A file that breaks the
     /// invariants never gets this far: reading it fails (`RawWorkspace`), and
     /// the caller starts from a fresh layout rather than draw a tree nobody
@@ -962,9 +962,9 @@ impl Workspace {
         max
     }
 
-    // ── Invariants (W2) ─────────────────────────────────────────────────
+    // ── Invariants ─────────────────────────────────────────────────
 
-    /// Every invariant of W2, and the values a window keeps beside its tree;
+    /// Every invariant of the layout, and the values a window keeps beside its tree;
     /// `Err` names the first one broken.
     pub fn check(&self) -> Result<(), Invalid> {
         if self.windows.is_empty() {
@@ -1095,7 +1095,7 @@ impl Workspace {
                 // free, so the tab that carries the only window away keeps 1.
                 let taken = |n: u32| self.windows.iter().any(|w| w.number == n && !w.is_empty());
                 let number = (1..).find(|n| !taken(*n)).expect("a free number");
-                // The new window starts without its session list (W8).
+                // The new window starts without its session list.
                 let bounds = bounds.filter(Bounds::is_usable);
                 self.windows.push(Window {
                     id: wid,
@@ -1111,14 +1111,14 @@ impl Workspace {
         debug_assert!(self.find_tab(id).is_some());
     }
 
-    /// A window left without tabs closes, unless it is the last one (W2).
+    /// A window left without tabs closes, unless it is the last one.
     /// This runs after the tab has arrived, not when it leaves: carrying the
     /// only tab of the only window into a new window must not find the old
     /// one "last" and keep it.
     ///
     /// A window whose last terminal left closes as well, even with its list
     /// still in it: the list is every window's, and a window kept only for it
-    /// is one more to close by hand (W25 in the archive). A window made for
+    /// is one more to close by hand. A window made for
     /// the list alone lost no terminal and stays.
     ///
     /// `orphaned` is the window whose last terminal the operation took out, if

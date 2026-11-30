@@ -211,7 +211,7 @@ fn a_hung_up_holder_is_unlisted_while_its_program_lives_on() {
 }
 
 /// SIGTERM — what a system that shuts down sends every process — is a
-/// hang-up to the holder. No daemon sends it (D311).
+/// hang-up to the holder. No daemon sends it.
 #[test]
 fn sigterm_ends_the_program_and_the_holder() {
     let dir = temp();
@@ -371,7 +371,7 @@ fn nobody_connecting_ends_the_session_at_the_birth_deadline() {
 }
 
 /// What the daemon's process had open without close-on-exec does not live
-/// on in the holder — on macOS another session's master did (D314).
+/// on in the holder — on macOS another session's master did.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_holder_keeps_nothing_it_inherited() {

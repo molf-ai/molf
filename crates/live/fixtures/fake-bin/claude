@@ -1,11 +1,11 @@
 #!/bin/sh
 # A stand-in for Claude Code, for the `agent` live test. It asks the
 # terminal for the Program Status Protocol the way the real CLI does — the
-# query, then DA1 behind it — and reports its turn through it (OSC 7501,
-# D297) only when the answer to the query came first. It talks to no network.
+# query, then DA1 behind it — and reports its turn through it (OSC 7501)
+# only when the answer to the query came first. It talks to no network.
 #
 # The turn advances only when the test says so: before each beat it waits for
-# the file `$FAKE_AGENT_GATE/<n>`. A pace in seconds (as the archive had) made
+# the file `$FAKE_AGENT_GATE/<n>`. A pace in seconds made
 # the test either slow or flaky; a gate makes it neither.
 #
 #   FAKE_AGENT_GATE      the directory the gate files appear in
@@ -49,7 +49,7 @@ gate() {
 }
 
 # title TEXT: the terminal title. With the protocol Claude Code drops its
-# status glyph from it (D297).
+# status glyph from it.
 title() {
   printf '\033]0;%s\007' "$1"
 }

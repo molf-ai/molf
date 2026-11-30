@@ -1,4 +1,4 @@
-//! A picture opened to be looked at alone (D365): where it lies in the
+//! A picture opened to be looked at alone: where it lies in the
 //! viewer, and what a pinch, a wheel, a drag and a double tap make of
 //! that. The window's overlay and the phone's screen are one viewer, so
 //! the arithmetic is one — and, being numbers, tested here.

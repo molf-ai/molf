@@ -1,4 +1,4 @@
-//! A showing, as Kotlin sees it (MB-3): attaching a session, its copy of
+//! A showing, as Kotlin sees it: attaching a session, its copy of
 //! the screen, keys and text into it, and the picture under the finger.
 
 use std::sync::Arc;
@@ -24,7 +24,7 @@ fn point(col: f32, row: u64) -> (Pos, Side) {
 impl Core {
     /// Starts showing a session on this grid; the first screen and
     /// every change after it come as `screen_changed`.
-    /// It is in front of the person: what arrives there is seen (S10).
+    /// It is in front of the person: what arrives there is seen.
     pub fn attach(&self, host: String, session: u64, grid: Grid) {
         self.with_link(&host, |link| link.attach(SessionId(session), grid));
         let key = Key::new(host, session);
@@ -48,9 +48,9 @@ impl Core {
         }
     }
 
-    /// The showing changed size — rotation, the keyboard, a pinch (MB7):
-    /// the pty takes the phone's size (MB3), and the session the phone's
-    /// cell (D364).
+    /// The showing changed size — rotation, the keyboard, a pinch:
+    /// the pty takes the phone's size, and the session the phone's
+    /// cell.
     pub fn resize(&self, host: String, session: u64, grid: Grid) {
         self.with_link(&host, |link| link.resize(SessionId(session), grid));
     }
@@ -73,18 +73,18 @@ impl Core {
         self.inner.pictures.act(|pictures, _| pictures.undecodable(picture));
     }
 
-    /// The picture under the finger (MB16): at `col` cells from the left
+    /// The picture under the finger: at `col` cells from the left
     /// edge — fractional — and `down` of a cell, between nothing and one,
     /// from the top of the absolute row `row`. `None` where there is none
     /// to be seen; a picture under the cells' backgrounds is not one to
-    /// point at (D365).
+    /// point at.
     pub fn picture_at(&self, host: String, session: u64, col: f32, row: u64, down: f32) -> Option<u64> {
         let down = if down.is_finite() { down.clamp(0.0, 1.0) } else { 0.5 };
         self.with_link_value(&host, |link| link.picture_at(SessionId(session), col.max(0.0), row, down))?
     }
 
     /// A person opened picture `image` of the session's screen to look at
-    /// it alone (MB16): what the viewer draws is `picture_viewed()`, and
+    /// it alone: what the viewer draws is `picture_viewed()`, and
     /// every change of it is told as `picture_view_changed` — the opening
     /// too, which is how the interface learns there is a viewer to draw.
     /// One picture at a time: the one opened before is closed. The core
@@ -147,7 +147,7 @@ impl Core {
     }
 
     /// A key of the rows that is not a modifier, tapped — or its popup,
-    /// swiped — with the modifiers the rows hold (MB6). A key the engine
+    /// swiped — with the modifiers the rows hold. A key the engine
     /// knows goes by its name; anything else is typed, and with a modifier
     /// it goes as that character's key, so CTRL and `c` are ctrl-c.
     pub fn extra_key(&self, host: String, session: u64, name: String, mods: u8) {
@@ -161,12 +161,12 @@ impl Core {
         self.input(&host, session, event);
     }
 
-    /// Committed text from the keyboard, straight to the pty (MB6).
+    /// Committed text from the keyboard, straight to the pty.
     pub fn text(&self, host: String, session: u64, text: String) {
         self.input(&host, session, InputEvent::Text { text });
     }
 
-    /// The text line, or the clipboard: one indivisible paste (PR5).
+    /// The text line, or the clipboard: one indivisible paste.
     pub fn paste(&self, host: String, session: u64, text: String) {
         self.input(&host, session, InputEvent::Paste { data: text.into_bytes() });
     }
@@ -195,7 +195,7 @@ impl Core {
     }
 
     /// A long press at `col` cells from the left edge — fractional — on the
-    /// absolute row `row`: the word there, or the one blank cell (T5). The
+    /// absolute row `row`: the word there, or the one blank cell. The
     /// answer is the selection now.
     pub fn select_word(&self, host: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
         let (at, side) = point(col, row);
@@ -203,7 +203,7 @@ impl Core {
     }
 
     /// The link at `col` cells from the left edge — fractional — on the
-    /// absolute row `row`, for a tap to open in the phone's browser (T8).
+    /// absolute row `row`, for a tap to open in the phone's browser.
     /// Asked before `tap`: a link is the person's even while the program
     /// has the mouse, as with the modifier in the window.
     pub fn link_at(&self, host: String, session: u64, col: f32, row: u64) -> Option<String> {
@@ -254,7 +254,7 @@ impl Core {
             .map(|read| Arc::new(SelectionRead(read)))
     }
 
-    /// The text of a taken selection, read by the daemon (T6): a line the
+    /// The text of a taken selection, read by the daemon: a line the
     /// terminal wrapped comes back whole, and rows the phone does not hold
     /// are there. Blocks for the answer. `None` when there is nothing to
     /// copy; the reason, if the person should hear it, comes as a
@@ -271,7 +271,7 @@ impl Core {
         }
     }
 
-    /// The host's extra key rows (MB6): its daemon's, or daemon.jsonc's
+    /// The host's extra key rows: its daemon's, or daemon.jsonc's
     /// defaults until it sent them — a host out of reach shows what a
     /// daemon left at its defaults would.
     pub fn extra_keys(&self, host: String) -> Vec<ExtraKeyRow> {

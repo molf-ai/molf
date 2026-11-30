@@ -1,4 +1,4 @@
-//! The pictures of the terminals this process shows (T16, D363): asked of
+//! The pictures of the terminals this process shows: asked of
 //! the daemons, made into what GPUI draws, kept, and let go.
 //!
 //! The rules — what to ask for, in which order, how much at a time, what
@@ -14,7 +14,7 @@
 //! window's atlas until it is told to drop it, whoever still holds the
 //! `RenderImage`.
 //!
-//! A picture opened to be looked at alone (D365) is held here too, by the
+//! A picture opened to be looked at alone is held here too, by the
 //! window whose viewer shows it: the store may let it go meanwhile — its
 //! program drew another, the budget ran out — and the viewer goes on
 //! painting it, so its texture is let go only when the viewer closes.
@@ -44,7 +44,7 @@ pub struct Pictures {
     /// The start of its daemon each host's pictures are of
     /// (`ServerHello::run`): a key means the same picture only within one.
     runs: HashMap<HostId, String>,
-    /// The picture each window's viewer shows (D365), one a window, and
+    /// The picture each window's viewer shows, one a window, and
     /// the session it was opened from: the viewer is of that session's
     /// pane, and goes when the pane shows something else.
     viewed: HashMap<WindowId, (Key, Arc<RenderImage>)>,
@@ -271,7 +271,7 @@ impl Shell {
         }
     }
 
-    /// The picture `window`'s viewer shows (D365), while it is open.
+    /// The picture `window`'s viewer shows, while it is open.
     pub fn viewed_picture(&self, window: WindowId) -> Option<&Arc<RenderImage>> {
         self.pictures.viewed.get(&window).map(|(_, picture)| picture)
     }

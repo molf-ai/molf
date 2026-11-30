@@ -1,4 +1,4 @@
-//! `settings.json`: what belongs to the person looking at the screen (S13).
+//! `settings.json`: what belongs to the person looking at the screen.
 //!
 //! Every field here has its default in `defaults/settings.jsonc` and nowhere
 //! else: there is no `Default` impl to become a second catalogue.
@@ -23,7 +23,7 @@ pub struct GuiSettings {
     pub voice: Voice,
     /// Other hosts whose sessions this window shows beside its own, by
     /// the name `ssh` knows them under — a host or an alias of
-    /// `~/.ssh/config` (D201). The window reaches each through the system's
+    /// `~/.ssh/config`. The window reaches each through the system's
     /// `ssh` and starts `molf-server` there.
     pub hosts: Vec<String>,
 }
@@ -32,7 +32,7 @@ pub struct GuiSettings {
 pub struct Appearance {
     pub mode: Mode,
     /// `system`, or a language tag such as `de` or `pt-BR`. A tag nobody
-    /// translated falls back to English by itself (D11), so any string is
+    /// translated falls back to English by itself, so any string is
     /// valid here.
     pub language: String,
     /// Name of the built-in theme used in light mode.
@@ -40,7 +40,7 @@ pub struct Appearance {
     /// Name of the built-in theme used in dark mode.
     pub dark: String,
     /// One factor over the whole window: the interface and every terminal's
-    /// `font_size` (D159). The zoom keys write it, so it outlives a restart.
+    /// `font_size`. The zoom keys write it, so it outlives a restart.
     pub zoom: PositiveF32,
 }
 
@@ -75,13 +75,12 @@ pub struct TerminalLook {
     /// person's and one of the theme's is a palette nobody chose.
     pub palette: Option<[HexColor; 16]>,
     pub cursor: Cursor,
-    /// Megabytes of pictures a program drew in a terminal (kitty graphics,
-    /// D363) kept beyond those on the screens shown now, so that scrolling
+    /// Megabytes of pictures a program drew in a terminal (kitty graphics)
+    /// kept beyond those on the screens shown now, so that scrolling
     /// back or returning to a tab asks the daemon for nothing; the ones
     /// shown longest ago go first. Not under `images`, which is the
     /// daemon's section: the two files share no key. Whether there are
-    /// pictures at all is the daemon's `terminal.images.enabled` alone
-    /// (D366).
+    /// pictures at all is the daemon's `terminal.images.enabled` alone.
     pub images_cache_mb: u32,
 }
 
@@ -100,7 +99,7 @@ pub enum Cursor {
     Underline,
 }
 
-/// The session list beside the layout (W10). Its width and whether it is
+/// The session list beside the layout. Its width and whether it is
 /// open are window state in `windows.json`, not settings.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Sidebar {
@@ -119,11 +118,11 @@ pub struct Agent {
     pub notify: Notify,
     pub sound: Sound,
     /// The Dock icon bounces, the taskbar button flashes, while an agent
-    /// waits and no window of molf has the focus (D301).
+    /// waits and no window of molf has the focus.
     pub attention: bool,
 }
 
-/// Which notifications sound (D301). The desktop owns the sound; molf only
+/// Which notifications sound. The desktop owns the sound; molf only
 /// says whether to play its default one. `Done` includes `Waiting`, and a
 /// turn that failed and a program's notice sound with `Waiting`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -134,7 +133,7 @@ pub enum Sound {
     Never,
 }
 
-/// Whose daemon turns dictation into text (D203).
+/// Whose daemon turns dictation into text.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Voice {
     /// A host by its name in the window — this one's hostname, or a
@@ -143,7 +142,7 @@ pub struct Voice {
     pub host: Option<String>,
 }
 
-/// The input this window records dictation from (V3).
+/// The input this window records dictation from.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Microphone {
     /// A device by the name the sound system gives it; `null` follows the
@@ -152,7 +151,7 @@ pub struct Microphone {
     pub device: Option<String>,
 }
 
-/// `Done` includes `Waiting` (S11).
+/// `Done` includes `Waiting`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Notify {
@@ -168,7 +167,7 @@ impl Document for GuiSettings {
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {
-            // Windows has no primary selection either (spec/windows.md).
+            // Windows has no primary selection either.
             Platform::MacOs | Platform::Windows => &["terminal.primary_selection"],
             Platform::Linux => &[],
         }

@@ -1,5 +1,5 @@
-//! Things that must happen later: a reported folder settling (T14), a held
-//! notice going out, a holder's note, the idle-exit check (DM3).
+//! Things that must happen later: a reported folder settling, a held
+//! notice going out, a holder's note, the idle-exit check.
 //!
 //! One thread that sleeps until the nearest deadline and not a moment less
 //! often. With nothing scheduled it sleeps on the channel, so an idle daemon

@@ -5,8 +5,8 @@
 //! Every file is replaced the same way: a temporary file in the same
 //! folder, `sync_all`, a rename over the old one, and on Unix a sync of the
 //! folder. After a power cut there is the old file or the new one, never an
-//! empty or a cut one (write-cost.md: without the sync, an empty file is
-//! what ext4 can leave). Not `molf_platform::atomic::write`: that one keeps
+//! empty or a cut one (measured: without the sync, an empty
+//! file is what ext4 can leave). Not `molf_platform::atomic::write`: that one keeps
 //! the old file's permissions and follows links into dotfile repositories —
 //! right for settings, wrong for output that must be born `0600`.
 
@@ -159,8 +159,8 @@ impl Store {
     }
 
     /// The ids that have a folder: taken for new sessions, so a new id can
-    /// never land on a session that is waiting to come back (D216 stays:
-    /// ids are random).
+    /// never land on a session that is waiting to come back (ids
+    /// are random).
     pub fn ids(&self) -> Vec<u64> {
         let Ok(entries) = fs::read_dir(&self.root) else {
             return Vec::new();
@@ -176,7 +176,7 @@ impl Store {
     /// removed (the old file it was to replace is still there), and what
     /// this build cannot read — a record of another version, one that does
     /// not parse, a folder without a record — is deleted with its folder
-    /// (D209: nothing is kept for another build to read).
+    /// (nothing is kept for another build to read).
     pub fn scan(&self) -> Vec<OnDisk> {
         remove_temporaries(&self.root);
         let mut found = Vec::new();
@@ -450,7 +450,7 @@ mod tests {
     /// What this build cannot read goes, whichever file it is: a record of
     /// another version, a record that does not parse, a folder with no
     /// record — the folder; an output of another format — the output alone,
-    /// the session coming back without it (D209).
+    /// the session coming back without it.
     #[test]
     fn what_this_build_cannot_read_is_deleted() {
         let temp = tempfile::tempdir().unwrap();

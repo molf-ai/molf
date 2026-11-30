@@ -1,8 +1,8 @@
-//! Input on its way to a pty (PR12).
+//! Input on its way to a pty.
 //!
 //! The window sends what happened — a key went down, text was committed, a
 //! paste — and the engine on the daemon turns it into bytes with the modes of
-//! the program that will read them (T20). The window has no encoding table.
+//! the program that will read them. The window has no encoding table.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,7 @@ use crate::session::SessionId;
 /// Positional, like the screen rows: `(input_id, session, incarnation, event)`.
 ///
 /// `input_id` grows by one per typist — per connection, for a client that
-/// names none (`ClientMessage::Typing`, D361) — and comes back in
+/// names none (`ClientMessage::Typing`) — and comes back in
 /// `Update::InputRejected` and `Update::InputTaken`. The incarnation keeps a keystroke that was already
 /// in flight from landing in the shell that replaced the one it was typed at.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -19,7 +19,7 @@ pub struct Input(pub u64, pub SessionId, pub u32, pub InputEvent);
 
 impl InputEvent {
     /// Whether a person typed this: a key going down, text, a paste. Such
-    /// input is the typist's (D361) — numbered for the daemon to take
+    /// input is the typist's — numbered for the daemon to take
     /// once, kept by the client until it has, sent again after a broken
     /// connection. A key let go, the mouse and the focus are of the
     /// moment they happened in: sent a minute late they mean nothing, or
@@ -51,7 +51,7 @@ impl Input {
 }
 
 /// Tagged by name rather than positional: a kind the other side does not
-/// know fails to decode instead of being read as another one (PR6), and a
+/// know fails to decode instead of being read as another one, and a
 /// person types slowly enough that the tag's bytes are not a cost.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "k", rename_all = "snake_case")]
@@ -70,7 +70,7 @@ pub enum InputEvent {
     },
     Mouse(MouseInput),
     /// Terminal focus reporting. Not the same event as "the person saw this
-    /// session" — that one is `Call::MarkSeen` (P36).
+    /// session" — that one is `Call::MarkSeen`.
     Focus {
         focused: bool,
     },

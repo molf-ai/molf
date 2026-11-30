@@ -10,13 +10,13 @@ use serde_json::Value;
 
 use molf_platform::Platform;
 
-/// One owner's settings file (S1).
+/// One owner's settings file.
 pub trait Document: DeserializeOwned + JsonSchema + Clone + 'static {
     /// `settings.json`, `daemon.json` — both the file in the config directory
     /// and the schema in `schemas/` carry this name.
     const FILE_NAME: &'static str;
 
-    /// The embedded JSONC with every default (S2).
+    /// The embedded JSONC with every default.
     const DEFAULTS: &'static str;
 
     /// Human title of the schema; shown by editors, never by molf.

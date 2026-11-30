@@ -1,12 +1,12 @@
-//! What agents and programs ask of the person (S10, S11, MB9, D300): a
+//! What agents and programs ask of the person: a
 //! note when an agent starts waiting or finishes, or a program asks for
 //! one, taken back once the person looked or the agent moved on, and
 //! "seen" told to its daemon once per thing to see. One note per session:
-//! the newest request replaces the one before (D157). The same for the
+//! the newest request replaces the one before. The same for the
 //! window, which knows what is in front of the person, and the phone, which
 //! is told when the person opened a session.
 //!
-//! A note waits a second ([`DELAY`], D301) and goes only if the session
+//! A note waits a second ([`DELAY`]) and goes only if the session
 //! still asks: a permission the agent took back on its own, a question
 //! answered on another device, "waiting" right before "finished" — one note
 //! or none, not a note per flicker. The automaton has no clock: it says
@@ -22,7 +22,7 @@ use molf_proto::{AgentInfo, AgentNeed, AgentState, ProgramNotice, SessionInfo, U
 
 use crate::sessions::Key;
 
-/// How long a request waits before it becomes a note (D301): herdr's
+/// How long a request waits before it becomes a note: herdr's
 /// toast delay, long enough for an agent's own flicker, short enough that
 /// nobody waits on it.
 pub const DELAY: Duration = Duration::from_secs(1);
@@ -34,14 +34,14 @@ pub enum Ask {
     Waiting,
     /// A look at what its agent finished.
     Done,
-    /// A look at how its agent's turn failed (D299).
+    /// A look at how its agent's turn failed.
     Failed,
     /// A look at what a program in it said (OSC 9, OSC 777).
     Notice,
 }
 
 /// How a session shows in the list, on its tab, in the tray and in a host's
-/// count (S8, TR5): one rule for every client, so that the desk and the
+/// count: one rule for every client, so that the desk and the
 /// phone say the same. Colour is never the only signal; each client draws
 /// these its own way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ pub enum Mark {
     Rest,
     Working,
     /// Its agent waits for an answer, seen or not — it still waits — or a
-    /// program there asked for a look nobody gave yet (D300).
+    /// program there asked for a look nobody gave yet.
     Waiting,
     /// A finished turn nobody has seen.
     Done,
@@ -135,7 +135,7 @@ fn news(before: Option<&Asking>, now: Option<&Asking>) -> Option<Ask> {
 }
 
 /// Which requests become notes, as the person asked (`agent.notify`) — the
-/// same grouping as `agent.sound` (D301): `Waiting` is what waits for the
+/// same grouping as `agent.sound`: `Waiting` is what waits for the
 /// person — an agent's question, a failed turn, a program asking —
 /// `Done` adds a finished turn, `Never` is nothing at all. Whether a
 /// program may ask is also the daemon's (`terminal.notifications`).
@@ -166,7 +166,7 @@ pub enum Event<K: Key> {
     /// The session the person looks at now — in the window that has the
     /// desktop's focus, on the phone's screen — or none. It is seen only
     /// while this client is the one to notify: a window left focused on a
-    /// desk the person walked away from sees nothing (D300).
+    /// desk the person walked away from sees nothing.
     Front(Option<K>),
     /// The person looked at this session: typed into it, opened it.
     Looked(K),
@@ -181,7 +181,7 @@ pub enum Effect<K: Key> {
     Note(K, Ask),
     /// Take the session's note back.
     Retract(K),
-    /// Tell the daemon the person has seen it (P36).
+    /// Tell the daemon the person has seen it.
     MarkSeen(K),
     /// Hand [`Event::Due`] with this session and number back after
     /// [`DELAY`]. The number tells this wait from an older one taken back
@@ -195,7 +195,7 @@ const LAPSED: u64 = 0;
 
 pub struct Attention<K: Key> {
     sessions: HashMap<K, Asking>,
-    /// Hosts whose daemon said another client is the one to notify (D300):
+    /// Hosts whose daemon said another client is the one to notify:
     /// their requests show as dots here, not as notes.
     elsewhere: BTreeSet<K::HostId>,
     /// Sessions whose note is up on this client, and what it says.
@@ -374,7 +374,7 @@ impl<K: Key + Hash> Attention<K> {
     }
 
     /// Whether `ask` of `key` is a note on this client: wanted, not what
-    /// the person looks at, and this is the client to notify (D300).
+    /// the person looks at, and this is the client to notify.
     fn tells(&self, key: &K, ask: Ask) -> bool {
         self.wanted.wants(ask) && self.front.as_ref() != Some(key) && !self.elsewhere.contains(&key.host())
     }
@@ -403,7 +403,7 @@ impl<K: Key + Hash> Attention<K> {
         let looking = self.front.as_ref() == Some(&key);
         match news {
             // Unless the person is looking at that very session, or is at
-            // another device (D300).
+            // another device.
             Some(ask) if self.tells(&key, ask) => {
                 // A second request within the first's second rides on its
                 // wait: the newest is what `due` finds.
@@ -449,7 +449,7 @@ impl<K: Key + Hash> Attention<K> {
     }
 
     /// Looked at: "finished", "waiting" and a program's notice hold until
-    /// then (S10).
+    /// then.
     fn look(&mut self, key: K, out: &mut Vec<Effect<K>>) {
         let unseen = self.sessions.get(&key).is_some_and(Asking::unseen);
         if unseen && self.online.contains(&key.host()) && self.asked.insert(key.clone()) {
@@ -589,7 +589,7 @@ mod tests {
         }
     }
 
-    /// D300: a program's notice is a request like an agent's — one note,
+    /// A program's notice is a request like an agent's — one note,
     /// not again for the same words, gone once seen; and it replaces an
     /// agent's note on the same session rather than adding one.
     #[test]
@@ -615,7 +615,7 @@ mod tests {
         Event::Update("a".into(), Update::Presence { notify })
     }
 
-    /// D300: while another client is the one, a request is a dot here and
+    /// While another client is the one, a request is a dot here and
     /// no note; once the person has left that client, what still waits is
     /// told here, once.
     #[test]
@@ -631,7 +631,7 @@ mod tests {
         assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Waiting, false))), [], "noted already");
     }
 
-    /// D301: a request becomes a note a second later, if it still stands;
+    /// A request becomes a note a second later, if it still stands;
     /// one that came and went in that second is none, and the newest of
     /// several is the one said.
     #[test]
@@ -711,7 +711,7 @@ mod tests {
         assert_eq!(now(&mut a, Event::Listed("a".into(), vec![with_agent(1, AgentState::Done, false)])), []);
     }
 
-    /// D300: a window left in focus on a desk the person walked away from
+    /// A window left in focus on a desk the person walked away from
     /// is not them looking — the device they are at has the note.
     #[test]
     fn the_front_elsewhere_is_not_seen() {
@@ -728,7 +728,7 @@ mod tests {
     }
 
     /// `Waiting` is what waits for the person: a failed turn is in it, as
-    /// in `agent.sound` (D301); `Never` is no note at all, a program's too.
+    /// in `agent.sound`; `Never` is no note at all, a program's too.
     #[test]
     fn what_each_setting_lets_through() {
         let mut a = attention();

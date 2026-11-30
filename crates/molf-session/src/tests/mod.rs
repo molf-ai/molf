@@ -187,7 +187,7 @@ mod events {
         assert!(probe.seen.contains(&copied), "{:?}", probe.seen);
     }
 
-    /// DM8: a program gone before anyone looked is still a program that
+    /// A program gone before anyone looked is still a program that
     /// exited, with its code, exactly once.
     #[test]
     fn a_program_that_exits_at_once_still_reports_its_exit() {
@@ -217,7 +217,7 @@ mod events {
     }
 
     /// The size the window gave is the size the program reads, at the start
-    /// and after a resize (W2).
+    /// and after a resize.
     #[test]
     fn the_program_reads_the_size_it_was_given() {
         let mut launch = probe(&["size", "print", "ready>", "read-line", "size", "sleep", "30"]);
@@ -234,7 +234,7 @@ mod events {
     }
 
     /// The exit of the program ends the session even if something it started
-    /// still holds the terminal (DM10): on Unix the kernel hangs the terminal
+    /// still holds the terminal: on Unix the kernel hangs the terminal
     /// up when the session's leader goes; on Windows the console is closed
     /// after the program's end.
     #[test]
@@ -382,7 +382,7 @@ mod history {
     }
 
     /// The theme on the engine is what the program is told of (OSC 4); the
-    /// screen keeps the colour's number for each watcher to paint (T11).
+    /// screen keeps the colour's number for each watcher to paint.
     #[test]
     fn the_theme_answers_the_program_and_leaves_the_screen_alone() {
         let mut palette = [Rgb::default(); 16];
@@ -402,7 +402,7 @@ mod history {
     }
 
     /// The colours the engine is told are what a program asking is
-    /// answered with; the frame carries none of them (T11).
+    /// answered with; the frame carries none of them.
     #[test]
     fn colours_set_on_the_engine_are_not_the_frames() {
         let mut probe = Probe::run(&["print", "ready\\n", "sleep", "5"]);
@@ -414,7 +414,7 @@ mod history {
     }
 }
 
-/// A daemon gone and another come (DM18): the same program, the same
+/// A daemon gone and another come: the same program, the same
 /// screen, and the new daemon's input and size reach it — on Windows
 /// through the holder, which alone can write to and resize the console.
 mod adoption {
@@ -529,7 +529,7 @@ mod adoption {
         adopted.session.kill();
     }
 
-    /// D330: a mark under the alternate screen — vim open over restored
+    /// A mark under the alternate screen — vim open over restored
     /// output — is kept by a capture for the disk and by a checkpoint, and
     /// a daemon that takes the session over while vim is still open puts
     /// it back on its row once vim is gone.

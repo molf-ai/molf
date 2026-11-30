@@ -15,7 +15,7 @@ import molf.core.StorageException
 
 /// The core's blob — the phone's key and its hosts — in a file of the
 /// app, wrapped by an AES key that lives in the Android Keystore and never
-/// leaves it (D126). rustls needs the TLS key itself, which a key inside
+/// leaves it. rustls needs the TLS key itself, which a key inside
 /// the Keystore would not give, so the TLS key is wrapped rather than
 /// kept there. No biometrics: the phone's unlock is the gate.
 class KeystoreStorage(context: Context) : Storage {

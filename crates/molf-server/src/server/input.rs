@@ -1,5 +1,5 @@
 //! Input: keys, text, pastes, the mouse and focus, with no reply but a
-//! refusal (PR5), and the size that follows whoever typed last (MB3).
+//! refusal, and the size that follows whoever typed last.
 
 use std::sync::Arc;
 
@@ -20,14 +20,14 @@ impl Connection {
         }
     }
 
-    /// Input has no reply; its failures still have a voice (PR5).
+    /// Input has no reply; its failures still have a voice.
     fn reject(&mut self, update: Option<Update>) {
         if let Some(update) = update {
             self.outbox.update(update);
         }
     }
 
-    /// A typist's input lands once (D361): what it sent again on a new
+    /// A typist's input lands once: what it sent again on a new
     /// connection because the old one broke before the daemon could say
     /// "taken" is dropped here — and said taken again, which is the answer
     /// that client missed. Whatever becomes of an input in `deliver` —
@@ -51,7 +51,7 @@ impl Connection {
         let (input_id, session_id, incarnation) = (input.input_id(), input.session(), input.incarnation());
         // A key let go and a focus change carry nothing the person meant to
         // deliver: refused, they made a toast per keystroke after `exit` —
-        // the Enter that ended the shell is let go a moment later (D217).
+        // the Enter that ended the shell is let go a moment later.
         let meant = !matches!(
             &input.3,
             InputEvent::Focus { .. }
@@ -82,11 +82,11 @@ impl Connection {
             return self.reject(reject(CallError::refused(RefusedReason::Ended)));
         };
         let answers = input.3.typed();
-        // The size follows whoever typed last (MB3): a showing of another
+        // The size follows whoever typed last: a showing of another
         // size takes the pty over with its first key, and gives it back the
         // same way. The other showings see a full screen of the new size.
         // Typing only — a window gaining focus, a pointer passing over it,
-        // a key let go do not make it the last (research/remote-ssh §4):
+        // a key let go do not make it the last:
         // every change of width leaves a copy of an agent's frame in the
         // history, and two windows side by side would trade it on every
         // glance.
@@ -102,7 +102,7 @@ impl Connection {
         if answers {
             entry.typed_by(self.client);
             // And the program's questions about colours follow it the same
-            // way: whoever types is who starts the next program (T11).
+            // way: whoever types is who starts the next program.
             if let Some(theme) = self.theme
                 && entry.theme_owner() != self.client
             {
@@ -123,15 +123,15 @@ impl Connection {
         };
         match outcome {
             Ok(()) => {
-                // A key press takes a scrolled view back to the bottom
-                // (T6): the picture changed although the program printed
+                // A key press takes a scrolled view back to the bottom:
+                // the picture changed although the program printed
                 // nothing, and only then is it worth a frame of its own. At
                 // the bottom the echo marks the session itself. Marked here
                 // regardless, a pass another session's output starts now
                 // would draw it with the echo not yet printed, and the pace
                 // after that picture would hold the echo back a frame:
-                // measured, 18 ms from keystroke to screen instead of 2 (D94),
-                // and a p99 of 16 ms beside a busy session (research/perf).
+                // measured, 18 ms from keystroke to screen instead of 2,
+                // and a p99 of 16 ms beside a busy session.
                 if !entry.published().screen.scrollback.at_bottom() {
                     entry.invalidate();
                     self.hub.request_pump();

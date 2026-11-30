@@ -1,4 +1,4 @@
-//! The phone's network meets the list of clients (MB5): who is connected,
+//! The phone's network meets the list of clients: who is connected,
 //! what the network's conditions are, which connections end with a device.
 //! The network itself is `crate::net`; this is only what needs the registry.
 
@@ -14,7 +14,7 @@ impl Hub {
         &self.net
     }
 
-    /// What the network side does now (MB5), for the settings window.
+    /// What the network side does now, for the settings window.
     pub fn net_status(&self) -> NetStatus {
         let connected = self.registry.lock().unwrap().devices_connected();
         self.net.status(connected)
@@ -32,7 +32,7 @@ impl Hub {
     }
 
     /// The network side's conditions changed: every subscriber hears the
-    /// whole set again (D91, D330).
+    /// whole set again.
     pub fn net_conditions_changed(&self) {
         let conditions = self.net.conditions();
         let mut registry = self.registry.lock().unwrap();

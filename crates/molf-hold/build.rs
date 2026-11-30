@@ -1,7 +1,7 @@
 //! On Windows the holder's version resource: Task Manager and Process
 //! Explorer show a process by its file's description, and a list of
 //! `molf-hold.exe` says nothing to the person who opens it — «molf session»
-//! does (spec/windows.md WIN9a). A resource, not a catalogue's message: the
+//! does. A resource, not a catalogue's message: the
 //! system reads it from the file, in the one language it was built in.
 
 fn main() {

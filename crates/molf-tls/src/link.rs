@@ -1,4 +1,4 @@
-//! The pairing link the QR carries (MB4):
+//! The pairing link the QR carries:
 //! `molf://pair?addr=<ip:port>&addr=…&fp=<fingerprint>&secret=<32 hex>&name=<host>`.
 //! The addresses are the ones the daemon listens on right now; the secret
 //! lives five minutes and works once.
@@ -52,7 +52,7 @@ impl PairingLink {
                 }
                 "name" => name = Some(decode(value).ok_or(LinkError::Bad("name"))?),
                 // A parameter this build does not know is not an error: the
-                // link may grow a NAT path one day (docs/plan/iroh.md).
+                // link may grow a NAT path one day.
                 _ => {}
             }
         }

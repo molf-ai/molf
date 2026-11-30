@@ -1,4 +1,4 @@
-//! The keymap at the level of data (C6–C10): what is loaded and what is
+//! The keymap at the level of data: what is loaded and what is
 //! reported. No GPUI here.
 
 use std::{fs, time::Instant};
@@ -23,7 +23,7 @@ fn find<'a>(loaded: &'a Loaded, source: Source, command: &str) -> &'a Binding {
         .unwrap_or_else(|| panic!("no {command} from {source:?}"))
 }
 
-// --- what ships (K7, K8, K9) ------------------------------------------------
+// --- what ships ------------------------------------------------
 
 #[test]
 fn both_platforms_load_clean_on_one_machine() {
@@ -40,13 +40,13 @@ fn both_platforms_load_clean_on_one_machine() {
     let macos = load(Platform::MacOs, None);
     assert!(macos.bindings.iter().any(|binding| binding.keystrokes == "cmd-t"));
     assert!(!macos.bindings.iter().any(|binding| binding.keystrokes == "ctrl-shift-t"));
-    // The platform is the one asked for, not the machine's (C7).
+    // The platform is the one asked for, not the machine's.
     assert_eq!(find(&macos, Source::Platform, "terminal::Copy").keystrokes, "cmd-c");
     let linux = load(Platform::Linux, None);
     assert_eq!(find(&linux, Source::Platform, "terminal::Copy").keystrokes, "ctrl-shift-c");
 }
 
-/// One row of a table in the spec: context, key, command, argument.
+/// One row of a table of defaults: context, key, command, argument.
 type Row = (Option<&'static str>, &'static str, &'static str, Option<Value>);
 
 fn rows(loaded: &Loaded, source: Source) -> Vec<(Option<String>, String, String, Option<Value>)> {
@@ -106,7 +106,7 @@ fn the_common_layer_is_this_table() {
     }
 }
 
-/// W11 and C8, the Linux column.
+/// The Linux defaults, row by row.
 #[test]
 fn the_linux_layer_is_table_w11() {
     let dir = |dir: &str| Some(json!({ "dir": dir }));
@@ -155,7 +155,7 @@ fn the_linux_layer_is_table_w11() {
     assert_eq!(rows(&load(Platform::Linux, None), Source::Platform), expect(table));
 }
 
-/// W11 and C8, the macOS column.
+/// The macOS defaults, row by row.
 #[test]
 fn the_macos_layer_is_table_w11() {
     let dir = |dir: &str| Some(json!({ "dir": dir }));
@@ -233,7 +233,7 @@ fn a_reload_costs_nothing_worth_avoiding() {
     assert!(each.as_millis() < 50, "{each:?}");
 }
 
-// --- K1, K4: the person's file ------------------------------------------------
+// --- the person's file ------------------------------------------------------
 
 #[test]
 fn a_typo_in_a_command_and_in_a_key_are_two_problems_and_nothing_else_breaks() {
@@ -381,7 +381,7 @@ fn a_misspelt_context_is_said_and_an_unreadable_one_drops_its_section() {
     assert!(loaded.bindings.iter().any(|binding| binding.keystrokes == "ctrl-shift-z"));
 }
 
-// --- K2, K13: layers and conflicts ------------------------------------------
+// --- layers and conflicts ---------------------------------------------------
 
 #[test]
 fn a_row_of_the_person_over_a_shipped_one_is_not_a_problem() {
@@ -444,7 +444,7 @@ fn what_the_person_took_away_or_put_elsewhere_is_not_bound_twice() {
 
 #[test]
 fn a_deeper_context_winning_is_the_design_not_a_conflict() {
-    // Acceptance 2 at the level of data: the key is given back to the pty in
+    // At the level of data: the key is given back to the pty in
     // the terminal, and stays the application's everywhere else.
     let loaded = user(
         r#"{ "bindings": [
@@ -455,7 +455,7 @@ fn a_deeper_context_winning_is_the_design_not_a_conflict() {
     let sent = find(&loaded, Source::User, "terminal::SendKeystroke");
     assert_eq!(sent.args, Some(json!("ctrl-shift-t")));
 
-    // Removing the row is all it takes to get the default back (K3).
+    // Removing the row is all it takes to get the default back.
     assert!(
         !load(Platform::Linux, Some(r#"{ "bindings": [] }"#))
             .bindings
@@ -464,12 +464,12 @@ fn a_deeper_context_winning_is_the_design_not_a_conflict() {
     );
 }
 
-// --- S6: the schema ---------------------------------------------------------
+// --- the schema -------------------------------------------------------------
 
 #[test]
 fn the_schema_lists_every_command() {
     let schema = schema::keymap_schema();
-    assert_eq!(schema["type"], "object", "K1: an object, so `$schema` has somewhere to live");
+    assert_eq!(schema["type"], "object", "an object, so `$schema` has somewhere to live");
     assert!(schema["properties"]["$schema"].is_object());
     assert_eq!(schema["properties"]["bindings"]["type"], "array");
 
@@ -485,7 +485,7 @@ fn the_schema_lists_every_command() {
     assert!(temp.path().join("keymap.json").exists());
 }
 
-/// C3, C4: a file half way through an edit keeps the last keys that loaded;
+/// A file half way through an edit keeps the last keys that loaded;
 /// deleting the file goes back to the defaults.
 #[test]
 fn a_file_being_typed_in_keeps_the_last_valid_keys() {

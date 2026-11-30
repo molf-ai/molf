@@ -1,5 +1,5 @@
 //! Agents as the list sees them, from what a program in a real pty reports
-//! about itself (OSC 7501, D297): no hook, no shim, only bytes on the screen.
+//! about itself (OSC 7501): no hook, no shim, only bytes on the screen.
 
 mod common;
 use common::*;
@@ -61,7 +61,7 @@ fn a_prompt_ends_the_agent_but_not_a_finished_turn_nobody_saw() {
     peer.type_line(&session, r"\033]7501;state=working:app=codex\033\\\033]133;A\007");
     assert!(
         until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Failed)),
-        "a prompt while it works: it died mid-turn (D301)"
+        "a prompt while it works: it died mid-turn"
     );
     peer.ok(Call::MarkSeen { session: session.id });
     peer.type_line(&session, r"\033]133;A\007");
@@ -71,7 +71,7 @@ fn a_prompt_ends_the_agent_but_not_a_finished_turn_nobody_saw() {
     daemon.hub.stop();
 }
 
-/// D300: a program's notification (OSC 9, OSC 777) stays on its session
+/// A program's notification (OSC 9, OSC 777) stays on its session
 /// until someone looks, a newer one replacing it.
 #[test]
 fn a_programs_notice_stays_until_seen() {
@@ -108,7 +108,7 @@ fn the_newest_notice_within_a_second_is_said_after_it() {
     daemon.hub.stop();
 }
 
-/// D300: the client the person was at last is the one to notify; the others
+/// The client the person was at last is the one to notify; the others
 /// hear so.
 #[test]
 fn the_last_active_client_is_the_one_to_notify() {
@@ -127,7 +127,7 @@ fn the_last_active_client_is_the_one_to_notify() {
     // tested in `presence.rs`, without half a minute's wait here.
 }
 
-/// D301: a program's notification with a filtered text in it is dropped.
+/// A program's notification with a filtered text in it is dropped.
 #[test]
 fn a_filtered_notice_is_dropped() {
     let temp = temp_dir("molf-t");
@@ -149,7 +149,7 @@ fn a_filtered_notice_is_dropped() {
     daemon.hub.stop();
 }
 
-/// D301: a program that reported and died without a word — no `clear`, no
+/// A program that reported and died without a word — no `clear`, no
 /// prompt mark from a shell without integration — is a turn that failed
 /// once its process is gone.
 #[cfg(unix)]

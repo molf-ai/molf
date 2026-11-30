@@ -4,12 +4,12 @@
 //! wake-up pipe: it reads what the client says, and sends whatever anybody
 //! has put in its outbox — replies, the list, agents — and the screens of
 //! the sessions it is attached to. It sends through `molf_proto::send`, the
-//! same rule as the client's side (D360): it never waits in a write, so it
+//! same rule as the client's side: it never waits in a write, so it
 //! reads on while a slow client's socket is full, and a client that takes
 //! nothing for too long loses its connection instead of holding this
 //! thread. A slow client holds up only its own thread; the screens it
 //! missed collapse into the newest one, because a tracker diffs against
-//! what was last *sent*, not against what was last produced (PR3).
+//! what was last *sent*, not against what was last produced.
 
 use std::{
     collections::HashMap,
@@ -47,14 +47,14 @@ struct Attachment {
     tracker: ScreenTracker,
     interval: Duration,
     last_sent: Instant,
-    /// The screen sent and not yet acknowledged (D144): until it is, the
+    /// The screen sent and not yet acknowledged: until it is, the
     /// next one waits, and then it is the newest.
     awaiting: Option<u64>,
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
-    /// What this showing asked to be, its cell with it if it named one
-    /// (MB3, D363): the pty takes it when this client types, and gives it
+    /// What this showing asked to be, its cell with it if it named one:
+    /// the pty takes it when this client types, and gives it
     /// back when another one does.
     showing: screen::Showing,
 }
@@ -104,17 +104,17 @@ struct Connection {
     outbox: Outbox,
     attachments: HashMap<SessionId, Attachment>,
     /// Over the network, with a certificate: a paired device, or a guest
-    /// that may only `Pair` (MB4). `None` is the unix socket.
+    /// that may only `Pair`. `None` is the unix socket.
     peer: Option<Peer>,
     /// A client of the unix socket that said in its hello it is on another
-    /// machine (D206): its pictures go as PNG (D363).
+    /// machine: its pictures go as PNG.
     afar: bool,
     /// A guest's time to send `Pair`.
     guest_deadline: Option<Instant>,
-    /// This client's theme (T11), once it has said: what a program in a
+    /// This client's theme, once it has said: what a program in a
     /// session it types into is told its colours are.
     theme: Option<Theme>,
-    /// Files and recordings this client is sending (D315, D359), by
+    /// Files and recordings this client is sending, by
     /// number. An upload is the connection's: when it ends, what came of
     /// an unfinished one goes.
     uploads: HashMap<u64, files::Incoming>,
@@ -122,7 +122,7 @@ struct Connection {
     /// about: an answer may come from another thread, by its number alone
     /// (`pictures`).
     picture_calls: HashMap<u32, SessionId>,
-    /// Who types on this connection, if it said (D361): input is taken
+    /// Who types on this connection, if it said: input is taken
     /// once per typist, whatever connection it comes on.
     /// How this connection's messages are written: what an attaching
     /// measures its first screen in.
@@ -131,7 +131,7 @@ struct Connection {
     /// The typist's input was taken up to here, session by session, since
     /// it was last told.
     taken: HashMap<SessionId, u64>,
-    /// Titles and bells not yet sent (PR6): what came one after another,
+    /// Titles and bells not yet sent: what came one after another,
     /// merged — the latest title of a session, whether its bell rang — and
     /// sent at a pace ([`META_PACE`]), so that a program that changes its
     /// title a thousand times a second sends twenty, not a queue that a
@@ -142,7 +142,7 @@ struct Connection {
 
 /// How often titles and bells go to a client. By time, not by whether the
 /// socket has room: through `ssh` the socket has room for megabytes the
-/// link has not carried (D359), and a title is a state as a screen is —
+/// link has not carried, and a title is a state as a screen is —
 /// only the latest matters. Twenty a second is more than anybody reads.
 const META_PACE: Duration = Duration::from_millis(50);
 
@@ -250,7 +250,7 @@ impl Connection {
         framed.set_nonblocking(true)?;
         let mut sender = Sender::new(self.hub.timing.write_patience, Instant::now());
         loop {
-            // A revoked phone, or the network switched off (MB4, MB5): the
+            // A revoked phone, or the network switched off: the
             // connection ends here, whatever is queued for it.
             if self.outbox.is_closing() {
                 framed.close();
@@ -272,7 +272,7 @@ impl Connection {
                     return Err(error);
                 }
             }
-            // Once for all the input that came together (D361).
+            // Once for all the input that came together.
             for (session, upto) in self.taken.drain() {
                 sender.queue(&framed, &ServerMessage::Update(Update::InputTaken { session, upto }))?;
                 self.outbox.counted();
@@ -293,7 +293,7 @@ impl Connection {
                         // told is gone — and its idea of the screen may
                         // be a frame older than the one that was asked:
                         // its showing of that session is owed the
-                        // pictures anew, after this answer (D363). Only
+                        // pictures anew, after this answer. Only
                         // that one: another session's set says nothing
                         // of this picture.
                         if let ServerMessage::Reply(reply) = &message
@@ -459,8 +459,8 @@ impl Connection {
         Ok(next_due)
     }
 
-    /// An error ends the connection: a guest that does anything but `Pair`
-    /// (MB4), or a frame nobody should have sent.
+    /// An error ends the connection: a guest that does anything but `Pair`,
+    /// or a frame nobody should have sent.
     fn handle(&mut self, message: ClientMessage) -> Result<(), ProtocolError> {
         match gate(self.peer, &message) {
             Gate::Pass => {}
@@ -478,7 +478,7 @@ impl Connection {
         match message {
             ClientMessage::Hello(hello) => match (self.peer, hello.role) {
                 // Over the network the listener has decided already: a phone
-                // or a guest, whatever the hello says (D206, D234).
+                // or a guest, whatever the hello says.
                 (Some(_), _) => {}
                 (None, Role::Watcher) => self.hub.client_watches(self.client),
                 (None, Role::WindowAfar | Role::Phone) => {
@@ -486,7 +486,7 @@ impl Connection {
                     self.hub.client_is_window_afar(self.client);
                 }
                 // This machine's window: where it draws is where new
-                // sessions start (D208).
+                // sessions start.
                 (None, Role::Window { desktop }) => {
                     if let Some(desktop) = desktop {
                         self.hub.launcher().set_desktop(self.client, desktop);

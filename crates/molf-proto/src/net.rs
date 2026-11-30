@@ -1,11 +1,11 @@
 //! What the phone and the pairing dialog exchange with the daemon beyond
-//! sessions (spec/mobile.md, MB4–MB6).
+//! sessions.
 
 use serde::{Deserialize, Serialize};
 
 /// A paired phone, as the list of devices shows it. Its identity is the
 /// fingerprint — SHA-256 of its certificate's DER, 64 hex digits — and the
-/// name is only a caption (D126).
+/// name is only a caption.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub fingerprint: String,
@@ -21,7 +21,7 @@ pub struct DeviceInfo {
     pub connected: bool,
 }
 
-/// One key of the phone's extra rows (MB6): a name, and what a swipe up
+/// One key of the phone's extra rows: a name, and what a swipe up
 /// on it types instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtraKey {
@@ -36,7 +36,7 @@ pub struct ExtraKey {
 pub enum PairingClosedReason {
     Paired,
     /// A guest sent the wrong secret. One attempt is all a guest gets, and
-    /// the person sees that somebody knocked (MB4).
+    /// the person sees that somebody knocked.
     Failed,
     /// Five minutes passed, or a newer `OpenPairing` replaced this one.
     Expired,

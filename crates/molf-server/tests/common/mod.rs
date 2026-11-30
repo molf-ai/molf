@@ -53,7 +53,7 @@ pub fn tmp() -> PathBuf {
 }
 
 /// The POSIX shell the tests script their sessions with: `/bin/sh`, and on
-/// Windows Git Bash's — the stand has Git for Windows (TS11), and the tests
+/// Windows Git Bash's — the stand has Git for Windows, and the tests
 /// are about the daemon, not about which shell talks to it.
 pub fn sh() -> &'static str {
     #[cfg(unix)]
@@ -153,8 +153,8 @@ pub fn connect_as(daemon: &Daemon, encoding: Encoding) -> Peer {
     peer(connected)
 }
 
-/// A window on another machine, as `molf-server proxy` would carry it
-/// (D206): the proxy only pipes bytes, so the unix socket itself stands in.
+/// A window on another machine, as `molf-server proxy` would carry it:
+/// the proxy only pipes bytes, so the unix socket itself stands in.
 pub fn connect_afar(daemon: &Daemon) -> Peer {
     let stream = molf_platform::socket::UnixStream::connect(daemon.dirs.socket()).expect("socket");
     peer(
@@ -163,7 +163,7 @@ pub fn connect_afar(daemon: &Daemon) -> Peer {
     )
 }
 
-/// The tray's kind of client (TR3).
+/// The tray's kind of client.
 pub fn connect_watcher(daemon: &Daemon) -> Peer {
     let hello = ClientHello::new("test-watcher", Role::Watcher);
     peer(molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, hello).expect("connect"))
@@ -174,7 +174,7 @@ pub fn peer<S: Transport>(connected: (Framed<S>, ServerHello)) -> Peer {
 }
 
 /// A client a person types at, as `typist`: what the window and the phone
-/// are, one typist for every connection they make to a host (D361).
+/// are, one typist for every connection they make to a host.
 pub fn peer_typing<S: Transport>((framed, hello): (Framed<S>, ServerHello), typist: Arc<molf_client::Typist>) -> Peer {
     let (tx, rx) = channel();
     let client = Client::start_typing(

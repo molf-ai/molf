@@ -1,4 +1,4 @@
-// The build's identifier (D204), shared by the `build.rs` of `molf` and of
+// The build's identifier, shared by the `build.rs` of `molf` and of
 // `molf-server` through `include!`: the window and the server it talks to
 // must name the same build the same way, and a daemon of another build is
 // told apart before a byte of the protocol is exchanged.

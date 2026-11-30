@@ -1,17 +1,17 @@
-//! The settings window (C13): one window beside the terminal windows, a
+//! The settings window: one window beside the terminal windows, a
 //! list of sections on the left, the section's page on the right.
 //!
 //! It holds no configuration of its own. What it shows is read from the
 //! same places the rest of molf reads: `settings.json` and `keymap.json`
 //! from the shell's stores, `daemon.json` from the daemon, which is that
-//! file's one owner (C1). What it changes goes the same way back — an edit
+//! file's one owner. What it changes goes the same way back — an edit
 //! of the window's files through the syntax tree, an edit of the daemon's
 //! handed to the daemon — so a hand edit in an editor and a click here are
 //! the same thing, and each shows up in the other at once.
 //!
 //! The sections split by who owns them: "This app" is the window's —
 //! `settings.json`, `keymap.json`, the microphone — and under "Hosts"
-//! each host is an item of its own (D219), its pages what every window
+//! each host is an item of its own, its pages what every window
 //! and every phone connected to it share.
 
 mod app;
@@ -87,14 +87,14 @@ impl Section {
     }
 
     /// The page a setting is on, by its file and the first parts of its
-    /// key: where Show setting takes the person (D330), and which page's
+    /// key: where Show setting takes the person, and which page's
     /// item in the sidebar carries the dot. `None` for a key no page shows.
     pub fn of(file: ConfigFile, key: &[String]) -> Option<Section> {
         let first = key.first().map(String::as_str);
         let second = key.get(1).map(String::as_str);
         Some(match (file, first) {
             (ConfigFile::Keymap, _) => Section::Keyboard,
-            // Pictures are set in the file alone (D363): no page has a row
+            // Pictures are set in the file alone: no page has a row
             // to take the person to.
             (ConfigFile::Daemon, Some("terminal")) if second == Some("images") => return None,
             (ConfigFile::Settings, Some("terminal")) if second == Some("images_cache_mb") => return None,
@@ -148,17 +148,17 @@ pub fn open(section: Option<Section>, cx: &mut App) {
 }
 
 /// [`open`], its Daemon pages about `host`: the one of the tab the
-/// window was opened from (spec/remote.md RM13).
+/// window was opened from.
 ///
 /// Asked from a view's handler, inside that window's update: the shell is
-/// touched only once the update is over, as [`shell::later`] would (W6),
+/// touched only once the update is over, as [`shell::later`] would,
 /// and the window opens outside the shell's update all the same.
 pub fn open_on(section: Option<Section>, host: Option<u16>, cx: &mut App) {
     cx.defer(move |cx| open_now(section, host, cx));
 }
 
 /// The settings window on the page and the row of a setting a condition
-/// is about (D330): `host` is whose condition it is, `None` the window's
+/// is about: `host` is whose condition it is, `None` the window's
 /// own files.
 pub fn show(about: About, host: Option<HostId>, cx: &mut App) {
     let section = Section::of(about.file, &about.key);
@@ -264,7 +264,7 @@ pub struct SettingsView {
     devices: devices::State,
     keyboard: keyboard::State,
     microphone: microphone::State,
-    /// Every Activity entry as of this frame (D330, D342): read once a
+    /// Every Activity entry as of this frame: read once a
     /// frame, and every row looks for its own in it.
     conditions: Vec<super::activity::Entry>,
     /// The setting Show setting brought the person to: its row is marked
@@ -274,7 +274,7 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    /// The host the Daemon pages are about (C13, D219): named by every
+    /// The host the Daemon pages are about: named by every
     /// page that reads its daemon, never assumed by the shell.
     pub(super) fn about(&self, cx: &App) -> super::table::HostId {
         shell::shell(cx).read(cx).settings_host()
@@ -404,7 +404,7 @@ impl SettingsView {
 
     /// Every host an item of its own, this one first, each with a word
     /// when it is not plainly there; the one the pages are about opens into
-    /// them (D219).
+    /// them.
     fn hosts(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let shell = shell::shell(cx);
         let (hosts, current) = {
@@ -586,7 +586,7 @@ impl SettingsView {
         (file == ConfigFile::Daemon).then(|| self.about(cx))
     }
 
-    /// A setting's row with what is so about it under it (D330, D342) —
+    /// A setting's row with what is so about it under it —
     /// the same entry and buttons as in Activity, less Show
     /// setting — and marked when Show setting brought the person here.
     fn keyed(&self, file: ConfigFile, key: &[&str], row: AnyElement, colors: Colors, cx: &App) -> AnyElement {
@@ -623,7 +623,7 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// The most urgent of what the list counts (D330, D342), among the
+    /// The most urgent of what the list counts, among the
     /// entries of `section`'s page — of the host the pages are about, for
     /// a host's.
     fn section_kind(&self, section: Section, cx: &App) -> Option<Kind> {

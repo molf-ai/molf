@@ -1,4 +1,4 @@
-//! Which client notifies (D300): the hub's side of `presence.rs` — the
+//! Which client notifies: the hub's side of `presence.rs` — the
 //! clock, the setting, and telling the clients.
 
 use std::{

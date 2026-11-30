@@ -1,24 +1,24 @@
-//! Who carries out a service that does not care where it runs (D255):
+//! Who carries out a service that does not care where it runs:
 //! one rule for the window and the phone. Voice is the first such service;
 //! summaries of agents or sending notifications may follow, and each would
 //! be one more [`Capability`] here, not a rule of its own.
 //!
-//! The rule (D203, D255): the host chosen for the service, if one is;
+//! The rule: the host chosen for the service, if one is;
 //! else the host of the session, if the service is on there; else the
 //! first one on the line where it is on. "On the line" is part of the rule,
 //! not of the caller's question, so that no client says it again in its own
 //! `hears`.
 //!
-//! The choice ("Runs on", D214) is offered only when there is something to
+//! The choice ("Runs on") is offered only when there is something to
 //! choose from: the service on in two or more hosts — or a choice
 //! already made, so that a choice left behind by a host turned off is
 //! never stuck out of sight.
 
 /// A service a daemon may offer that the client may send to any host.
-/// One variant for now; a framework would wait for the second (D255).
+/// One variant for now; a framework would wait for the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Capability {
-    /// Speech into text (V8): the daemon holds the key and the provider.
+    /// Speech into text: the daemon holds the key and the provider.
     Voice,
 }
 
@@ -48,7 +48,7 @@ impl<K> Candidate<K> {
     }
 }
 
-/// Who carries out `capability` for a session on `near` (D203, D255): the
+/// Who carries out `capability` for a session on `near`: the
 /// host `chosen` under Runs on, when it serves; without a choice,
 /// `near` when it serves, else the first of `hosts` that does.
 ///
@@ -161,7 +161,7 @@ mod tests {
         }
     }
 
-    /// D203: the choice wins or nobody; without one, the session's own
+    /// The choice wins or nobody; without one, the session's own
     /// host, then the first that serves.
     #[test]
     fn who_carries_it_out() {
@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(world.provider("server"), Some("server"));
     }
 
-    /// D255: the row is there only while there is something to choose — or
+    /// The row is there only while there is something to choose — or
     /// a choice to undo — and says what the choice means now.
     #[test]
     fn the_row_and_its_sentence() {

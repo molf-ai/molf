@@ -1,4 +1,4 @@
-//! Layer 3 on macOS (TS9): everything assembled on the real desktop, driven
+//! Layer 3 on macOS: everything assembled on the real desktop, driven
 //! over the protocol. What Linux checks through the accessibility tree and
 //! synthetic input is layer 2's here; the daemon, the pty, the shell, the
 //! state files, the second start, the crashes, the agent's reports and the
@@ -39,7 +39,7 @@ fn smoke() {
     assert_eq!(layout.windows()[0].terminals(), 1);
 
     // `molf DIR` a second time: the running process opens the window, the
-    // second one leaves (A4), and the session is in that folder.
+    // second one leaves, and the session is in that folder.
     let second = app.run_molf(&["/tmp"]);
     assert!(second.success(), "the second molf leaves with {:?}\n{}", second.status, second.stderr);
     app.wait_layout("two windows", |l| l.windows().len() == 2);
@@ -61,11 +61,11 @@ fn smoke() {
     assert!(stop.success(), "--stop: {:?}\n{}", stop.status, stop.stderr);
     assert!(app.daemons().is_empty(), "no daemon after --stop returned");
     let window = app.wait_window_exit(SOON);
-    assert!(window.success(), "the window process leaves with the daemon (D105): {window:?}");
+    assert!(window.success(), "the window process leaves with the daemon: {window:?}");
     wait_until("nothing of the application on screen", SOON, || windows::of(pid).is_empty().then_some(()));
 }
 
-/// Two `molf` at once: one daemon, one window process (D96).
+/// Two `molf` at once: one daemon, one window process.
 #[test]
 fn two_at_once() {
     let app = App::bare(Options::default());
@@ -81,7 +81,7 @@ fn two_at_once() {
     });
     assert!(left.success(), "the second window process leaves with {left:?}");
     // The master that lost the lock tries it for a moment before it leaves
-    // (`master::LOCK_WAIT`, DM2), and the window it came from is gone by
+    // (`master::LOCK_WAIT`), and the window it came from is gone by
     // then.
     wait_until("one daemon", STARTUP, || (app.daemons().len() == 1).then_some(()));
     holds("one window process", Duration::from_secs(1), || app.windows_processes() == vec![stayed]);
@@ -89,10 +89,10 @@ fn two_at_once() {
     procs::kill(stayed);
 }
 
-/// What survives what (DM13): a crashed window leaves the daemon and its
+/// What survives what: a crashed window leaves the daemon and its
 /// processes untouched, and a new window puts back the layout that was
 /// written; a crashed daemon leaves them in their holders, and the next one
-/// takes them over (DM13–DM20).
+/// takes them over.
 #[test]
 fn restore() {
     let mut app = App::launch();
@@ -130,7 +130,7 @@ fn restore() {
     // window starts a new daemon, which takes the sessions over.
     let run = app.observer().run();
     // The worker first: one that outlives its master by a moment hands
-    // the sessions to a daemon of its own (D312), which is not a crash.
+    // the sessions to a daemon of its own, which is not a crash.
     for pid in app.workers().into_iter().chain(std::iter::once(daemon)) {
         procs::kill(pid);
     }
@@ -146,10 +146,10 @@ fn restore() {
     assert!(procs::alive(sleeper), "the same program");
 }
 
-/// The tray's process lives exactly as long as the daemon (TR2) and is a
+/// The tray's process lives exactly as long as the daemon and is a
 /// child of it; the menu bar gains an item while it lives and loses it with
-/// `"tray": false` (acceptance 6) and with the daemon; `--status` and
-/// `--stop` answer from the command line (TR8).
+/// `"tray": false` and with the daemon; `--status` and
+/// `--stop` answer from the command line.
 #[test]
 fn tray() {
     let bar_before = windows::menu_bar_items();
@@ -168,7 +168,7 @@ fn tray() {
     assert!(status.success(), "--status: {:?}\n{}", status.status, status.stderr);
     assert!(status.stdout.contains("The daemon is running with 1 session."), "{}", status.stdout);
     let log = app.daemon_log();
-    assert!(!log.contains("Connection reset"), "the command line says goodbye (PR1):\n{log}");
+    assert!(!log.contains("Connection reset"), "the command line says goodbye:\n{log}");
 
     // Off and on again without a restart: the process and the item follow.
     // (The helper is killed by the daemon here, so the log may well say
@@ -194,9 +194,9 @@ fn tray() {
     assert!(status.stdout.contains("The daemon is not running."), "{}", status.stdout);
 }
 
-/// An agent's turn as the daemon sees it (S8–S11): the stand-in `claude`
-/// from `fixtures/fake-bin` asks for OSC 7501 and reports through it (D297).
-/// The state follows its reports, the title names the session (D106), and
+/// An agent's turn as the daemon sees it: the stand-in `claude`
+/// from `fixtures/fake-bin` asks for OSC 7501 and reports through it.
+/// The state follows its reports, the title names the session, and
 /// its last report ends the agent.
 #[test]
 fn agent() {
@@ -220,7 +220,7 @@ fn agent() {
     });
     open(&gates, 2);
     // Seen at once: the session is in front of the window, and looking is
-    // what marks it (S10). Out of sight it would wait for a look — layer 2.
+    // what marks it. Out of sight it would wait for a look — layer 2.
     wait_until("the agent done, and seen in the front tab", SOON, || {
         with_agent(&app, session)
             .filter(|s| state(s) == Some(AgentState::Done) && s.agent.as_ref().is_some_and(|a| a.seen))

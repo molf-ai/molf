@@ -361,7 +361,7 @@ impl Term {
     /// row is outside what the terminal holds. A column past the right edge
     /// means "to the end of the row". Soft-wrapped rows come back as the one
     /// line they are, and trailing blanks of a line are dropped — what a
-    /// clipboard wants (T6).
+    /// clipboard wants.
     pub fn read_text(&self, start: Pos, end: Pos) -> Option<String> {
         let (cols, _) = self.size();
         let (start, end) = if start <= end { (start, end) } else { (end, start) };
@@ -668,7 +668,7 @@ impl Term {
         out
     }
 
-    /// Whether a shell waits on the line its prompt began (D302): the prompt
+    /// Whether a shell waits on the line its prompt began: the prompt
     /// marks (OSC 133) put the cursor at a prompt, and its row is the
     /// prompt's own. The engine marks every row after a prompt as its
     /// continuation until the shell says a command started (133;C), so a
@@ -782,11 +782,11 @@ fn wraps(grid_ref: &GridRef) -> bool {
 }
 
 /// What the engine's colours mean at one moment, read once per frame rather
-/// than once per cell (T11). A cell is sent as the program asked for it —
+/// than once per cell. A cell is sent as the program asked for it —
 /// "ANSI colour 3", "the default" — and every client turns that into RGB
 /// with its own theme. Resolved here instead, with the one palette the
 /// engine holds, two desktops watching a session repainted each other's
-/// tabs, the last to send its theme winning (D283).
+/// tabs, the last to send its theme winning.
 #[derive(Clone)]
 pub(crate) struct Colours {
     palette: [Rgb; 256],
@@ -833,7 +833,7 @@ impl Colours {
     }
 
     /// Palette entry `index`: by number while it is the theme's to say, as
-    /// it stands otherwise. The cube and the grey ramp are no theme's (T12).
+    /// it stands otherwise. The cube and the grey ramp are no theme's.
     fn entry(&self, index: u8) -> Colour {
         if index < 16 && self.themed & (1 << index) != 0 {
             Colour::Ansi(index)

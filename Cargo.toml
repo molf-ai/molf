@@ -1,13 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Spikes bind nothing and are frozen: each is a workspace of its own with its
-# own lock, so the product's build and `--workspace` never compile them.
-exclude = ["research/*"]
 # The product crates by their common prefix, so a new `molf-*` crate joins by
-# itself. The list exists for TS6: the layer-3 `live` crate stays out of the
+# itself. The list exists so that the layer-3 `live` crate stays out of the
 # quick loop and its AT-SPI stack with it, and `xtask` with it. `--workspace`
-# ignores this list, which is why the plan's test command says
+# ignores this list, which is why the full test command needs
 # `--exclude live`.
 default-members = ["crates/molf", "crates/molf-*", "crates/ghostty-vt"]
 
@@ -50,35 +47,35 @@ notify = "8.2"
 futures = "0.3"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 libc = "0.2"
-# The Win32 API, on Windows only (spec/windows.md). The version Cargo.lock
+# The Win32 API, on Windows only. The version Cargo.lock
 # already carries for GPUI, `uds_windows` and `cpal`; each crate names the
 # features it calls.
 windows-sys = "0.61"
 # AF_UNIX on Windows: the same socket, readiness and half-close as on Unix,
-# which the ssh proxy's relay rests on (spec/windows.md, slice 2).
+# which the ssh proxy's relay rests on.
 uds_windows = "1.2"
-# D-Bus on Linux (D322): pure Rust, so the static `molf-server` stays static;
+# D-Bus on Linux: pure Rust, so the static `molf-server` stays static;
 # async-io rather than a tokio runtime of its own, as GPUI drives it.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
-# The microphone (V3, D135). From master until 0.19 is released: the PipeWire host's
+# The microphone. From master until 0.19 is released: the PipeWire host's
 # capture fixes (buffer offset, detection without XDG_RUNTIME_DIR) are not
 # released yet. `pipewire` is the host on Linux; ALSA stays as cpal's
 # fallback. macOS is CoreAudio and needs no feature.
 cpal = { git = "https://github.com/RustAudio/cpal", rev = "79275c2313da30e9f8b1ad8168385d091a2c9ada", features = ["pipewire"] }
-# Diagnostics (D102): every crate emits `tracing` events, the binary alone
+# Diagnostics: every crate emits `tracing` events, the binary alone
 # installs the subscriber. No `env-filter`: `Targets` parses the same
 # `crate=level` syntax without the regex stack behind it.
 tracing = "0.1"
 tracing-subscriber = "0.3"
 parking_lot = "0.12"
 
-# Crates built with patches of our own (D271): vendor/patches/ holds the
+# Crates built with patches of our own: vendor/patches/ holds the
 # patches and the pins, vendor/patch-crates.sh puts the patched crate here
 # (the dev shell runs it), flake.nix does the same for the package.
 # gpui-pre-macos: closing a window aborts on Touch Bar Macs (zed#65186).
 # gpui-pre, gpui-pre-macos, gpui-pre-windows, gpui-component: a system
-# notification says whether it sounds (D301).
-# gpui-pre-linux: files copied in a file manager are files, not text (D341).
+# notification says whether it sounds.
+# gpui-pre-linux: files copied in a file manager are files, not text.
 [patch.crates-io]
 gpui-pre = { path = "vendor/crates/gpui-pre" }
 gpui-pre-linux = { path = "vendor/crates/gpui-pre-linux" }
@@ -92,7 +89,7 @@ opt-level = 3
 opt-level = 3
 
 [profile.release]
-# A stack in the daemon's log is worth the bytes (A10).
+# A stack in the daemon's log is worth the bytes.
 debug = 1
 
 # A small pedantic set on top of the default (step 10 of the architecture

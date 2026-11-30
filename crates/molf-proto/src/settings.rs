@@ -1,5 +1,5 @@
 //! What the settings window exchanges with the daemon about the daemon's own
-//! side: `daemon.json` and the network (settings.md C13).
+//! side: `daemon.json` and the network.
 //!
 //! The daemon is the one reader and the one writer of `daemon.json`; a
 //! window asks it for the values and hands it edits. Local clients only: a
@@ -27,7 +27,7 @@ pub struct DaemonSettingsState {
     pub overridden: Vec<String>,
 }
 
-/// The network side as it stands (MB5): what each `net.listen` entry is
+/// The network side as it stands: what each `net.listen` entry is
 /// bound to, how many phones are connected, and the interfaces this host
 /// has, for choosing a new entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-//! What Kotlin sees of the core (MB1): one `Core`, and two callback
+//! What Kotlin sees of the core: one `Core`, and two callback
 //! interfaces — where the state is kept and who is told when something
 //! changed. Here: the hosts, their lifetime with the app's, and managing
 //! sessions. A showing's screen and keys are `terminal.rs`, dictation is
@@ -27,8 +27,8 @@ use crate::{
     types::*,
 };
 
-/// Every host's sessions as one list, and what their agents ask (D249,
-/// D259): the core's, as the window holds them too, under one lock. Their
+/// Every host's sessions as one list, and what their agents ask: the
+/// core's, as the window holds them too, under one lock. Their
 /// effects are carried out after it is let go.
 pub(crate) type Lists = lists::Lists<Key>;
 
@@ -44,9 +44,9 @@ pub trait Listener: Send + Sync {
     fn sessions_changed(&self, host: String);
     /// The screen of a showing changed: `screen()` has a new picture.
     fn screen_changed(&self, host: String, session: u64);
-    /// The host's extra key rows arrived or changed (MB6).
+    /// The host's extra key rows arrived or changed.
     fn settings_changed(&self, host: String);
-    /// The Activity list changed (D342): every entry, most urgent first.
+    /// The Activity list changed: every entry, most urgent first.
     /// Told from several threads: one with a `revision` lower than the
     /// last taken is older, and is dropped.
     fn activity_changed(&self, revision: u64, entries: Vec<ActivityEntry>);
@@ -55,11 +55,11 @@ pub trait Listener: Send + Sync {
     /// after the Snackbar goes.
     fn toast(&self, entry: ActivityEntry);
     /// An agent waits for an answer or has finished, unseen, or a program
-    /// asked for a notification (MB9): the interface posts one per session,
-    /// replaced. One of `agent` — what it needs and in its own words (D299)
-    /// — and `notice` — the program's words (D300) — says what about.
+    /// asked for a notification: the interface posts one per session,
+    /// replaced. One of `agent` — what it needs and in its own words
+    /// — and `notice` — the program's words — says what about.
     /// `host_name` names the session's computer only while the phone knows
-    /// several (D157, D258): with one, it says nothing
+    /// several: with one, it says nothing
     /// the person does not know.
     fn attention(
         &self,
@@ -72,16 +72,16 @@ pub trait Listener: Send + Sync {
     );
     /// The person looked, or the agent moved on: the note is taken back.
     fn attention_gone(&self, host: String, session: u64);
-    /// A dictation ended (MB12): `text` recognised, or empty when nothing
+    /// A dictation ended: `text` recognised, or empty when nothing
     /// was; `delivered` is whether it went into its session — otherwise
     /// the text is the interface's to keep in the clipboard. What to tell
     /// the person comes as a `toast`, naming the host that heard it.
     fn dictation_done(&self, host: String, session: u64, text: String, delivered: bool);
-    /// A Stop found `program` running in the session (S2, D302) — empty
+    /// A Stop found `program` running in the session — empty
     /// when the daemon could not read its name: the interface asks the
     /// person, and a yes is `stop_session` of this `incarnation`.
     fn stop_asked(&self, host: String, session: u64, incarnation: u32, program: String);
-    /// A picture some shown screen names came whole (MB15, D364): `png` is
+    /// A picture some shown screen names came whole: `png` is
     /// the file, and the interface makes its own copy of it — a bitmap —
     /// off the thread it is told on, each side reduced by `reduction`, a
     /// power of two. It answers `picture_decoded` or `picture_undecodable`
@@ -91,7 +91,7 @@ pub trait Listener: Send + Sync {
     /// No screen will name the copy `picture` again: the interface frees
     /// it. Told of a copy still being made, the copy is freed when made.
     fn picture_dropped(&self, picture: u64);
-    /// What the viewer draws of the picture opened in it moved (MB16):
+    /// What the viewer draws of the picture opened in it moved:
     /// `picture_viewed()` has it — the picture, or `None`: the core
     /// closed the viewer, or was told to. The core's word is the only
     /// one on whether a picture is opened; the interface keeps none of
@@ -129,23 +129,23 @@ pub(crate) struct Inner {
     order_taken: std::sync::atomic::AtomicU64,
     order_kept: std::sync::atomic::AtomicU64,
     links: Mutex<HashMap<Fingerprint, HostLink>>,
-    /// Whether the app is in front: a line is started only then (MB7). One
+    /// Whether the app is in front: a line is started only then. One
     /// already running keeps its connection for the grace on its own.
     active: std::sync::atomic::AtomicBool,
-    /// When to tell the hosts the person is at this phone (D300).
+    /// When to tell the hosts the person is at this phone.
     presence: Mutex<molf_core::presence::Presence<Fingerprint>>,
     /// The session on the screen, kept while the app is in the background,
     /// when nothing is in front of the person.
     pub(crate) showing: Mutex<Option<Key>>,
-    /// The recording under way: its target, and the PCM so far (MB12).
+    /// The recording under way: its target, and the PCM so far.
     pub(crate) dictation: Mutex<Option<crate::dictation::Dictation>>,
     /// What the phone tells the person beside a terminal, and the batches
-    /// of files behind it (D342). Taken alone, like the three above, and
+    /// of files behind it. Taken alone, like the three above, and
     /// let go before the interface is told.
     pub(crate) feed: Mutex<Feed>,
     /// Held by the batch of files being sent: the next waits for it.
     pub(crate) files_lane: Mutex<()>,
-    /// The pictures of the screens shown (MB15), under a lock of their
+    /// The pictures of the screens shown, under a lock of their
     /// own: a leaf, taken alone or under a link's model, never over
     /// anything (`Carrier`).
     pub(crate) pictures: Arc<Carrier>,
@@ -234,7 +234,7 @@ impl Core {
                 let link = host.fingerprint().and_then(|fp| live.get(&fp));
                 let status = link.map_or(HostStatus::NO_LINK, |(_, status, _)| *status);
                 let (sessions, waiting) = counts.get(&host.fingerprint).copied().unwrap_or_default();
-                // The name a host gives itself (D218), live or as last
+                // The name a host gives itself, live or as last
                 // remembered.
                 let name = link.and_then(|(name, _, _)| name.clone()).unwrap_or(host.name);
                 HostInfo {
@@ -252,7 +252,7 @@ impl Core {
             .collect()
     }
 
-    /// A host's sessions in the person's order (D210).
+    /// A host's sessions in the person's order.
     pub fn sessions(&self, host: String) -> Vec<SessionRow> {
         let home = self.with_link_value(&host, HostLink::home).flatten();
         let lists = self.inner.lists.lock();
@@ -265,7 +265,7 @@ impl Core {
             .collect()
     }
 
-    /// A pairing link, scanned or pasted (MB4). A known daemon's link only
+    /// A pairing link, scanned or pasted. A known daemon's link only
     /// refreshes its addresses; a new one is paired with the secret and
     /// connected. Blocks for the handshakes: seconds at most.
     pub fn pair(&self, link: String) -> Result<String, CoreError> {
@@ -273,7 +273,7 @@ impl Core {
         let id = link.fingerprint.to_string();
         let addrs: Vec<String> = link.addrs.iter().map(ToString::to_string).collect();
         let known = self.inner.stored.lock().hosts.iter().any(|h| h.fingerprint == id);
-        // A daemon that no longer lets this phone in (D250) wants the
+        // A daemon that no longer lets this phone in wants the
         // secret again: Pair again is a pairing, not new addresses.
         let not_paired = self.with_link_value(&id, HostLink::status).is_some_and(|s| s.reason == HostReason::NotPaired);
         if known && !not_paired {
@@ -347,7 +347,7 @@ impl Core {
     }
 
     /// The host leaves the phone; the daemon keeps the device until it is
-    /// revoked there (MB4).
+    /// revoked there.
     pub fn forget(&self, host: String) {
         let Some(fingerprint) = Fingerprint::parse(&host) else { return };
         // Out of the store first: a return to the front meanwhile starts a
@@ -375,7 +375,7 @@ impl Core {
         self.inner.listener.hosts_changed();
     }
 
-    /// The host home shows (D149), by fingerprint: `wanted` while it
+    /// The host home shows, by fingerprint: `wanted` while it
     /// is paired, else the one kept, else the first host. `None` only
     /// while nothing is paired. A read only — the interface asks it from
     /// inside its callbacks; it keeps what it shows with
@@ -401,7 +401,7 @@ impl Core {
         self.inner.write(write);
     }
 
-    /// The app went to the background (MB7, D126): every showing is
+    /// The app went to the background: every showing is
     /// detached now, and each link keeps its connection for the grace — a
     /// quick return needs no handshake — then lets it go, before Android
     /// kills the sockets underneath.
@@ -419,7 +419,7 @@ impl Core {
 
     /// The app is in front again: connections still held are proved alive
     /// by a ping and their showings attached again with a full screen;
-    /// closed ones are made anew (MB7). Returns at once — the pings are
+    /// closed ones are made anew. Returns at once — the pings are
     /// each host's thread's to wait for, and the app calls this from its
     /// main thread.
     pub fn foreground(&self) {
@@ -438,7 +438,7 @@ impl Core {
         self.inner.front(showing);
     }
 
-    /// The network changed (MB7): every connection is made anew at once
+    /// The network changed: every connection is made anew at once
     /// rather than trusted to a socket that may only look open, and a host
     /// out of reach is tried now.
     pub fn network_changed(&self) {
@@ -448,13 +448,13 @@ impl Core {
         }
     }
 
-    /// The tap on "Can't reach" (D250): the window's Try again — a try now,
+    /// The tap on "Can't reach": the window's Try again — a try now,
     /// and the quick tries again. Pair again is [`pair`](Self::pair).
     pub fn retry_host(&self, host: String) {
         self.with_link(&host, |link| link.tell(link::Event::TryNow { replace: false }.into()));
     }
 
-    // ---------------------------------------------------------------- managing (MB-4)
+    // ---------------------------------------------------------------- managing
 
     /// A new shell in the daemon's home, at this many cells (the phone's
     /// screen). Blocks for the answer; the session's id. A failure is told
@@ -493,13 +493,13 @@ impl Core {
         Err(failed)
     }
 
-    /// A name of the person's; `None` puts the automatic one back (P10).
+    /// A name of the person's; `None` puts the automatic one back.
     pub fn rename(&self, host: String, session: u64, name: Option<String>) {
         self.inner.call(&host, Call::Rename { session: SessionId(session), name }, Refused::Rename);
     }
 
     /// The row dragged to `index` of its host's list, counted once it is
-    /// taken out (S3). The place is the phone's (D210): its daemon is told
+    /// taken out. The place is the phone's: its daemon is told
     /// nothing.
     pub fn reorder(&self, host: String, session: u64, index: u32) {
         let place =
@@ -508,7 +508,7 @@ impl Core {
         self.inner.lists_did(effects);
     }
 
-    /// Stop (S2, D302): a shell at its prompt ends at once; with a program
+    /// Stop: a shell at its prompt ends at once; with a program
     /// running the daemon refuses, naming it, and `Listener::stop_asked`
     /// hands the question to the interface. The daemon checks, not the
     /// phone: it knows what runs at the moment it would end it. Nothing
@@ -533,7 +533,7 @@ impl Core {
         });
     }
 
-    /// Ends this incarnation of the session (DM10), whatever runs there —
+    /// Ends this incarnation of the session, whatever runs there —
     /// the one the person was asked about: a shell that replaced it
     /// meanwhile lives on.
     pub fn stop_session(&self, host: String, session: u64, incarnation: u32) {
@@ -542,7 +542,7 @@ impl Core {
         });
     }
 
-    /// Every Activity entry, most urgent first (D342): what the interface
+    /// Every Activity entry, most urgent first: what the interface
     /// draws before the first `activity_changed`.
     pub fn activity(&self) -> Vec<ActivityEntry> {
         let list = self.inner.feed.lock().list();
@@ -559,7 +559,7 @@ impl Core {
         }
     }
 
-    /// The person looked at this session (P36): told once until its daemon
+    /// The person looked at this session: told once until its daemon
     /// answers.
     pub fn mark_seen(&self, host: String, session: u64) {
         self.inner.person_here();
@@ -592,23 +592,23 @@ impl Core {
         self.inner.with_link_value(host, f);
     }
 
-    /// A call the daemon refused, said to the person (D91).
+    /// A call the daemon refused, said to the person.
     pub(crate) fn refused(&self, refused: Refused) {
         self.inner.say(crate::activity::refusal(refused));
     }
 
     /// What the person typed or pasted: it goes to the pty and ends a
-    /// selection, as on the desk (T5).
+    /// selection, as on the desk.
     pub(crate) fn input(&self, host: &str, session: u64, event: InputEvent) {
         self.inner.input(host, session, event);
     }
 
-    /// The incarnation input to this session is stamped with (PR12).
+    /// The incarnation input to this session is stamped with.
     pub(crate) fn incarnation(&self, host: &str, session: u64) -> Option<u32> {
         self.inner.incarnation(host, session)
     }
 
-    /// The phone's identity, made at the first pairing (D126).
+    /// The phone's identity, made at the first pairing.
     fn identity(&self) -> Identity {
         // Made under the lock: two callers at once must not each make one.
         let (identity, write) = {
@@ -692,10 +692,10 @@ impl Inner {
     }
 
     /// What the person typed or pasted, or what the phone pastes for them:
-    /// it goes to the pty and ends a selection, as on the desk (T5).
+    /// it goes to the pty and ends a selection, as on the desk.
     pub(crate) fn input(self: &Arc<Self>, host: &str, session: u64, event: InputEvent) {
         self.person_here();
-        // Typing into it is looking at it (S10), as on the desk.
+        // Typing into it is looking at it, as on the desk.
         let looked = attention::Event::Looked(Key::new(host, session));
         let effects = self.lists.lock().apply(lists::Event::Attention(looked));
         self.lists_did(effects);
@@ -706,7 +706,7 @@ impl Inner {
         });
     }
 
-    /// The incarnation input to this session is stamped with (PR12).
+    /// The incarnation input to this session is stamped with.
     pub(crate) fn incarnation(&self, host: &str, session: u64) -> Option<u32> {
         self.lists.lock().sessions().incarnation(&Key::new(host, session))
     }
@@ -719,7 +719,7 @@ impl Inner {
         out
     }
 
-    /// Something said once: a toast (D342).
+    /// Something said once: a toast.
     pub(crate) fn say(&self, entry: crate::activity::Entry) {
         self.activity(|feed| feed.say(entry));
     }
@@ -776,7 +776,7 @@ impl Inner {
     }
 
     /// The name a host gives itself replaces the one it was paired
-    /// under, and is remembered for when it is away (D218). Told by the
+    /// under, and is remembered for when it is away. Told by the
     /// host's thread, never from inside a callback of the interface.
     pub(crate) fn named(&self, host: &str, name: &str) {
         let write = {
@@ -791,8 +791,8 @@ impl Inner {
         self.write(write);
     }
 
-    /// `host`'s name — its own, live, else the one remembered (D218) — while
-    /// the phone knows more than one host (D258); `None` with one. `links`
+    /// `host`'s name — its own, live, else the one remembered — while
+    /// the phone knows more than one host; `None` with one. `links`
     /// is let go before `stored` is taken (see `Core::hosts`).
     pub(crate) fn named_among_several(&self, host: &str) -> Option<String> {
         let live = Fingerprint::parse(host).and_then(|fp| self.links.lock().get(&fp).and_then(HostLink::name));
@@ -803,16 +803,15 @@ impl Inner {
         stored.hosts.iter().find(|h| h.fingerprint == host).map(|h| live.unwrap_or_else(|| h.name.clone()))
     }
 
-    /// The link to `host` serves, or no longer does: "seen" waits for it
-    /// (D244).
+    /// The link to `host` serves, or no longer does: "seen" waits for it.
     pub(crate) fn online(self: &Arc<Self>, host: &str, online: bool) {
         self.lists_take(lists::Event::Online(host.to_string(), online));
     }
 
-    /// `host`'s daemon as `Subscribe` answered (D259).
+    /// `host`'s daemon as `Subscribe` answered.
     pub(crate) fn synced(self: &Arc<Self>, host: &str, state: DaemonState) {
         self.lists_take(lists::Event::Synced(host.to_string(), state));
-        // The app came to the front before this link did (D300).
+        // The app came to the front before this link did.
         let Some(fingerprint) = Fingerprint::parse(host) else { return };
         if self.presence.lock().online(fingerprint, std::time::Instant::now()) {
             self.send(host, Call::Active);
@@ -820,7 +819,7 @@ impl Inner {
     }
 
     /// The session in front of the person on the phone's screen, or none:
-    /// what arrives there is seen, not a note (S10).
+    /// what arrives there is seen, not a note.
     pub(crate) fn front(self: &Arc<Self>, key: Option<Key>) {
         self.lists_take(lists::Event::Attention(attention::Event::Front(key)));
     }
@@ -828,7 +827,7 @@ impl Inner {
     /// An update of `host`'s list.
     pub(crate) fn updated(self: &Arc<Self>, host: &str, update: Update) {
         // Another device is the one: the next touch here says so at once,
-        // not half a minute after the last time it did (D300).
+        // not half a minute after the last time it did.
         if let Update::Presence { notify: false } = update
             && let Some(fingerprint) = Fingerprint::parse(host)
         {
@@ -939,7 +938,7 @@ impl Inner {
         self.write(write);
     }
 
-    /// The person is at this phone (D300): the hosts it reaches hear so,
+    /// The person is at this phone: the hosts it reaches hear so,
     /// as `molf_core::presence` paces it.
     pub(crate) fn person_here(&self) {
         let clients: Vec<_> = {
@@ -984,7 +983,7 @@ impl Inner {
     }
 }
 
-/// Where a row carried across the list stands while it is carried (S3):
+/// Where a row carried across the list stands while it is carried:
 /// `molf_core`'s rule over the rows as shown, asked when what the row is
 /// over changes — not on every frame of the gesture. `None`: it stays.
 /// `rows` are the ids as shown; the carried row goes before `over`, or
@@ -994,14 +993,14 @@ pub fn carry(rows: Vec<u64>, moving: u64, over: u64, after: bool) -> Option<u32>
     sessions::carry(&rows, &moving, &over, after).map(|index| index as u32)
 }
 
-/// Where one step up or down takes a row (S3): a screen reader's Move up
+/// Where one step up or down takes a row: a screen reader's Move up
 /// and Move down. `None`: no step that way, and no action to offer.
 #[uniffi::export]
 pub fn step_row(rows: Vec<u64>, moving: u64, up: bool) -> Option<u32> {
     sessions::step(&rows, &moving, up).map(|index| index as u32)
 }
 
-/// The extra key rows of daemon.jsonc's defaults (MB6): what a host
+/// The extra key rows of daemon.jsonc's defaults: what a host
 /// that has not sent its own shows.
 #[uniffi::export]
 pub fn default_extra_keys() -> Vec<ExtraKeyRow> {

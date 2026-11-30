@@ -1,4 +1,4 @@
-//! Pictures in a terminal (T16, D363), from a screen that names one to the
+//! Pictures in a terminal, from a screen that names one to the
 //! frame that draws it: asked for, turned into what GPUI draws, a frame
 //! while it is on its way, and let go.
 
@@ -325,7 +325,7 @@ fn viewed_at(cx: &mut TestAppContext) -> (f32, f32, f32, f32) {
     })
 }
 
-/// D365, T9: with the modifier, a click on a picture opens it even while
+/// With the modifier, a click on a picture opens it even while
 /// the program has the mouse, and the program hears neither the press nor
 /// its release; `Escape` closes it and the terminal has the keyboard
 /// again. Anywhere else the same click is the program's.

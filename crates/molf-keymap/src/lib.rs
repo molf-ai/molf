@@ -2,8 +2,8 @@
 //!
 //! The host writes almost none of the mechanism: GPUI already owns the
 //! matcher, the chord state and the dispatch tree. What is left is *policy* —
-//! which layers exist (C7), which commands exist and what they are called
-//! (C10), what happens to a broken row (C3) — and policy is data. So this
+//! which layers exist, which commands exist and what they are called,
+//! what happens to a broken row — and policy is data. So this
 //! crate is data: `load` turns three layers of text into bindings and
 //! problems without touching GPUI, and the palette reads the registry.
 //!

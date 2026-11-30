@@ -1,4 +1,4 @@
-//! The sessions as the daemons last said them (S2–S11): the table, one
+//! The sessions as the daemons last said them: the table, one
 //! terminal view per session, what the list does to them, and the
 //! attention of an agent — "seen", and the desktop's notification.
 
@@ -28,7 +28,7 @@ use crate::{
 };
 
 impl Shell {
-    /// Every session as the list shows them, in the person's order (D210).
+    /// Every session as the list shows them, in the person's order.
     pub fn sessions(&self) -> Vec<(Key, &SessionInfo)> {
         self.table.all()
     }
@@ -42,12 +42,12 @@ impl Shell {
         self.table.get(key)
     }
 
-    /// Every session, the most recently looked at first (S6).
+    /// Every session, the most recently looked at first.
     pub fn sessions_by_recency(&self) -> Vec<(Key, &SessionInfo)> {
         self.table.by_recency()
     }
 
-    /// A bell rang in this session since its tab was last looked at (T10).
+    /// A bell rang in this session since its tab was last looked at.
     pub fn bell(&self, session: Key) -> bool {
         self.table.bell(session)
     }
@@ -56,7 +56,7 @@ impl Shell {
         self.views.get(&session).map(|(view, _)| view)
     }
 
-    /// The hosts a new session can open on, this one first (RM12).
+    /// The hosts a new session can open on, this one first.
     pub fn spawn_targets(&self) -> Vec<HostId> {
         self.table.sessions().spawn_targets(self.hosts())
     }
@@ -123,7 +123,7 @@ impl Shell {
 
     fn on_terminal_event(&mut self, session: Key, event: &TerminalEvent, cx: &mut Context<Self>) {
         match event {
-            // Typing into it is looking at it (S10), and being here (D300).
+            // Typing into it is looking at it, and being here.
             TerminalEvent::Typed => {
                 self.person_here(cx);
                 self.mark_seen(session, cx)
@@ -150,7 +150,7 @@ impl Shell {
                 self.views.remove(&session);
                 // Its screen names no pictures any more.
                 self.pictures_named(cx);
-                // The tab goes with it, in any window (DM10); the list loses
+                // The tab goes with it, in any window; the list loses
                 // its row whether or not there was a tab.
                 self.apply(cx, |ws| ws.remove_session(session));
             }
@@ -190,7 +190,7 @@ impl Shell {
             }
         }
         // Wherever a row went, every strip shows its sessions in the list's
-        // order (D123).
+        // order.
         if arranged {
             self.apply(cx, |_| ());
         }
@@ -201,14 +201,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// A name of the person's; `None` gives the automatic one back (S4).
+    /// A name of the person's; `None` gives the automatic one back.
     pub fn rename(&mut self, session: Key, name: Option<String>, cx: &mut Context<Self>) {
         let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         self.call(session.host, Call::Rename { session: wire(session), name }, cx);
     }
 
-    /// The row put at `index` of the list, counted once it is taken out
-    /// (S3). The place is this window's (D210) and goes into
+    /// The row put at `index` of the list, counted once it is taken out.
+    /// The place is this window's and goes into
     /// `windows.json`.
     pub fn reorder(&mut self, session: Key, index: usize, cx: &mut Context<Self>) {
         let changes = self.table.place(session, index);
@@ -216,7 +216,7 @@ impl Shell {
     }
 
     /// The row dragged to `to` of the list — counted with the row still
-    /// there — and let go (S3).
+    /// there — and let go.
     pub fn move_row(&mut self, session: Key, to: usize, cx: &mut Context<Self>) {
         let changes = self.table.move_row(session, to);
         self.carry_out_table(changes, cx);
@@ -229,7 +229,7 @@ impl Shell {
         molf_core::window::close_tab(&self.layout.core, self.table.sessions(), tab) == Close::Hide
     }
 
-    /// Closing a tab (D289). The list's tab is hidden; a session ends when
+    /// Closing a tab. The list's tab is hidden; a session ends when
     /// only a shell at its prompt goes with it, and with a program running
     /// its tab is hidden and the program goes on. The daemon checks, not
     /// the window: it is the one that knows what runs, at the moment it
@@ -253,7 +253,7 @@ impl Shell {
         }
     }
 
-    /// Stop from the list (S2, D302): a shell at its prompt ends at once;
+    /// Stop from the list: a shell at its prompt ends at once;
     /// with a program running the daemon refuses, naming it, and `window`
     /// asks the person. The daemon checks, not the window, as for a tab:
     /// it is the one that knows what runs, at the moment it would end it.
@@ -277,7 +277,7 @@ impl Shell {
     }
 
     /// Stop exactly the process the person was asked about, whatever runs
-    /// there now (S2, DM10): a shell that replaced it meanwhile lives on. A
+    /// there now: a shell that replaced it meanwhile lives on. A
     /// session that ended or was replaced while the question was open is
     /// what Stop wanted, or what it must not touch — neither is an error.
     pub fn stop_incarnation(&mut self, session: Key, incarnation: u32, _: &mut Context<Self>) {
@@ -297,8 +297,8 @@ impl Shell {
         self.show_at(session, Place::NewWindow { bounds: None }, cx);
     }
 
-    /// "Finished" and "waiting" hold until the person has seen the session
-    /// (S10): it is on view in the focused window, or they typed into it.
+    /// "Finished" and "waiting" hold until the person has seen the session:
+    /// it is on view in the focused window, or they typed into it.
     pub fn mark_seen_if_looked_at(&mut self, cx: &mut Context<Self>) {
         let front = self.layout.model().front_session().filter(|s| self.in_front_focused(*s, cx));
         let changes = self.table.looking(front, self.settings().agent.notify);
@@ -310,7 +310,7 @@ impl Shell {
         self.carry_out_table(changes, cx);
     }
 
-    /// The person is at this window (D300): the hosts it reaches hear so,
+    /// The person is at this window: the hosts it reaches hear so,
     /// as `molf_core::presence` paces it.
     pub(in crate::gui) fn person_here(&mut self, cx: &mut Context<Self>) {
         self.presence.set_notifies(self.notifies());
@@ -327,12 +327,12 @@ impl Shell {
         self.desktop.is_some() && self.settings().agent.notify != molf_settings::gui::Notify::Never
     }
 
-    /// One system notification per transition into "waiting" or "finished"
-    /// (S11). The mark in the list and on the tab stays whether or not the
+    /// One system notification per transition into "waiting" or "finished".
+    /// The mark in the list and on the tab stays whether or not the
     /// desktop shows it.
     fn note(&mut self, session: Key, ask: Ask, cx: &mut Context<Self>) {
         let Some(info) = self.session(session) else { return };
-        // The event in the catalogue's words, not the agent's (D305): what
+        // The event in the catalogue's words, not the agent's: what
         // Claude Code sends is a tab's status line — a preamble, then the
         // question, then the choices — and cut to a note's size it loses
         // the question. The kind of request is not told either: Claude
@@ -341,15 +341,15 @@ impl Shell {
             (Ask::Waiting, _) => t!("notify-waiting"),
             (Ask::Failed, _) => t!("notify-failed"),
             (Ask::Done, _) => t!("notify-done"),
-            // A program's own words, its title first when it gave one
-            // (D300); nothing of the catalogue's is needed.
+            // A program's own words, its title first when it gave one;
+            // nothing of the catalogue's is needed.
             (Ask::Notice, Some(notice)) if !notice.title.is_empty() => {
                 format!("{}\n{}", notify::shorten(&notice.title), notify::shorten(&notice.body))
             }
             (Ask::Notice, Some(notice)) => notify::shorten(&notice.body),
             (Ask::Notice, None) => return,
         };
-        // A session of another machine says which (D301): two hosts may
+        // A session of another machine says which: two hosts may
         // well have a session of the same name.
         let title = if session.host == LOCAL {
             info.name.clone()
@@ -357,7 +357,7 @@ impl Shell {
             t!("notify-title-host", session = info.name.as_str(), host = self.host_name(session.host))
         };
         let agent_settings = &self.settings().agent;
-        // D301: a finished turn — the most frequent of them — is quiet
+        // A finished turn — the most frequent of them — is quiet
         // unless every note is to sound.
         let sounds = match ask {
             Ask::Done => agent_settings.sound == Sound::Done,
@@ -373,7 +373,7 @@ impl Shell {
         }
     }
 
-    /// The Dock icon, the taskbar button (D301): once per request, and only
+    /// The Dock icon, the taskbar button: once per request, and only
     /// while no window of molf has the focus — the person at one sees the
     /// dot.
     fn ask_for_attention(&self, session: Key, cx: &mut Context<Self>) {

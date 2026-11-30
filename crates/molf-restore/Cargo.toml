@@ -4,9 +4,8 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# Sessions on disk, so that they come back after a reboot (D327–D336,
-# spec/daemon.md DM12–DM12e): the open record of each session, its recent
-# output sealed with the key beside it (D348), the one thread that writes
+# Sessions on disk, so that they come back after a reboot: the open record of each
+# session, its recent output sealed with the key beside it, the one thread that writes
 # and deletes them, and the loader for the daemon's start.
 #
 # A crate of its own rather than a module of `molf-server`: it knows nothing
@@ -20,10 +19,10 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 # gzip before sealing: a busy session's tail is ~460 KiB of VT and ~55 KiB
-# compressed (research/restore/write-cost.md). The pure-Rust backend, so the
+# compressed. The pure-Rust backend, so the
 # static `molf-server` stays static.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
-# AEAD and the random nonce: already in the tree through rustls (D335).
+# AEAD and the random nonce: already in the tree through rustls.
 ring = "0.17"
 
 [dev-dependencies]

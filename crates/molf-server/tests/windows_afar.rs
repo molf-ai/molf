@@ -1,5 +1,5 @@
 //! A window on another machine, its connection carried by `molf-server
-//! proxy` (spec/remote.md RM6; D206): beside this machine's window it is
+//! proxy`: beside this machine's window it is
 //! neither the seat's holder nor its observer — it types and sizes like a
 //! phone, and a program's copy goes to the machine that typed.
 mod common;
@@ -37,7 +37,7 @@ fn two_windows_on_one_daemon_both_type_and_the_size_follows_the_last() {
     let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let mut near = attach(&here, session.id, 80, 24);
     let mut far = attach(&afar, session.id, 100, 30);
-    // Attaching is showing, and showing takes the size (DM8), as a phone's does.
+    // Attaching is showing, and showing takes the size, as a phone's does.
     assert!(until(|| size(&daemon, session.id) == (100, 30)), "the window afar is not an observer");
 
     here.type_line(&session, "echo from-here");
@@ -52,7 +52,7 @@ fn two_windows_on_one_daemon_both_type_and_the_size_follows_the_last() {
     assert!(until(|| size(&daemon, session.id) == (90, 28)));
 }
 
-/// D363: the cell of a showing goes where its size goes. A program that
+/// The cell of a showing goes where its size goes. A program that
 /// asks the terminal for it (`CSI 16 t`) hears the cell of whoever typed
 /// last and named one; the answer comes back through the pty, which
 /// echoes it — `^[` for the escape — onto the screen. A showing that names
@@ -164,7 +164,7 @@ fn when_the_last_typist_leaves_the_size_stays() {
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
     // No jump back to the window that is left: every change of width leaves
-    // a copy of an agent's frame in the history (research/remote-ssh §4).
+    // a copy of an agent's frame in the history.
     assert_eq!(size(&daemon, session.id), (100, 30));
 }
 
@@ -181,7 +181,7 @@ fn a_size_too_small_to_draw_in_is_raised() {
 
 /// OSC 52 goes to the machine of whoever typed last: a copy made by typing
 /// from afar lands in the far machine's buffer, not in the one of a desk
-/// nobody sits at (herdr, research/remote-ssh §4).
+/// nobody sits at (herdr).
 #[test]
 fn a_copy_goes_to_the_window_that_typed_last() {
     let daemon = start();
@@ -218,9 +218,9 @@ const LIGHT: Theme = Theme { fg: 0x202020, bg: 0xf0f1f2, ansi: [0xeeeeee; 16] };
 /// answer is read back and printed with its escapes spelled out.
 const ASK_BACKGROUND: &str = r#"stty -echo -icanon min 0 time 10; printf '\033]11;?\007'; r=$(dd bs=64 count=1 2>/dev/null); stty sane; printf '%s\n' "$r" | cat -v"#;
 
-/// D283: one session on two desktops with two themes is not painted in
+/// One session on two desktops with two themes is not painted in
 /// whichever theme was sent last, on both. The daemon sends colours by
-/// name, and each window paints them in its own theme (T11).
+/// name, and each window paints them in its own theme.
 #[test]
 fn two_windows_in_two_themes_get_one_session_in_colours_by_name() {
     let daemon = start();
@@ -244,9 +244,9 @@ fn two_windows_in_two_themes_get_one_session_in_colours_by_name() {
 }
 
 /// A program asks once and gets one answer: the theme of whoever typed in
-/// the session last, as the size follows them (MB3).
+/// the session last, as the size follows them.
 #[test]
-#[cfg_attr(windows, ignore = "no answer to OSC 11 reaches the program under ConPTY yet (spec/windows.md, WIN13a)")]
+#[cfg_attr(windows, ignore = "no answer to OSC 11 reaches the program under ConPTY yet")]
 fn a_program_asking_its_colours_hears_the_theme_of_who_typed_last() {
     let daemon = start();
     let here = connect(&daemon);
@@ -272,11 +272,11 @@ fn a_program_asking_its_colours_hears_the_theme_of_who_typed_last() {
     assert!(here.wait_for_text(session.id, &mut near, "rgb:4040/5050/6060"), "{}", text_of(&near));
 }
 
-/// A session nobody answered for — one a new daemon restored (DM13), or
+/// A session nobody answered for — one a new daemon restored, or
 /// started by a client without a theme — takes the theme of whoever looks
 /// at it first; a client without one typing there changes nothing.
 #[test]
-#[cfg_attr(windows, ignore = "no answer to OSC 11 reaches the program under ConPTY yet (spec/windows.md, WIN13a)")]
+#[cfg_attr(windows, ignore = "no answer to OSC 11 reaches the program under ConPTY yet")]
 fn a_session_without_a_theme_takes_the_first_watchers() {
     let daemon = start();
     let here = connect(&daemon);

@@ -1,6 +1,6 @@
-//! `Transcribe`: the recording comes in pieces like a file (D359), goes to
+//! `Transcribe`: the recording comes in pieces like a file, goes to
 //! the speech service on a thread of its own, and the answer comes back
-//! through the outbox (V6, V8).
+//! through the outbox.
 
 use molf_proto::{CallError, CallResult, VoiceFailure};
 
@@ -63,7 +63,7 @@ fn transcription(voice: &molf_settings::daemon::Voice) -> Result<molf_voice::gem
     })
 }
 
-/// What the speech request could not do, as the protocol says it (V6). The
+/// What the speech request could not do, as the protocol says it. The
 /// microphone's failures never reach here: the microphone is the window's.
 fn voice_error(error: molf_voice::Error) -> CallError {
     use molf_voice::Error;
@@ -89,7 +89,7 @@ impl Connection {
         if size > molf_voice::MAX_AUDIO_BYTES as u64 {
             return CallResult::Error(CallError::voice(VoiceFailure::TooLong));
         }
-        // Off in daemon.json (V8): a client that heard so never asks; one
+        // Off in daemon.json: a client that heard so never asks; one
         // that did not is told, not served.
         if !self.hub.config().voice.enabled {
             return CallResult::Error(CallError::voice(VoiceFailure::Disabled));

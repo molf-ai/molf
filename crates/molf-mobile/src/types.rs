@@ -1,4 +1,4 @@
-//! The records Kotlin sees (MB1), and how each is made from what the
+//! The records Kotlin sees, and how each is made from what the
 //! protocol carries. Nothing here holds state.
 
 use molf_client::View;
@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::showing::Showing;
 
-/// The phone's one theme, Ayu Dark (spec/mobile.md): the text and
+/// The phone's one theme, Ayu Dark: the text and
 /// background of the mockup, which Kotlin paints the rest with too, and the
 /// sixteen ANSI colours the window derives from the theme file
 /// (`molf/src/gui/look.rs`). Screens arrive with their colours by name, and
-/// this is what the phone makes of them (T11); a daemon is told of it so
+/// this is what the phone makes of them; a daemon is told of it so
 /// that a program started from the phone hears it has a dark background.
 pub(crate) const THEME: Theme = Theme {
     fg: 0xd5d2c8,
@@ -22,7 +22,7 @@ pub(crate) const THEME: Theme = Theme {
     ],
 };
 
-/// One run of cells of a screen row (PR3), its colours in RGB: `None` is
+/// One run of cells of a screen row, its colours in RGB: `None` is
 /// the screen's own `fg` or `bg`. `cells`: 0 narrow, 1 wide, 2 one
 /// cluster, 3 one wide cluster.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -48,7 +48,7 @@ pub struct CursorSnapshot {
     pub blink: bool,
 }
 
-/// Where the terminal view draws from (T7): the absolute row at its top
+/// Where the terminal view draws from: the absolute row at its top
 /// edge, and the part of that row already scrolled past, `0.0..1.0`.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct ScrollPosition {
@@ -56,7 +56,7 @@ pub struct ScrollPosition {
     pub fraction: f32,
 }
 
-/// A terminal view's grid (MB3, D364): how many cells fit, and what one of
+/// A terminal view's grid: how many cells fit, and what one of
 /// them measures.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct Grid {
@@ -69,7 +69,7 @@ pub struct Grid {
 
 /// A cell of the terminal view in the phone's pixels, as the view lays
 /// its grid out — fractions and all. The daemon is told it in whole
-/// pixels, as a window tells its own (T3a): while the phone is where the
+/// pixels, as a window tells its own: while the phone is where the
 /// typing comes from, programs size their pictures by it.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct CellSize {
@@ -102,7 +102,7 @@ impl From<molf_client::images::place::Rect> for PictureRect {
     }
 }
 
-/// Which pass of a frame draws a picture — kitty's rule (T16).
+/// Which pass of a frame draws a picture — kitty's rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum PictureLayer {
     /// Under the cells' own backgrounds.
@@ -139,7 +139,7 @@ pub enum PictureWhat {
     Unusable,
 }
 
-/// One picture on the screen (T16, D364), as a frame draws it. A picture
+/// One picture on the screen, as a frame draws it. A picture
 /// with nothing to draw yet — its first moments on the way — is not among
 /// them.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
@@ -150,7 +150,7 @@ pub struct PictureSnapshot {
     pub what: PictureWhat,
 }
 
-/// What the viewer draws of the picture opened in it (MB16).
+/// What the viewer draws of the picture opened in it.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
 pub enum ViewedWhat {
     /// The interface holds the copy `picture` of it; the picture itself is
@@ -163,7 +163,7 @@ pub enum ViewedWhat {
     Unusable,
 }
 
-/// The picture a person opened to look at alone (MB16), as the viewer
+/// The picture a person opened to look at alone, as the viewer
 /// draws it now.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ViewedPicture {
@@ -206,7 +206,7 @@ pub struct ScreenSnapshot {
     pub scroll_total: u64,
     pub scroll_offset: u64,
     pub scroll_len: u64,
-    /// The program has a mouse mode on: swipes are the program's (D107).
+    /// The program has a mouse mode on: swipes are the program's.
     pub mouse: bool,
     /// The pictures standing on the rows held, in the order to draw them
     /// within a layer.
@@ -229,7 +229,7 @@ impl From<(molf_proto::Pos, molf_proto::Pos)> for SelectionSnapshot {
     }
 }
 
-/// A key of the rows (MB6): its name as daemon.json writes it, what a
+/// A key of the rows: its name as daemon.json writes it, what a
 /// swipe up gives, and what each of them is — the interface draws it,
 /// holds the modifiers and the keyboard, and hands the rest to
 /// `Core::extra_key`.
@@ -254,7 +254,7 @@ pub enum KeyRole {
     Alt,
     Shift,
     /// `KEYBOARD`: shows the system keyboard, or hides it. A tap on the
-    /// screen of a program with the mouse is its click (MB12), so the
+    /// screen of a program with the mouse is its click, so the
     /// keyboard needs a key of its own there.
     Keyboard,
 }
@@ -264,7 +264,7 @@ pub struct ExtraKeyRow {
     pub keys: Vec<ExtraKeyInfo>,
 }
 
-/// Whether to wait or to act (D254, D260): what the core's standing asks
+/// Whether to wait or to act: what the core's standing asks
 /// of the person (`molf_core::status::Standing::need`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum HostKind {
@@ -279,15 +279,15 @@ pub enum HostKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum HostReason {
     Connected,
-    /// The first seconds of a link lost or not yet made: the quick tries
-    /// (D238), or a return from the background. Said only under the host's
-    /// name — a short drop is not worth a screen (D342).
+    /// The first seconds of a link lost or not yet made: the quick tries,
+    /// or a return from the background. Said only under the host's
+    /// name — a short drop is not worth a screen.
     Connecting,
     /// Still out of reach after the quick tries: the screen says so, with
     /// Try now, whether or not a slow try is under way.
     Away,
     /// The daemon answered and would not let this phone in: it is no
-    /// longer paired there (D250). Not tried again until Pair again.
+    /// longer paired there. Not tried again until Pair again.
     NotPaired,
 }
 
@@ -338,9 +338,9 @@ impl HostStatus {
 }
 
 /// Whether a link not serving is still in its first seconds: the quick
-/// tries a lost link makes before it settles to once a minute (D222,
-/// D238). The phone says only "Connecting…" meanwhile; after, the screen
-/// is the matter (D342).
+/// tries a lost link makes before it settles to once a minute.
+/// The phone says only "Connecting…" meanwhile; after, the screen
+/// is the matter.
 pub(crate) fn quick(link: &molf_core::link::Link) -> bool {
     link.tries() < molf_core::retry::QUICK_TRIES
 }
@@ -373,16 +373,16 @@ pub struct HostInfo {
     /// Sessions that wait for the person — an agent's answer, seen or not,
     /// or a program asking (`SessionMark::Waiting`), as the desk counts.
     pub waiting: u32,
-    /// Its daemon has voice input on (V8).
+    /// Its daemon has voice input on.
     pub voice: bool,
-    /// Chosen under Runs on in the phone's settings (D214).
+    /// Chosen under Runs on in the phone's settings.
     pub voice_host: bool,
     /// A dictation could be heard there now: voice on, and on the line
     /// (`molf_core::provider::Candidate::serves`).
     pub hears: bool,
 }
 
-/// The line under Runs on (D214, D255): what the choice means now, as the
+/// The line under Runs on: what the choice means now, as the
 /// core decides it (`molf_core::provider::Choice`); the interface only
 /// words it. A host by the name it shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -403,7 +403,7 @@ pub enum RunsOn {
 pub enum SessionMark {
     Rest,
     Working,
-    /// An agent waits, or a program asked for a look (D300).
+    /// An agent waits, or a program asked for a look.
     Waiting,
     /// A finished turn nobody has seen.
     Done,
@@ -433,7 +433,7 @@ pub enum AgentDot {
     Failed,
 }
 
-/// What a waiting agent needs; the interface names it (D299).
+/// What a waiting agent needs; the interface names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AgentNeedKind {
     Permission,
@@ -451,7 +451,7 @@ pub struct AgentRow {
     pub seen: bool,
 }
 
-/// A program's own notification (OSC 9, OSC 777, D300), its words as data.
+/// A program's own notification (OSC 9, OSC 777), its words as data.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NoticeRow {
     /// Empty when the program gave none.
@@ -494,7 +494,7 @@ pub struct SessionRow {
     pub mark: Option<SessionMark>,
 }
 
-/// A session as the phone names it (D210): its host's fingerprint and
+/// A session as the phone names it: its host's fingerprint and
 /// that host's id — the key of the phone's order and lists. Its own
 /// type, not `molf_layout::SessionId`, whose host is a number the
 /// window gives out; and not the wire's, which names no host.
@@ -523,7 +523,7 @@ impl molf_core::sessions::Key for SessionId {
     }
 }
 
-/// The host home shows (D149), by fingerprint: the one asked for, else
+/// The host home shows, by fingerprint: the one asked for, else
 /// the one kept, else the first — each only while it is still paired.
 /// `None` only while nothing is paired.
 pub fn current(wanted: Option<String>, kept: Option<String>, hosts: &[String]) -> Option<String> {
@@ -625,7 +625,7 @@ impl ExtraKeyRow {
         rows.iter().map(|row| ExtraKeyRow { keys: row.iter().map(ExtraKeyInfo::from).collect() }).collect()
     }
 
-    /// The rows of daemon.jsonc's defaults (MB6): a host that has not
+    /// The rows of daemon.jsonc's defaults: a host that has not
     /// sent its own shows these, as a daemon left at its defaults would.
     pub fn defaults() -> Vec<ExtraKeyRow> {
         molf_settings::daemon::Mobile::defaults()
@@ -638,7 +638,7 @@ impl ExtraKeyRow {
 }
 
 /// The engine's name of a key of the rows, or `None` for one that types its
-/// own text (MB6): the names are Termux's, as daemon.json writes them.
+/// own text: the names are Termux's, as daemon.json writes them.
 pub fn engine_key(name: &str) -> Option<String> {
     let upper = name.to_ascii_uppercase();
     let engine = match upper.as_str() {
@@ -749,7 +749,7 @@ mod tests {
         assert_eq!(KeyRole::of("keyboard"), KeyRole::Keyboard);
     }
 
-    /// MB6: before a daemon's rows, daemon.jsonc's, with their roles.
+    /// Before a daemon's rows, daemon.jsonc's, with their roles.
     #[test]
     fn the_default_rows_are_the_daemons_defaults() {
         let rows = ExtraKeyRow::defaults();
@@ -768,7 +768,7 @@ mod tests {
         );
     }
 
-    /// D149: the host home shows — asked, else kept, else the first.
+    /// The host home shows — asked, else kept, else the first.
     #[test]
     fn the_current_host_falls_back_to_one_that_stands() {
         let id = |id: &str| Some(id.to_string());

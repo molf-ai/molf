@@ -1,4 +1,4 @@
-// Defaults of the daemon's settings (C2). Shipped inside the binary and never
+// Defaults of the daemon's settings. Shipped inside the binary and never
 // read from disk. `daemon.json` overrides them key by key.
 {
   // What this host is called in every window and on every phone; null is

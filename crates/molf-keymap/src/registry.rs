@@ -1,11 +1,11 @@
-//! Every command of the first version, declared once (C10).
+//! Every command of the first version, declared once.
 //!
 //! One declaration gives a command its identifier, the catalogue key of its
 //! name, the shape of its arguments and — with the `gpui` feature — the action
 //! type the window dispatches. The schema of `keymap.json`, the palette and
 //! the keymap window are all built from `COMMANDS`, so a command cannot exist
 //! without a name a person can read, and a name cannot be derived from an
-//! identifier (L4, rule 2): there is no place left to derive it in.
+//! identifier: there is no place left to derive it in.
 //!
 //! The names themselves are not here. This crate carries catalogue *keys*; the
 //! English lives in the window's `.ftl`, and the catalogue gate checks that
@@ -46,7 +46,7 @@ pub enum Need {
     /// A connection to the daemon: the command starts a shell, or asks the
     /// daemon for something — a pairing, the end of every session.
     Daemon,
-    /// Voice input turned on in the daemon's settings (V8).
+    /// Voice input turned on in the daemon's settings.
     Voice,
 }
 
@@ -58,7 +58,7 @@ pub enum Label {
     Key(&'static str),
     /// One whole message per value of an enumerated argument — "Focus pane to
     /// the left" is a different sentence from "Focus pane above", not the same
-    /// one with a word swapped in (L4, rule 3).
+    /// one with a word swapped in — a translation could not agree its words.
     ByVariant { field: &'static str, keys: &'static [(&'static str, &'static str)] },
 }
 
@@ -208,7 +208,7 @@ macro_rules! commands {
             )*
         }
     )*) => {
-        /// Every command of the first version, in the order of K10.
+        /// Every command of the first version, in a fixed order.
         pub const COMMANDS: &[CommandSpec] = &[
             $($(
                 CommandSpec {
@@ -239,35 +239,34 @@ macro_rules! commands {
 
 commands! {
     workspace {
-        /// A new terminal in the active group, in the active tab's folder
-        /// (S5).
+        /// A new terminal in the active group, in the active tab's folder.
         NewTerminal () needs [Daemon] => "cmd-workspace-new-terminal";
         /// A new terminal in the active group on a host chosen from the
-        /// window's (spec/remote.md RM12), in its home.
+        /// window's, in its home.
         NewSessionOn () => "cmd-workspace-new-session-on";
         /// Another host into the window, chosen from `~/.ssh/config` or
         /// typed: its name joins `hosts` in `settings.json`.
         ConnectHost () => "cmd-workspace-connect-host";
         /// Another host out of the window: its name leaves `hosts`,
-        /// its sessions run on there (D211).
+        /// its sessions run on there.
         DisconnectHost () => "cmd-workspace-disconnect-host";
         /// Close the active tab: its session ends when only a shell at its
         /// prompt goes with it; with a program running, the tab hides and
-        /// the session lives on in the list (D289).
+        /// the session lives on in the list.
         CloseTab () needs [Tab] => "cmd-workspace-close-tab";
         CancelDrag () in "Dragging", hidden => "cmd-workspace-cancel-drag";
         SplitRight () needs [Daemon] => "cmd-workspace-split-right";
         SplitDown () needs [Daemon] => "cmd-workspace-split-down";
         /// Take the active tab into a new window; from a window with one tab,
-        /// give it back to where it was taken from (W11).
+        /// give it back to where it was taken from.
         DetachTab () needs [Tab] => "cmd-workspace-detach-tab";
-        /// The active tab into window number `window` (W11).
+        /// The active tab into window number `window`.
         MoveTabToWindow { window: u64 } needs [Tab] => "cmd-workspace-move-tab-to-window";
         NextTab () needs [Tab] => "cmd-workspace-next-tab";
         PreviousTab () needs [Tab] => "cmd-workspace-previous-tab";
         MoveTabLeft () needs [Tab] => "cmd-workspace-move-tab-left";
         MoveTabRight () needs [Tab] => "cmd-workspace-move-tab-right";
-        /// By geometry, not by the layout tree (W11).
+        /// By geometry, not by the layout tree.
         FocusPane { dir: Direction } => [dir:
             "up" => "cmd-workspace-focus-pane-up",
             "down" => "cmd-workspace-focus-pane-down",
@@ -281,15 +280,15 @@ commands! {
             "right" => "cmd-workspace-move-tab-to-pane-right",
         ];
         ToggleSidebar () => "cmd-workspace-toggle-sidebar";
-        /// Into the session list, opening it if hidden (W10, S2).
+        /// Into the session list, opening it if hidden.
         FocusSidebar () => "cmd-workspace-focus-sidebar";
         CommandPalette () => "cmd-workspace-command-palette";
         SwitchSession () => "cmd-workspace-switch-session";
         NewWindow () needs [Daemon] => "cmd-workspace-new-window";
-        /// Close the windows; the sessions live on (W9).
+        /// Close the windows; the sessions live on.
         Quit () => "cmd-workspace-quit";
         /// End every session of this machine and the windows with them,
-        /// asking first while a program runs (D302, DM13–DM20). It is the
+        /// asking first while a program runs. It is the
         /// daemon that ends them: with no link there is nothing to ask.
         ShutDownDaemon () needs [Daemon] => "cmd-workspace-shut-down-daemon";
     }
@@ -298,8 +297,8 @@ commands! {
         SelectNext () in "SessionList", hidden => "cmd-sessions-select-next";
         SelectPrevious () in "SessionList", hidden => "cmd-sessions-select-previous";
         Show () in "SessionList", hidden => "cmd-sessions-show";
-        /// The `n`-th row of the list, counted from 1 in the list's own order
-        /// (S3), shown as a click on it would.
+        /// The `n`-th row of the list, counted from 1 in the list's own order,
+        /// shown as a click on it would.
         ShowNth (n: u64), hidden => "cmd-sessions-show-nth";
         Rename () in "SessionList", hidden => "cmd-sessions-rename";
         ResetName () in "SessionList", hidden => "cmd-sessions-reset-name";
@@ -309,20 +308,19 @@ commands! {
     }
 
     switcher {
-        /// The chosen session into this window, rather than shown where it
-        /// is (S6).
+        /// The chosen session into this window, rather than shown where it is.
         ShowHere () in "SessionSwitcher", hidden => "cmd-switcher-show-here";
     }
 
     terminal {
         /// Give a key back to the program in the terminal: bound in `Terminal`,
         /// it sends the named keystroke to the pty instead of letting the
-        /// application — or the widget library — have it (C8).
+        /// application — or the widget library — have it.
         SendKeystroke (keystroke: String) in "Terminal" needs [Terminal], hidden => "cmd-terminal-send-keystroke";
         Copy () in "Terminal" needs [Terminal] => "cmd-terminal-copy";
         Paste () in "Terminal" needs [Terminal] => "cmd-terminal-paste";
         /// A file of this machine into the session: to its computer when
-        /// that is another one, and its path into the terminal (D315). No
+        /// that is another one, and its path into the terminal. No
         /// key by default; the palette has it.
         SendFile () in "Terminal" needs [Terminal] => "cmd-terminal-send-file";
         Find () in "Terminal" needs [Terminal] => "cmd-terminal-find";
@@ -336,7 +334,7 @@ commands! {
     }
 
     pictures {
-        /// The viewer of a picture opened from a terminal (D365) has the
+        /// The viewer of a picture opened from a terminal has the
         /// keyboard to itself: plain keys, as in a list.
         ZoomIn () in "PictureViewer", hidden => "cmd-pictures-zoom-in";
         ZoomOut () in "PictureViewer", hidden => "cmd-pictures-zoom-out";
@@ -347,7 +345,7 @@ commands! {
 
     voice {
         /// Start recording the microphone into this terminal; pressed again,
-        /// stop and turn the recording into text there (V1).
+        /// stop and turn the recording into text there.
         Dictate () in "Terminal" needs [Terminal, Voice] => "cmd-voice-dictate";
         /// Throw the recording away, or the text if it is already on its way.
         Cancel () in "Terminal" needs [Terminal] => "cmd-voice-cancel";
@@ -357,12 +355,12 @@ commands! {
         /// The palette lists one entry per built-in theme; the window knows them.
         SelectTheme { name: String } => "cmd-appearance-select-theme";
         /// Three commands rather than one with a slot: a word is never put
-        /// into a translated sentence (X4 in the archive).
+        /// into a translated sentence.
         SelectModeSystem () => "cmd-appearance-select-mode-system";
         SelectModeLight () => "cmd-appearance-select-mode-light";
         SelectModeDark () => "cmd-appearance-select-mode-dark";
         /// The whole window, interface and terminals, one stop up or down;
-        /// written to `appearance.zoom` (D159).
+        /// written to `appearance.zoom`.
         ZoomIn () => "cmd-appearance-zoom-in";
         ZoomOut () => "cmd-appearance-zoom-out";
         /// Back to 100%: the key leaves `settings.json`.
@@ -371,13 +369,13 @@ commands! {
 
     activity {
         /// The list of everything molf has to say beside the terminals —
-        /// tasks, what needs the person, what did not work (D342); the
+        /// tasks, what needs the person, what did not work; the
         /// same as a click on its button in the top bar.
         Toggle () => "cmd-activity-toggle";
     }
 
     settings {
-        /// The settings window (C13), or the open one brought forward.
+        /// The settings window, or the open one brought forward.
         Open () => "cmd-settings-open";
         OpenFile () => "cmd-settings-open-file";
     }
@@ -388,7 +386,7 @@ commands! {
 
     daemon {
         OpenFile () => "cmd-daemon-open-file";
-        /// The pairing dialog (MB4): a code for the phone, five minutes.
+        /// The pairing dialog: a code for the phone, five minutes.
         PairPhone () needs [Daemon] => "cmd-daemon-pair-phone";
         /// The paired phones, each with a Revoke.
         PairedDevices () needs [Daemon] => "cmd-daemon-paired-devices";

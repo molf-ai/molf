@@ -112,7 +112,7 @@ private class Wrapped {
     }
 }
 
-/// A picture of the terminal opened to be looked at alone (MB16, D365):
+/// A picture of the terminal opened to be looked at alone:
 /// whole and centred on the theme's ground as it opens; a pinch zooms, a
 /// drag moves it while it is larger than the screen, a double tap goes
 /// between fitted and closer. Back closes it. While the picture — or a

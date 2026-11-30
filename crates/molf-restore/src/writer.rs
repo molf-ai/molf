@@ -1,5 +1,4 @@
-//! The one thread that writes sessions to disk and deletes them (D335,
-//! D336; spec/daemon.md DM12a, DM12c).
+//! The one thread that writes sessions to disk and deletes them.
 //!
 //! A session is *marked* when it appears and when something it would come
 //! back with changes — output, size, folder, name, place in the list — and
@@ -24,8 +23,8 @@
 //! unless the daemon begins to stop in the meantime. A shutdown or a logout
 //! ends programs the same way — the holder hangs them up, or systemd sends
 //! `SIGTERM` to the whole cgroup — and the only thing that tells the two
-//! apart is time: the daemon gets the same signal within the same seconds
-//! (D336). While it waits, the writer holds the exited session itself: if
+//! apart is time: the daemon gets the same signal within the same seconds.
+//! While it waits, the writer holds the exited session itself: if
 //! the stop comes, what is written is the session as it last was, never a
 //! record made up for a session that is gone.
 
@@ -43,8 +42,8 @@ use crate::record::{RECORD_VERSION, Record};
 use crate::seal::{Mark, Output};
 use crate::store::Store;
 
-/// The knobs of the writer. Defaults are the spec's assumptions (DM12a,
-/// DM12c); tests shrink the times.
+/// The knobs of the writer. Defaults are what a person is assumed to
+/// want; tests shrink the times.
 #[derive(Debug, Clone)]
 pub struct Config {
     /// The least time between two writes of one session (herdr and orca
@@ -201,7 +200,7 @@ impl Writer {
     /// with the next command — through this thread, so a write under way
     /// cannot put one back — and only records are written from then on.
     /// Turned on, every session's screen is written as it is now, over
-    /// what is on disk (DM12b: no rewriting the past).
+    /// what is on disk (no rewriting the past).
     pub fn set_output(&self, keep: bool, lines: u64) {
         let _ = self.tx.send(Command::Output { keep, lines });
     }

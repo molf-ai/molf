@@ -1,5 +1,5 @@
-//! `net/devices.json`: the paired phones (MB4). Written by the same kind
-//! of background writer as `windows.json` (W12), and read once at start.
+//! `net/devices.json`: the paired phones. Written by the same kind
+//! of background writer as `windows.json`, and read once at start.
 
 use std::{
     path::Path,
@@ -25,7 +25,7 @@ impl Versioned for DevicesFile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceRecord {
-    /// 64 hex digits; the device's identity (D126).
+    /// 64 hex digits; the device's identity.
     pub fingerprint: String,
     pub name: String,
     pub paired_at: u64,

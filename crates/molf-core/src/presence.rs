@@ -1,5 +1,5 @@
-//! When to tell a daemon the person is at this client (`Call::Active`,
-//! D300): on a sign of them — a key, a raised window, the app in front — at
+//! When to tell a daemon the person is at this client (`Call::Active`):
+//! on a sign of them — a key, a raised window, the app in front — at
 //! most every [`EVERY`] per host, since the daemon's "away" is minutes and
 //! the signs come on every key. A sign made while a host's link is not up
 //! is told once it is: a window raised at start, an app back in front,

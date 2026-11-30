@@ -35,7 +35,7 @@ fn wait_for_colour(emulator: &Emulator, col: usize, row: usize, there: bool) -> 
     Err(format!("the cell {col},{row} stayed {last:?} (the picture there: expected {there})"))
 }
 
-/// MB-15, MB-16: a picture a program draws by kitty's protocol is on the
+/// A picture a program draws by kitty's protocol is on the
 /// phone's screen, on the cells the program put it on; a tap opens it in
 /// the viewer and Back returns; and the program is told the phone's own
 /// cell.
@@ -71,7 +71,7 @@ pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     wait_for_colour(emulator, 5, 5, false)?;
     emulator.screenshot(&out.join("pictures.png"))?;
 
-    // A tap on the picture opens it in the viewer (MB16), whole and in
+    // A tap on the picture opens it in the viewer, whole and in
     // the middle of the screen; one Back — the viewer is a window of its
     // own, and the keyboard is not up under it — returns to the terminal
     // as it was.
@@ -96,9 +96,9 @@ pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     }
     wait_for_colour(emulator, 5, 2, true)?;
 
-    // What a program hears a cell measures is the phone's cell (T3a,
-    // D364): asked by CSI 16 t, the answer is echoed by the terminal's
-    // line discipline while nothing reads it.
+    // What a program hears a cell measures is the phone's cell: asked by CSI
+    // 16 t, the answer is echoed by the terminal's line discipline while
+    // nothing reads it.
     let (width, height) = emulator.terminal()?.cell_size();
     emulator.tap_tag("TerminalView")?;
     emulator.type_text("clear")?;

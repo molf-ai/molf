@@ -1,4 +1,4 @@
-//! Where molf keeps its files (spec architecture.md, A9).
+//! Where molf keeps its files.
 //!
 //! Both roles — window and daemon — resolve their directories here, so
 //! a process that spawns its sibling can hand over exactly the directories it
@@ -25,7 +25,7 @@ const CACHE_FLAG: &str = "--cache-dir";
 pub struct Dirs {
     /// `settings.json`, `keymap.json`, `daemon.json`, `schemas/`.
     pub config: PathBuf,
-    /// Survives a reboot; written with the atomic ritual (D7).
+    /// Survives a reboot; written with the atomic ritual.
     pub state: PathBuf,
     /// Survives only the OS session. Sockets live here and nowhere else: a
     /// unix socket path is capped at ~108 bytes, and a state directory under a
@@ -36,10 +36,10 @@ pub struct Dirs {
     /// temporary directory keeps sockets and locked files, but a cleaner
     /// takes plain files nobody wrote for days (macOS `dirhelper`,
     /// `tmpreaper`), and a zsh pointed at a vanished `.zshenv` starts without
-    /// the person's own config (D292).
+    /// the person's own config.
     pub support: PathBuf,
     /// What may go at any time and is kept a while for convenience: files
-    /// sent into a session (D315). Each system's cache, where nothing of
+    /// sent into a session. Each system's cache, where nothing of
     /// value is expected — and with no space in its path on any of them, so
     /// a path in it pasted into a shell needs no quotes.
     pub cache: PathBuf,
@@ -64,7 +64,7 @@ struct Env {
     darwin_temp: Option<PathBuf>,
     /// Windows' `FOLDERID_RoamingAppData` and `FOLDERID_LocalAppData`, from
     /// the shell rather than `%APPDATA%`: the same answer whatever the
-    /// environment of the process (D207).
+    /// environment of the process.
     roaming: Option<PathBuf>,
     local: Option<PathBuf>,
     uid: u32,
@@ -210,7 +210,7 @@ impl Dirs {
         self.daemon_log().with_file_name("hold.log")
     }
 
-    /// Files sent into sessions (D315): what an agent reads by the path
+    /// Files sent into sessions: what an agent reads by the path
     /// pasted for it.
     pub fn files_dir(&self) -> PathBuf {
         self.cache.join("files")
@@ -307,7 +307,7 @@ fn default_config(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
 
 /// On Windows the state is the machine's, not the person's across
 /// machines: `windows.json` speaks of this machine's monitors, so it lives in
-/// Local, not Roaming (spec/windows.md).
+/// Local, not Roaming.
 fn default_state(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
     if platform == Platform::Windows {
         return env.local.as_ref().map_or_else(|| runtime.join("state"), |local| local.join("molf"));
@@ -320,20 +320,20 @@ fn default_state(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
     }
 }
 
-/// One place per user and machine, whoever asks and from where (D207). The
+/// One place per user and machine, whoever asks and from where. The
 /// daemon a window started and the one `molf-server proxy` reaches through
 /// ssh must be the same daemon, and the environment is exactly what differs
 /// between the two: `XDG_RUNTIME_DIR` is set in a desktop session and absent
-/// or different in `ssh host cmd` — two directories, two locks, two daemons
-/// (research/remote-ssh §1). So nothing from the environment decides it.
+/// or different in `ssh host cmd` — two directories, two locks, two daemons.
+/// So nothing from the environment decides it.
 fn default_runtime(platform: Platform, env: &Env) -> PathBuf {
     let per_user = format!("molf-{}", env.uid);
     match platform {
         Platform::Linux => PathBuf::from("/tmp").join(per_user),
         Platform::MacOs => env.darwin_temp.clone().unwrap_or_else(|| PathBuf::from("/tmp")).join(per_user),
         // Not `%TEMP%`: Storage Sense and Disk Cleanup empty it, and with it
-        // the scripts the sessions run (D292 tells the same story
-        // on macOS). Local is the machine's and is left alone.
+        // the scripts the sessions run (macOS cleans its own
+        // temporary folder the same way). Local is the machine's and is left alone.
         Platform::Windows => env
             .local
             .as_ref()
@@ -368,7 +368,7 @@ fn default_support(platform: Platform, env: &Env) -> PathBuf {
 /// Each system's cache for an application: emptied by cleaners at will,
 /// which is what files sent into a session are fit for. Not the runtime
 /// directory: a temporary directory's cleaner takes a file nobody touched
-/// for days (D292), and `claude --resume` a week later reads it by its path.
+/// for days, and `claude --resume` a week later reads it by its path.
 fn default_cache(platform: Platform, env: &Env) -> PathBuf {
     match platform {
         Platform::Linux => match (&env.xdg_cache_home, &env.home) {
@@ -456,7 +456,7 @@ mod tests {
     }
 
     /// Settings roam with the person; state, sockets and scripts stay with
-    /// the machine, out of `%TEMP%` (spec/windows.md).
+    /// the machine, out of `%TEMP%`.
     #[test]
     fn windows_defaults_split_roaming_and_local() {
         let dirs = resolve_with(Platform::Windows, &env(), &[]);
@@ -473,7 +473,7 @@ mod tests {
         let dirs = resolve_with(Platform::Linux, &env(), &[]);
         assert_eq!(dirs.config, PathBuf::from("/home/ada/.config/molf"));
         assert_eq!(dirs.state, PathBuf::from("/home/ada/.local/state/molf"));
-        assert_eq!(dirs.runtime, PathBuf::from("/tmp/molf-1000"), "never XDG_RUNTIME_DIR (D207)");
+        assert_eq!(dirs.runtime, PathBuf::from("/tmp/molf-1000"), "never XDG_RUNTIME_DIR");
         assert_eq!(dirs.support, PathBuf::from("/home/ada/.local/share/molf"));
         assert_eq!(dirs.shell_dir(), PathBuf::from("/home/ada/.local/share/molf/shell"));
         assert_eq!(dirs.files_dir(), PathBuf::from("/home/ada/.cache/molf/files"));

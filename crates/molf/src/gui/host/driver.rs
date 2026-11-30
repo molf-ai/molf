@@ -1,9 +1,9 @@
-//! The window's link to the daemon (DM1, PR7, A5).
+//! The window's link to the daemon.
 //!
 //! Everything that may wait — finding the daemon, starting one, the socket —
 //! happens off the GPUI thread. What comes back travels through one
 //! `futures` channel, which is what wakes GPUI: a foreign thread never touches
-//! an entity, it only sends (A5). Answers to calls travel through the same
+//! an entity, it only sends. Answers to calls travel through the same
 //! channel as the daemon's news, so the window takes them in the order the
 //! daemon sent them.
 
@@ -49,10 +49,10 @@ pub enum DriverEvent {
     Closed {
         intended: bool,
     },
-    /// Another host answered, and cannot be served as it is (D202,
-    /// D204): what is needed is the person's.
+    /// Another host answered, and cannot be served as it is:
+    /// what is needed is the person's.
     Refused(Refusal),
-    /// This build's `molf-server` on its way over (D212): bytes sent of all.
+    /// This build's `molf-server` on its way over: bytes sent of all.
     Installing {
         sent: u64,
         size: u64,
@@ -87,13 +87,13 @@ pub use molf_core::link::{Attempt, Failure, Refusal};
 
 /// Another host before its daemon has answered: nothing known but the
 /// name it goes by. This machine before its daemon answers is
-/// `molf_client::machine::local`, read as the daemon reads it (D231).
+/// `molf_client::machine::local`, read as the daemon reads it.
 pub fn unknown(name: &str) -> Machine {
     Machine { hostname: name.to_string(), name: name.to_string(), ..Machine::default() }
 }
 
 /// Where the window's calls go: the daemon behind its socket, or, in layer 2
-/// of the tests (TS2), a stand-in that answers in the same way.
+/// of the tests, a stand-in that answers in the same way.
 pub trait Backend: 'static {
     /// Connect in the background, starting this machine's daemon when none
     /// runs. The outcome and every update after it arrive through `events`.
@@ -105,7 +105,7 @@ pub trait Backend: 'static {
         let _ = call;
         reply(CallResult::Error(CallError::failed("not connected")));
     }
-    /// The next connection replaces a daemon of another build there (D204).
+    /// The next connection replaces a daemon of another build there.
     fn replace_next(&self) {}
     /// The next connection starts no daemon: one was restarted a moment
     /// ago, and whoever restarted it starts the next (`RESTART_HOLD`).
@@ -114,23 +114,23 @@ pub trait Backend: 'static {
     fn hold_next(&self) {}
     /// A question of this host's `ssh` is open in the window, or no
     /// longer: the wait for the first link does not run while a person
-    /// types (D213).
+    /// types.
     fn asking(&self, open: bool) {
         let _ = open;
     }
-    /// Asks this machine's daemon to stop (DM4): of its master, as every
-    /// stop is asked, never over the link (D319). Another host's is not
+    /// Asks this machine's daemon to stop: of its master, as every
+    /// stop is asked, never over the link. Another host's is not
     /// this window's to stop.
     fn stop(&self) -> std::io::Result<()> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
-    /// Puts this build's `molf-server` at `path` over there (D212); the
+    /// Puts this build's `molf-server` at `path` over there; the
     /// progress and the outcome arrive through `events`.
     fn install(&self, path: String, events: Events) {
         let _ = path;
         events.send(DriverEvent::Installed(Err(Failure::Unexpected)));
     }
-    /// Ends the copy `install` began (D345).
+    /// Ends the copy `install` began.
     fn stop_install(&self) {}
 }
 
@@ -223,7 +223,7 @@ impl Driver {
     pub fn set_client(&self, client: Option<Arc<Client>>) {
         // The try this client came of is the link's current one — its
         // caller checked: this is the connection the typist speaks
-        // through from here on, not one made by a try given up on (D361).
+        // through from here on, not one made by a try given up on.
         if let Some(client) = &client {
             client.typing_here();
         }
@@ -231,12 +231,12 @@ impl Driver {
     }
 
     /// Try `attempt`, in the background, starting a daemon that is not
-    /// running: only when the link's core says so (PR7).
+    /// running: only when the link's core says so.
     pub fn connect(&self, attempt: Attempt) {
         self.backend.connect(Events { attempt: Some(attempt), sender: self.sender.clone() });
     }
 
-    /// The next connection replaces a daemon of another build (D204).
+    /// The next connection replaces a daemon of another build.
     pub fn replace_next(&self) {
         self.backend.replace_next();
     }
@@ -256,7 +256,7 @@ impl Driver {
         self.backend.stop()
     }
 
-    /// This build's server over there, at `path` (D212).
+    /// This build's server over there, at `path`.
     pub fn install(&self, path: String) {
         self.backend.install(path, self.untied());
     }
@@ -292,20 +292,20 @@ impl Drop for Driver {
     }
 }
 
-/// The daemon behind its socket (DM1).
+/// The daemon behind its socket.
 pub struct Daemon {
     dirs: Dirs,
     encoding: Encoding,
-    /// The next connection replaces a daemon of another build first (D204).
+    /// The next connection replaces a daemon of another build first.
     replace: Arc<AtomicBool>,
     /// The first connection of this process brings this build: it replaces
-    /// a daemon of another build, its sessions kept (DM20). Only the
+    /// a daemon of another build, its sessions kept. Only the
     /// first: two windows of two builds would replace each other in turn
     /// on every reconnect.
     brought: Arc<AtomicBool>,
     /// The next connection starts no daemon (`RESTART_HOLD`).
     hold: Arc<AtomicBool>,
-    /// Who types here, on every connection to this daemon (D361).
+    /// Who types here, on every connection to this daemon.
     typist: Arc<Typist>,
 }
 
@@ -344,13 +344,13 @@ impl Backend for Daemon {
             .name("daemon-connect".into())
             .spawn(move || {
                 // A daemon of another protocol would not understand a word
-                // of ours (D99): named from its files, never spoken to
-                // (D204). One of another build that speaks ours is ours
-                // (D286). On the person's word it is replaced by this one.
+                // of ours: named from its files, never spoken to.
+                // One of another build that speaks ours is ours. On the person's
+                // word it is replaced by this one.
                 let this = env!("MOLF_BUILD");
                 // Nothing in the window gives up on a daemon that is
-                // starting: a machine under load takes what it takes (DM1,
-                // D66), and the window says it is connecting.
+                // starting: a machine under load takes what it takes,
+                // and the window says it is connecting.
                 let local = Local::new(dirs.clone(), molf_proto::WIRE);
                 let server = || server_beside_exe().map_err(std::io::Error::from);
                 let stream = match local.reach(server, start, bring.then_some(this), replace) {
@@ -383,7 +383,7 @@ impl Backend for Daemon {
                 };
                 let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                 // Where this window's desktop is: the daemon starts its
-                // sessions there (D208).
+                // sessions there.
                 let hello = ClientHello::new(&name, Role::Window { desktop: Some(desktop()) });
                 let connection = molf_client::over(stream, encoding, hello);
                 start_client(connection, &sender, typist, Failure::Here);
@@ -431,7 +431,7 @@ fn start_client<S: Transport>(
     drop(held);
 }
 
-/// Another host's daemon (D201), through `molf_client::reach::Ssh`.
+/// Another host's daemon, through `molf_client::reach::Ssh`.
 ///
 /// This is the window's handle: when it goes, the host is out of the
 /// window, and its `ssh` ends here and now — whatever thread is still
@@ -439,7 +439,7 @@ fn start_client<S: Transport>(
 pub struct Remote {
     ssh: Arc<Ssh>,
     encoding: Encoding,
-    /// The next attempt replaces a daemon of another build (D204).
+    /// The next attempt replaces a daemon of another build.
     replace: Arc<AtomicBool>,
     /// As `Daemon::brought`, for the host over there.
     brought: Arc<AtomicBool>,
@@ -450,7 +450,7 @@ pub struct Remote {
 impl Remote {
     pub fn new(name: String, dirs: &Dirs, encoding: Encoding) -> Self {
         // `ssh` asks its questions through this very executable, which
-        // takes them to this window's socket (D213).
+        // takes them to this window's socket.
         let askpass = std::env::current_exe().ok().map(|me| Askpass {
             program: me,
             env: vec![
@@ -529,8 +529,8 @@ impl Backend for Remote {
         self.ssh.stop_copy();
     }
 
-    /// This executable's `molf-server` to `path` over there (D212), and
-    /// the holder its sessions run under beside it (DM13–DM20). The
+    /// This executable's `molf-server` to `path` over there, and
+    /// the holder its sessions run under beside it. The
     /// holder first: a server in its place is what says the copy is done.
     fn install(&self, path: String, events: Events) {
         self.ssh.copy_begins();
@@ -579,7 +579,7 @@ mod tests {
     use crate::gui::host::status::Describe as _;
 
     /// molf there could not start its daemon: the window says so with
-    /// where its log is there — not "no answer" (RM5).
+    /// where its log is there — not "no answer".
     #[test]
     fn a_daemon_that_could_not_start_there_names_its_log() {
         let log = "/home/u/.local/state/molf/daemon.log";

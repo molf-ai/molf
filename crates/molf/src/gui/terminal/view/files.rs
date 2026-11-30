@@ -1,11 +1,11 @@
-//! Files into a session (D315): the file goes to the computer the session
+//! Files into a session: the file goes to the computer the session
 //! runs on, and its path into the terminal. A file dropped on a session of
 //! this machine is there already — only its path goes. One of another host,
 //! a picture from the clipboard wherever the session is, goes to that
 //! session's daemon first (`molf_client::upload`), and the path its daemon
 //! answers is pasted once every file of the batch has arrived.
 //!
-//! A batch that takes a while is an Activity entry (D343): "Sending
+//! A batch that takes a while is an Activity entry: "Sending
 //! screenshot.png", its bar, Stop. One that did not arrive is a failure the
 //! person caused — a toast with Retry, kept in the list until Retry or its
 //! cross. Nothing is drawn on the terminal itself but the tint of a drop.
@@ -152,7 +152,7 @@ impl TerminalView {
             self.paste_paths(text, cx);
             return;
         };
-        // A rule, not a failure: said once, as a note (D343).
+        // A rule, not a failure: said once, as a note.
         if paths.iter().any(|path| path.is_dir()) {
             let scope = Scope::Session(self.address().0);
             shell::later(cx, move |shell, cx| shell.say(Entry::brief(scope, Kind::Note, What::FoldersNotSent), cx));
@@ -320,7 +320,7 @@ impl TerminalView {
     /// tinted, faintly, with the accent — no frame, no words, the same for a
     /// session here and one elsewhere. It answers only "this can take
     /// them, and it is this panel", as VS Code's terminal does
-    /// (`terminal.dropBackground`, D343).
+    /// (`terminal.dropBackground`).
     pub(super) fn drop_hint(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         // Only while something is dragged: an element that is always
         // there, merely invisible, is laid out with every frame for nothing.

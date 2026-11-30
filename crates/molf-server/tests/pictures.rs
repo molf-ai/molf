@@ -1,5 +1,5 @@
 //! Pictures in a terminal, from the program that draws one to the client
-//! that holds its pixels (D363): the placement comes with the screen, the
+//! that holds its pixels: the placement comes with the screen, the
 //! pixels are asked for in pieces, and a picture that went meanwhile is
 //! answered "gone".
 #![cfg(unix)]

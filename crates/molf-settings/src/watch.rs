@@ -1,4 +1,4 @@
-//! Noticing that a file changed (S11).
+//! Noticing that a file changed.
 //!
 //! The trap here is well known and everyone steps in it once: editors do not
 //! write files, they replace them — write a temporary, `rename` over the
@@ -19,7 +19,7 @@
 //! The quiet period is kept by a thread of our own that blocks until an event
 //! comes. Not `notify-debouncer-full`: it ticks every quarter of its timeout
 //! whether anything happened or not — forty wake-ups a second in an idle
-//! daemon and an idle window (research/perf) — and its merging of events per
+//! daemon and an idle window — and its merging of events per
 //! path buys nothing, since an event here means only "look".
 
 use std::{

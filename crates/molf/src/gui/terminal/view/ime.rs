@@ -1,8 +1,8 @@
-//! Input methods (T4).
+//! Input methods.
 
 use super::*;
 
-/// IME (T4): composition lives here and nowhere else; committed text goes out
+/// IME: composition lives here and nowhere else; committed text goes out
 /// once, as text, never doubled by the physical key that produced it.
 impl EntityInputHandler for TerminalView {
     fn text_for_range(

@@ -25,7 +25,7 @@ function Gate($n) {
     while (-not (Test-Path -LiteralPath (Join-Path $env:FAKE_AGENT_GATE $n))) { Start-Sleep -Milliseconds 50 }
 }
 
-# The terminal title; with the protocol Claude Code drops its glyph (D297).
+# The terminal title; with the protocol Claude Code drops its glyph.
 function Title($text) {
     [Console]::Write("$esc]0;$text$bel")
 }

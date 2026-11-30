@@ -1,8 +1,8 @@
 //! The window's link: the common link and the parts only the window
-//! holds — the seat at this machine's daemon (A4), the questions of `ssh`
-//! (D213), a server put on a host that has none (D212) and a daemon of
-//! another build there (D204), and the name given in "Add a
-//! host" (D218). The phone holds none of them, and its link has no
+//! holds — the seat at this machine's daemon, the questions of `ssh`,
+//! a server put on a host that has none and a daemon of
+//! another build there, and the name given in "Add a
+//! host". The phone holds none of them, and its link has no
 //! word for them.
 //!
 //! Only this machine's link holds the seat: of the window's links it alone
@@ -16,7 +16,7 @@ use molf_proto::CallError;
 
 use super::{Attempt, Failure, LinkState, Policy, Refusal};
 
-/// What the seat's daemon answered to the window asking for it (A4).
+/// What the seat's daemon answered to the window asking for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seat {
     Taken,
@@ -30,7 +30,7 @@ pub enum Seat {
     LineDown,
 }
 
-/// A window another `molf` asked for (A4): in a folder, or the last one
+/// A window another `molf` asked for: in a folder, or the last one
 /// raised.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenRequest {
@@ -44,14 +44,14 @@ pub struct OpenRequest {
 pub enum Event {
     /// What happens to every link.
     Link(super::Event),
-    /// The try's host answered and cannot be served as it is (D204).
+    /// The try's host answered and cannot be served as it is.
     Refused(Attempt, Refusal),
     Seat(Attempt, Seat),
-    /// Another `molf` handed over a window (A4).
+    /// Another `molf` handed over a window.
     OpenAsked(OpenRequest),
     /// The daemon said it is stopping on purpose.
     ShuttingDown,
-    /// `ssh` asks a question of this host's (D213).
+    /// `ssh` asks a question of this host's.
     Question,
     /// A question was answered; `no` when the person said no.
     Answered {
@@ -65,7 +65,7 @@ pub enum Event {
     /// The person stopped the copy of the server.
     StopInstall,
     /// The host tried from "Add a host" answered and is one of the
-    /// client's now, to be called `name` in its `daemon.json` (D218, D221).
+    /// client's now, to be called `name` in its `daemon.json`.
     Adopted {
         name: Option<String>,
     },
@@ -81,7 +81,7 @@ impl From<super::Event> for Event {
 pub enum Effect {
     /// What every link asks.
     Link(super::Effect),
-    /// Ask for the seat (A4).
+    /// Ask for the seat.
     TakeSeat(Attempt),
     /// Another window process has the seat: hand the start over and leave.
     HandOver,
@@ -92,9 +92,9 @@ pub enum Effect {
     /// molf is switched off: the window ends.
     Quit,
     /// Without a window yet, the first opens to say why — its Activity
-    /// entry, large where there is no terminal (D342).
+    /// entry, large where there is no terminal.
     ShowWindow,
-    /// Show the question just asked (D213).
+    /// Show the question just asked.
     Ask,
     /// Answer the question just asked no at once: nobody tries the link it
     /// was asked for.
@@ -104,11 +104,11 @@ pub enum Effect {
     Asking(bool),
     /// The try is over: its questions are answered no.
     CloseQuestions,
-    /// Put this build's server at the path over there (D212).
+    /// Put this build's server at the path over there.
     Install(String),
-    /// End the copy under way (D345).
+    /// End the copy under way.
     StopInstall,
-    /// Tell the daemon there its name (D218).
+    /// Tell the daemon there its name.
     GiveName(String),
 }
 
@@ -145,7 +145,7 @@ impl Questions {
 /// What is put on the host and said to it.
 #[derive(Debug)]
 struct Copy {
-    /// A server was put there in this run (D212): once, so a copy that does
+    /// A server was put there in this run: once, so a copy that does
     /// not serve does not loop.
     installed: bool,
     /// The name given in "Add a host", until a daemon there answers.
@@ -199,7 +199,7 @@ impl Link {
     }
 
     /// The common link's step, carried into the window's effects: a new
-    /// try closes the questions of the one before (D213).
+    /// try closes the questions of the one before.
     fn common(&mut self, out: &mut Vec<Effect>, step: impl FnOnce(&mut super::Link, &mut Vec<super::Effect>)) {
         let mut effects = Vec::new();
         step(&mut self.link, &mut effects);
@@ -310,7 +310,7 @@ impl Link {
             E::TryNow { replace } => {
                 // A copy that failed or was stopped is made again: the try
                 // that follows finds the server missing and puts it there
-                // anew (D245, D345).
+                // anew.
                 if matches!(
                     self.link.state,
                     LinkState::InstallFailed { .. } | LinkState::Refused(Refusal::ServerMissing { .. })
@@ -328,7 +328,7 @@ impl Link {
         self.questions.close(out);
         self.link.reached();
         if self.seat.is_some() {
-            // The seat first (A4): of two window processes started at the
+            // The seat first: of two window processes started at the
             // same moment, one keeps the windows, the other hands over.
             out.push(Effect::TakeSeat(attempt));
             return;
@@ -378,7 +378,7 @@ impl Link {
             && !self.copy.installed
         {
             // Missing, and this machine's server runs there: put there,
-            // once a run, rather than asked for (D212).
+            // once a run, rather than asked for.
             self.copy.installed = true;
             out.push(Effect::Install(path.clone()));
             self.link.state = LinkState::Installing { sent: 0, size: 0, missing: refusal };
@@ -404,7 +404,7 @@ impl Link {
     }
 
     /// Stopped on purpose: nothing went wrong, the server is simply still
-    /// not there — what the host said before the copy began (D345). The
+    /// not there — what the host said before the copy began. The
     /// outcome of the ended copy finds the link no longer installing.
     fn stop_install(&mut self, out: &mut Vec<Effect>) {
         let LinkState::Installing { missing, .. } = &self.link.state else { return };

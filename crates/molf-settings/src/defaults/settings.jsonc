@@ -1,4 +1,4 @@
-// Defaults of the window's settings (C2). Shipped inside the binary and never
+// Defaults of the window's settings. Shipped inside the binary and never
 // read from disk, so they cannot be broken. `settings.json` overrides them key
 // by key.
 {

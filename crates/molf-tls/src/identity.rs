@@ -1,5 +1,5 @@
 //! A device's identity: an ECDSA P-256 key, a self-signed certificate and
-//! the fingerprint that names it (D126).
+//! the fingerprint that names it.
 
 use std::{fmt, path::Path};
 
@@ -77,7 +77,7 @@ impl From<std::io::Error> for IdentityError {
 
 /// A key and its certificate, both as PEM text, and the fingerprint. The
 /// certificate never changes once made: rcgen's default validity is far in
-/// the future and nobody checks the dates anyway (D126).
+/// the future and nobody checks the dates anyway.
 #[derive(Clone)]
 pub struct Identity {
     key_pem: String,
@@ -133,7 +133,7 @@ impl Identity {
     /// Reads `key.pem` and `cert.pem` from `dir`. `Ok(None)` when neither
     /// exists; an error when one is there and cannot be read or is not
     /// what it should be — that case is never repaired by writing a new
-    /// key, which would unpair every device at once (MB-1).
+    /// key, which would unpair every device at once.
     pub fn load(dir: &Path) -> Result<Option<Self>, IdentityError> {
         let (key_path, cert_path) = (dir.join("key.pem"), dir.join("cert.pem"));
         if !key_path.exists() && !cert_path.exists() {

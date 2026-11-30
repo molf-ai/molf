@@ -61,7 +61,7 @@ impl Terminal {
     /// The foreground process group, from the kernel. A group whose
     /// process cannot be read — another user's, under `sudo`, or one whose
     /// leader left while the group lives — is still something in front,
-    /// with no name: taken for nothing, Stop would end it unasked (D302).
+    /// with no name: taken for nothing, Stop would end it unasked.
     pub(crate) fn foreground(&self) -> Option<Foreground> {
         let pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
         if pgid <= 0 {
@@ -135,7 +135,7 @@ pub(crate) fn chosen_conpty() -> Option<std::path::PathBuf> {
     None
 }
 
-/// The daemon's environment, which is the login shell's (D208).
+/// The daemon's environment, which is the login shell's.
 pub(crate) fn base_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     std::env::vars_os().collect()
 }

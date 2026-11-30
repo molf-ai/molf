@@ -1,5 +1,4 @@
-//! Mutual TLS between a phone and the daemon (spec/mobile.md, MB4, MB5;
-//! D122, D126).
+//! Mutual TLS between a phone and the daemon.
 //!
 //! Each side has one key and one self-signed certificate, made once and
 //! never changed: a new certificate is a new device. What either side
@@ -9,7 +8,7 @@
 //! is the identity, and there is no other. TLS 1.3 only, and no session
 //! resumption on either side: a resumed session does not present the
 //! client certificate again, so a revoked phone could come back on a
-//! ticket (D126).
+//! ticket.
 
 mod identity;
 mod link;
@@ -23,7 +22,7 @@ pub use link::{LinkError, PairingLink};
 pub use stream::{ClientStream, ServerStream, TlsStream};
 pub use verify::Trust;
 
-/// A random secret for the pairing link: 128 bits as 32 hex digits (MB4).
+/// A random secret for the pairing link: 128 bits as 32 hex digits.
 pub fn pairing_secret() -> String {
     let mut bytes = [0u8; 16];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).expect("system randomness");
@@ -59,7 +58,7 @@ pub fn server_config(identity: &Identity, trust: Trust) -> Result<Arc<rustls::Se
         .with_client_cert_verifier(Arc::new(verifier))
         .with_single_cert(vec![identity.certificate.clone()], identity.private_key()?)?;
     // No tickets and no session cache: every connection is a full handshake
-    // with the client certificate checked (D126).
+    // with the client certificate checked.
     config.send_tls13_tickets = 0;
     config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
     Ok(Arc::new(config))

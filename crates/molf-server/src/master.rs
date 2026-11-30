@@ -1,10 +1,10 @@
-//! The daemon as two processes (D308, D312): the master holds the lock and
+//! The daemon as two processes: the master holds the lock and
 //! nothing else, and keeps a worker — the daemon proper — running. It knows
 //! no session, no holder and no socket; all it reads of the worker is how
 //! it ended, and all it says to it is a byte in its standard input.
 //!
 //! - exit code 0: the worker left on purpose (a stop, a restart, idle with
-//!   nothing to keep, DM3) — the master follows it;
+//!   nothing to keep) — the master follows it;
 //! - [`PERMANENT`]: the worker cannot run here at all — its socket refused,
 //!   its directories unusable, no `molf-hold` beside it. Another one would
 //!   fail the same way: the master says so in the log and leaves;
@@ -12,13 +12,12 @@
 //!   worker is started again: after 1 s, then 10 s, then once a minute, for
 //!   as long as it takes; a worker that lived a minute starts the count
 //!   anew. A worker that could not be started counts as one that crashed;
-//!   five such starts in a row and the master leaves. Nothing runs unseen
-//!   (D307): sessions live in their holders, and a worker is what shows
-//!   them.
+//!   five such starts in a row and the master leaves. Nothing runs unseen:
+//!   sessions live in their holders, and a worker is what shows them.
 //!
 //! A worker that does not carry out a stop or a restart handed on to it
 //! within [`DEADLINE`] is ended through its `Child` and treated as one that
-//! crashed (D318): the holders keep the sessions, and the wish is carried
+//! crashed: the holders keep the sessions, and the wish is carried
 //! on as for a worker that died. Nothing else ends a living worker — no
 //! heartbeat: under load, after a laptop's sleep or in a long operation one
 //! would end a healthy worker, for a hang nobody has seen.
@@ -45,7 +44,7 @@ use crate::lifecycle;
 /// The hidden command that runs the worker.
 pub const WORKER: &str = "worker";
 
-/// The flag that tells the worker the master's build (D312): a worker of
+/// The flag that tells the worker the master's build: a worker of
 /// another one — the program file replaced under a running master — hands
 /// the sessions to a daemon of its own build instead of serving them.
 pub const BUILD_FLAG: &str = "--build";
@@ -73,7 +72,7 @@ const FAILED_STARTS: usize = 5;
 /// How long a worker has, from the wish handed on, to carry out a stop or
 /// a restart: a worker that sends every holder its snapshot and leaves
 /// takes well under a second, and a stop's longest part is the 2 s it
-/// waits for the programs to end (DM4). Shorter than the 10 s that
+/// waits for the programs to end. Shorter than the 10 s that
 /// `molf --stop` and `molf --restart` wait for the lock (`running::LEAVE`),
 /// so that what follows an ending — a new worker that hangs the holders up,
 /// or the master leaving for the restarter's daemon — still falls within
@@ -116,7 +115,7 @@ pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
                 break;
             }
             // A stop does not wait out a pause: the worker it starts takes
-            // the holders over and hangs every one up (DM4).
+            // the holders over and hangs every one up.
             if wish.is_some() || Instant::now() >= resume {
                 match Worker::start(&exe, &dirs, build) {
                     Ok(mut started) => {

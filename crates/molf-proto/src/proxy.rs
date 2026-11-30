@@ -1,4 +1,4 @@
-//! The one line `molf-server proxy` says before the pipe (D204): the only
+//! The one line `molf-server proxy` says before the pipe: the only
 //! thing a window reads across builds, so it is plain JSON on one line and
 //! never changes shape.
 //!
@@ -26,7 +26,7 @@ pub enum ProxyStatus {
     /// The daemon of this build runs; the protocol follows on the stream.
     Ready,
     /// A daemon of another protocol runs there; the proxy left. Replacing
-    /// it ends no session: they live in holders (DM20).
+    /// it ends no session: they live in holders.
     BuildMismatch {
         #[serde(default)]
         daemon: String,
@@ -39,7 +39,7 @@ pub enum ProxyStatus {
         log: Option<String>,
     },
     /// No `molf-server` of the build asked for there: what `uname -sm` says,
-    /// and where the window's copy would go (D212).
+    /// and where the window's copy would go.
     Missing {
         #[serde(default)]
         platform: String,

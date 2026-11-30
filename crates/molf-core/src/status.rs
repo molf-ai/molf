@@ -1,5 +1,5 @@
-//! How a host stands, as every client shows it (D236, D246, D254, D260,
-//! D342): what the person has to do about it — the kind of its Activity
+//! How a host stands, as every client shows it:
+//! what the person has to do about it — the kind of its Activity
 //! entry — why, and the one thing to do. A function of the link. The words
 //! are each client's own (the window's catalogue, the phone's resources);
 //! what they say is decided here once. Where it is said is not: a host's
@@ -20,7 +20,7 @@ pub enum Reason {
     Retrying,
     /// Lost or out of reach, between tries.
     Away,
-    /// Let go while the client is out of sight (MB7).
+    /// Let go while the client is out of sight.
     Paused,
     Stopped,
     Installing,
@@ -30,16 +30,14 @@ pub enum Reason {
     /// host tried from "Add a host" could not be.
     Failed,
     /// This machine's daemon is of another build, and this window did not
-    /// replace it: builds are not ordered, so neither is called newer
-    /// (DM13–DM20, D313).
+    /// replace it: builds are not ordered, so neither is called newer.
     OtherBuildHere,
     /// Another host's daemon is of another build: replacing it with this
     /// build's ends nothing, its sessions live in holders.
     OtherBuildKept,
     ServerMissing,
     SignInFailed,
-    /// The daemon would not let the phone in: it is no longer paired there
-    /// (D250).
+    /// The daemon would not let the phone in: it is no longer paired there.
     NotLetIn,
     InstallFailed,
 }
@@ -55,7 +53,7 @@ pub enum Action {
     Bring,
     /// Start this window again as the build of this machine's daemon.
     Reopen,
-    /// Pair the phone with the host anew (D250).
+    /// Pair the phone with the host anew.
     Pair,
 }
 
@@ -94,7 +92,7 @@ fn standing(state: &LinkState, local: bool, trying: bool) -> Standing {
     match state {
         LinkState::Connected => Standing { need: None, reason: Reason::Connected, action: None },
         LinkState::Connecting => standing(Note, Reason::Connecting, None),
-        // A wait: the link tries again by itself (D254).
+        // A wait: the link tries again by itself.
         LinkState::Reconnecting => {
             let reason = if trying { Reason::Retrying } else { Reason::Away };
             standing(Note, reason, Some(Action::Retry))
@@ -106,7 +104,7 @@ fn standing(state: &LinkState, local: bool, trying: bool) -> Standing {
         LinkState::SeatTaken => standing(Failed, Reason::SeatTaken, None),
         LinkState::NoSessionList(_) => standing(Failed, Reason::NoSessionList, None),
         // Stopped on purpose is not trouble: Start is there, nothing asks
-        // for it (D260).
+        // for it.
         LinkState::Stopped => standing(Note, Reason::Stopped, Some(Action::Start)),
         // A daemon of another build is replaced by no window but at the
         // window's start: a window here that did not replace it is
@@ -117,7 +115,7 @@ fn standing(state: &LinkState, local: bool, trying: bool) -> Standing {
         }
         LinkState::Refused(Refusal::OtherBuild { .. }) => standing(Act, Reason::OtherBuildKept, Some(Action::Bring)),
         LinkState::Refused(Refusal::ServerMissing { .. }) => standing(Act, Reason::ServerMissing, Some(Action::Retry)),
-        // A phone no longer paired gets in only by pairing anew (D250).
+        // A phone no longer paired gets in only by pairing anew.
         LinkState::SignInFailed(Failure::NotLetIn(_)) => standing(Act, Reason::NotLetIn, Some(Action::Pair)),
         LinkState::SignInFailed(_) => standing(Act, Reason::SignInFailed, Some(Action::Retry)),
         LinkState::InstallFailed { .. } => standing(Failed, Reason::InstallFailed, Some(Action::Retry)),
@@ -154,7 +152,7 @@ mod tests {
     }
 
     /// Every state of the link is one of the four kinds or connected, by
-    /// D260's rule: wait, or act — and only acting asks for anything but
+    /// one rule: wait, or act — and only acting asks for anything but
     /// Try again or Start.
     #[test]
     fn every_state_is_a_kind() {

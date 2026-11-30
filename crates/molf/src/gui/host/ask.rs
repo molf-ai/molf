@@ -1,4 +1,4 @@
-//! `ssh`'s questions, asked in the window (D213). `askpass` — this
+//! `ssh`'s questions, asked in the window. `askpass` — this
 //! executable, run by `ssh` — connects to the window's socket with the
 //! question and waits; the window shows it as a sheet under its top bar and
 //! writes the answer back. One question at a time, in the order they came.
@@ -83,7 +83,7 @@ fn remove_stale(runtime: &std::path::Path) {
 }
 
 pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Listening> {
-    // Before any daemon made it: the window may start first (D207).
+    // Before any daemon made it: the window may start first.
     if let Err(error) = dirs.ensure_runtime() {
         tracing::warn!("ssh questions cannot be asked here: {error}");
         return None;
@@ -140,7 +140,7 @@ pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Lis
 }
 
 impl Shell {
-    /// `ssh` asks (D213): shown in the window in front, after any question
+    /// `ssh` asks: shown in the window in front, after any question
     /// before it — or, when its host's link is not trying (taken out,
     /// its try already over, an `ssh` killed by the next one asking late),
     /// answered no at once: nobody waits for that answer.

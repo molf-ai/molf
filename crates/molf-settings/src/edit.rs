@@ -1,4 +1,4 @@
-//! Changing values in a file a person owns (S8).
+//! Changing values in a file a person owns.
 //!
 //! The requirement is not "write JSON" but "write JSON and give the file back
 //! intact": comments where they were, indentation as chosen, key order

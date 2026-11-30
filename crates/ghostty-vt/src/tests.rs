@@ -8,7 +8,7 @@ mod layout {
     //! a number, against the engine's own account of itself. The engine
     //! exports its ABI as JSON (`ghostty_type_json`), so this compares with
     //! what was actually linked, not with a header that may have moved on.
-    //! A wrong size here does not fail a call: it takes the process (A11).
+    //! A wrong size here does not fail a call: it takes the process.
 
     use super::*;
 
@@ -506,7 +506,7 @@ mod frames {
     }
 
     /// Inverse arrives swapped, the default colours named rather than
-    /// resolved: each client has its own (T11).
+    /// resolved: each client has its own.
     #[test]
     fn inverse_arrives_as_colours() {
         let mut term = term();
@@ -625,7 +625,7 @@ mod frames {
     }
 
     /// The sixteen leave as numbers, so that each client paints them in its
-    /// own theme (T11, D283); whatever the theme is not asked about leaves
+    /// own theme; whatever the theme is not asked about leaves
     /// as RGB.
     #[test]
     fn the_ansi_colours_leave_as_numbers_for_whoever_draws_them() {
@@ -674,7 +674,7 @@ mod frames {
 mod grid_access {
     use super::*;
 
-    /// D302: a shell waits only on the row its prompt began. The engine's
+    /// A shell waits only on the row its prompt began. The engine's
     /// own "at a prompt" stays true after Enter until 133;C, which cmd and
     /// our PowerShell never send.
     #[test]
@@ -810,7 +810,7 @@ mod grid_access {
         assert_eq!(term.search("", SearchAnchor::Viewport, Direction::Backward), None);
     }
 
-    /// DM11: compressed pages come back on their own. What was readable,
+    /// Compressed pages come back on their own. What was readable,
     /// searchable and reflowable before is exactly that after.
     #[test]
     fn compressed_history_reads_searches_and_reflows_as_before() {
@@ -965,7 +965,7 @@ mod grid_access {
     }
 }
 
-/// Timings, not checks (A6): run with
+/// Timings, not checks: run with
 /// `cargo test -p ghostty-vt --release -- --ignored --nocapture bench`.
 mod bench {
     use super::*;
@@ -1022,7 +1022,7 @@ mod bench {
     }
 }
 
-/// Timing and memory, not a check (DM11): a full history of coloured build
+/// Timing and memory, not a check: a full history of coloured build
 /// output, before and after the engine compresses it.
 /// `cargo test -p ghostty-vt --release -- --ignored --nocapture bench_compression`.
 #[test]
@@ -1330,7 +1330,7 @@ mod snapshot {
 }
 
 mod cell {
-    //! The size of a cell, as a program hears of it (D363).
+    //! The size of a cell, as a program hears of it.
 
     use super::clipboard::recording;
     use super::*;
@@ -1373,7 +1373,7 @@ mod cell {
 }
 
 mod images {
-    //! Pictures over the kitty graphics protocol (D363).
+    //! Pictures over the kitty graphics protocol.
 
     use super::clipboard::{base64, recording};
     use super::*;
@@ -1593,7 +1593,7 @@ mod images {
     /// viewport that moves over the history leave it its number — also
     /// when the picture is wholly outside the viewport, above or below,
     /// where the engine's header promises nothing and its code is held to
-    /// what it does (D363).
+    /// what it does.
     #[test]
     fn a_placement_keeps_its_row_wherever_the_viewport_is() {
         let (mut term, _) = sized();

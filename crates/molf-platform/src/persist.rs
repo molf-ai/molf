@@ -1,11 +1,11 @@
-//! One JSON document on disk that survives `kill -9` (D7, ST6–ST9).
+//! One JSON document on disk that survives `kill -9`.
 //!
 //! Written whole by a background thread behind a debounce with a ceiling, the
 //! first write immediate, each write the full ritual of [`atomic::write`].
 //! One writer per file, and only after [`load`] has looked at it: the window
 //! has one for `windows.json`, the daemon one for `net/devices.json`.
-//! Sessions never go through here (DM12): a terminal's screen and scrollback
-//! are never written, not even into the temp file (D62).
+//! Sessions never go through here: a terminal's screen and scrollback
+//! are never written, not even into the temp file.
 
 use std::{
     fs, io,
@@ -23,11 +23,11 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::atomic;
 
 /// How long a change waits for the next one before it is written. A target
-/// for a healthy disk, not a promise about power loss (ST6).
+/// for a healthy disk, not a promise about power loss.
 pub const DEBOUNCE: Duration = Duration::from_millis(200);
 
 /// A change never waits longer than this behind a stream of later ones:
-/// measured in `research/state`, it is the most that a crash can lose.
+/// as measured, it is the most that a crash can lose.
 pub const CEILING: Duration = Duration::from_millis(300);
 
 /// How long an orderly exit waits for the last write. Past it the process
@@ -39,7 +39,7 @@ const FLUSH_WAIT: Duration = Duration::from_secs(2);
 /// Handed out by [`load`] only when nothing on disk would be lost by writing:
 /// there was no file, the file was read, or it was moved aside. A file that
 /// could be neither read nor moved yields none, so no writer can replace the
-/// evidence (ST8) — the type says so, not a promise in a comment.
+/// evidence — the type says so, not a promise in a comment.
 #[derive(Debug)]
 pub struct Clearance {
     path: PathBuf,
@@ -51,7 +51,7 @@ pub enum Loaded<T> {
     Absent(Clearance),
     Ok(T, Clearance),
     /// Not a document of ours, or written by a newer molf. Moved aside as
-    /// evidence, never overwritten in place (ST8): the caller starts safe and
+    /// evidence, never overwritten in place: the caller starts safe and
     /// says so.
     SetAside {
         kept_as: PathBuf,
@@ -109,7 +109,7 @@ pub fn load<T: DeserializeOwned + Versioned>(path: &Path) -> Loaded<T> {
 /// when that name is taken: two bad starts within one second must not have
 /// the second evidence replace the first, and `rename` replaces silently.
 /// Checking before renaming races with nobody: one file has one writing
-/// process (A4, DM2).
+/// process.
 fn set_aside(path: &Path) -> io::Result<PathBuf> {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let base = path.file_name().unwrap_or_default().to_os_string();
@@ -299,8 +299,8 @@ impl Writer {
         }
     }
 
-    /// The same, for an owner whose thread must not serialise (the window's,
-    /// A5): the document moves to the writer's thread and is turned into
+    /// The same, for an owner whose thread must not serialise (the window's):
+    /// the document moves to the writer's thread and is turned into
     /// bytes there, when it is written.
     pub fn save_owned<T: Serialize + Send + 'static>(&self, document: T) {
         let _ = self

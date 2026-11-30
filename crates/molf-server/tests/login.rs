@@ -1,9 +1,9 @@
-//! A daemon's environment is the login shell's, not its starter's (D208):
+//! A daemon's environment is the login shell's, not its starter's:
 //! what a terminal leaves behind never reaches a session, what the profile
 //! sets does, and a profile that hangs costs ten seconds, not the daemon.
 
-// The login shell is Unix's (D208). On Windows the environment comes from the
-// registry instead (D266): molf-session's `a_variable_set_in_the_registry_…`.
+// The login shell is Unix's. On Windows the environment comes from the
+// registry instead: molf-session's `a_variable_set_in_the_registry_…`.
 #![cfg(unix)]
 
 use std::{
@@ -56,7 +56,7 @@ fn start_timed(home: &Home, timing: molf_server::Timing) {
         .env("VSCODE_IPC_HOOK_CLI", "/nonexistent/vscode.sock")
         .env("KITTY_WINDOW_ID", "7")
         // A session bus with nobody on it: the person's own systemd would
-        // tell this daemon's sessions of the person's desktop (D322).
+        // tell this daemon's sessions of the person's desktop.
         .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", home.temp.path().join("no-bus").display()))
         .status()
         .unwrap();

@@ -16,7 +16,7 @@ fn typed_text_reaches_the_shell_and_its_output_comes_back_as_a_screen() {
     assert!(peer.wait_for_text(session.id, &mut replica, "marker-42"), "{}", text_of(&replica));
 }
 
-/// D99: a call this daemon has never heard of comes from a broken peer, not a
+/// A call this daemon has never heard of comes from a broken peer, not a
 /// newer one, and the connection ends with the frame that carried it.
 #[test]
 fn a_call_nobody_has_heard_of_ends_the_connection() {
@@ -71,7 +71,7 @@ fn input_for_a_process_that_is_no_longer_there_is_rejected_by_name() {
     assert_eq!(rejected, Some(ErrorCode::NoSuchSession));
 }
 
-/// D217: a key let go and a focus change after the shell is gone are not
+/// A key let go and a focus change after the shell is gone are not
 /// what the person typed — the Enter of `exit` is let go a moment after the
 /// shell ended. They are dropped; a key pressed there is still refused.
 #[test]
@@ -172,7 +172,7 @@ fn kill_removes_the_session_and_says_so() {
     );
 }
 
-/// D289, D302: closing a tab or a Stop asks the daemon to end its session
+/// Closing a tab or a Stop asks the daemon to end its session
 /// only if nothing but a shell at its prompt would go; the refusal names
 /// what runs.
 #[test]
@@ -252,7 +252,7 @@ fn kill_if_idle_spares_a_running_program() {
     assert!(!listed(&peer).contains(&idle.id));
 }
 
-/// D302, D319: Stop all sessions asks first what it would end — how many
+/// Stop all sessions asks first what it would end — how many
 /// sessions run more than a shell at its prompt, one of them named — and
 /// asking stops nothing.
 #[test]
@@ -298,7 +298,7 @@ fn an_observer_looks_and_does_not_touch() {
     }) else {
         panic!()
     };
-    // Not the GUI, so an observer whatever it asked for (DM8): the geometry
+    // Not the GUI, so an observer whatever it asked for: the geometry
     // the person sees did not move.
     let CallResult::Sessions { sessions, .. } = watcher.call(Call::ListSessions) else { panic!() };
     assert_eq!((sessions[0].cols, sessions[0].rows), (80, 24));
@@ -316,7 +316,7 @@ fn the_gui_seat_is_taken_once_and_open_window_goes_to_its_holder() {
     gui.ok(Call::RegisterGui);
     assert_eq!(late.error(Call::RegisterGui).reason(), Some(RefusedReason::GuiAlreadyRegistered));
 
-    // The loser hands its request to the winner (A4).
+    // The loser hands its request to the winner.
     let asker = late.client.clone();
     let answer = std::thread::spawn(move || {
         asker.call_blocking(
@@ -340,7 +340,7 @@ fn the_gui_seat_is_taken_once_and_open_window_goes_to_its_holder() {
     assert!(until(|| matches!(late.call(Call::RegisterGui), CallResult::Ok)));
 }
 
-/// A4: a second `molf DIR` whose window the GUI never confirms — because the
+/// A second `molf DIR` whose window the GUI never confirms — because the
 /// GUI died — is told the outcome is unknown instead of waiting for ever.
 #[test]
 fn a_window_request_is_answered_when_the_gui_dies_before_opening_it() {
@@ -363,7 +363,7 @@ fn a_window_request_is_answered_when_the_gui_dies_before_opening_it() {
     }
 }
 
-/// T5: what a program copies goes to the GUI, whose clipboard it is, and to
+/// What a program copies goes to the GUI, whose clipboard it is, and to
 /// nobody else listening.
 #[test]
 fn a_clipboard_write_goes_to_the_gui_only() {
@@ -402,7 +402,7 @@ fn json_and_msgpack_clients_see_the_same_daemon() {
     assert_eq!(packed.client.hello.run, plain.client.hello.run);
 }
 
-/// DM4 and DM13: with `sessions.restore: false` the sessions end with the
+/// With `sessions.restore: false` the sessions end with the
 /// daemon that held them, and the next one starts with none.
 #[test]
 fn after_shutdown_the_next_daemon_starts_with_no_sessions() {
@@ -434,7 +434,7 @@ fn connection_queue_stats_are_available_in_both_encodings() {
     }
 }
 
-/// DM1: nothing answers, so the client calls the launcher it was handed —
+/// Nothing answers, so the client calls the launcher it was handed —
 /// once, while the daemon it started comes up — and connects to what the
 /// launcher started. The client itself knows no executable.
 #[test]
@@ -477,7 +477,7 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
 }
 
 /// A daemon of this build holds the lock and has not bound its socket yet —
-/// its login shell is slow (D208): the client waits for it rather than
+/// its login shell is slow: the client waits for it rather than
 /// starting a second one that would only lose the race for the lock.
 #[test]
 fn a_daemon_on_its_way_is_waited_for_not_started_again() {
@@ -532,7 +532,7 @@ fn hold_lock(dirs: &molf_platform::Dirs, record: &str) -> std::fs::File {
     lock
 }
 
-/// D242: a daemon that has just taken the lock, before its record is
+/// A daemon that has just taken the lock, before its record is
 /// whole — here, the record a crashed one left — is neither named nor
 /// replaced: it is waited for, and once it says it is of this build and
 /// answers, it is joined.
@@ -563,7 +563,7 @@ fn a_daemon_taking_the_lock_is_waited_for_not_named() {
     drop(lock);
 }
 
-/// D242: the record is read again once a socket answers — the daemon that
+/// The record is read again once a socket answers — the daemon that
 /// answers may not be the one first read — and one of another protocol is
 /// named, not spoken to.
 #[test]
@@ -590,7 +590,7 @@ fn a_socket_that_answers_is_checked_for_its_build() {
     drop(lock);
 }
 
-/// D286: a daemon of another build that speaks this protocol is joined,
+/// A daemon of another build that speaks this protocol is joined,
 /// not named — a window of last week keeps its sessions.
 #[test]
 fn a_daemon_of_another_build_and_this_protocol_is_joined() {
@@ -604,7 +604,7 @@ fn a_daemon_of_another_build_and_this_protocol_is_joined() {
     drop(lock);
 }
 
-/// DM1: with the lock free and no socket, the daemon is started, and
+/// With the lock free and no socket, the daemon is started, and
 /// started once more after two seconds if the lock stays free — the one
 /// before may have lost the lock to a daemon that was leaving.
 #[test]
@@ -648,7 +648,7 @@ fn a_connection_that_never_says_hello_is_dropped() {
     }
 }
 
-/// TR3: the tray looks and does not keep the daemon. With only a watcher
+/// The tray looks and does not keep the daemon. With only a watcher
 /// connected and no pty the daemon leaves. That the watcher then hears it go
 /// is the process's exit, which a daemon inside a test does not do.
 #[test]

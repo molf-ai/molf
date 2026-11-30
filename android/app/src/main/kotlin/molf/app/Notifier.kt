@@ -13,12 +13,12 @@ import molf.core.AgentDot
 import molf.core.AgentRow
 import molf.core.NoticeRow
 
-/// Local notifications of the agents (MB9): one per session, replaced
+/// Local notifications of the agents: one per session, replaced
 /// when its state moves on, taken back when the person looked. Only
 /// while the app is open — there is no connection otherwise, and no
 /// server in between.
 ///
-/// Two channels (D157, D301): what waits for the person — a question, an
+/// Two channels: what waits for the person — a question, an
 /// error, a program's notice — pops up and sounds; a finished turn, the
 /// most frequent of them, lands in the shade quietly. Each can be moved
 /// or silenced in the system's settings, which own a channel's importance
@@ -39,16 +39,16 @@ class Notifier(private val context: Context) {
         )
     }
 
-    /// `hostName` is the computer's, only while the phone knows several
-    /// (D157): the session's name alone does not say which one waits.
+    /// `hostName` is the computer's, only while the phone knows several:
+    /// the session's name alone does not say which one waits.
     fun show(host: String, session: ULong, name: String, hostName: String?, agent: AgentRow?, notice: NoticeRow?) {
         val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         android.util.Log.i("molf", "notification for $name (${agent?.state ?: "notice"}), allowed=$allowed")
         if (!allowed) return
-        // An agent: the event in the catalogue's words, not its own (D305)
+        // An agent: the event in the catalogue's words, not its own
         // — Claude Code's are a tab's status line, cut to a glance they
         // lose the question. A program: its own words, its title beside
-        // them (D300).
+        // them.
         val status = agent?.let { context.getString(statusOf(it)) }
         val (text, programTitle) = when {
             status != null -> status to null
@@ -58,7 +58,7 @@ class Notifier(private val context: Context) {
         val open = PendingIntent.getActivity(
             context,
             id(host, session),
-            // The session itself, on its host (D149); the request code
+            // The session itself, on its host; the request code
             // keeps each notification's extras its own.
             Intent(context, MainActivity::class.java)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)

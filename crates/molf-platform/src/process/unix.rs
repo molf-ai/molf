@@ -154,7 +154,7 @@ unsafe fn errno() -> *mut libc::c_int {
 }
 
 /// `SIGTERM`, `SIGUSR1` and `SIGCHLD` into one pipe, read on the thread that
-/// waits: the master's single loop (D312). Handlers, not a mask and
+/// waits: the master's single loop. Handlers, not a mask and
 /// `sigwait`: a blocked signal stays blocked across `exec`, in every
 /// process this one starts; a handler is reset by it.
 pub struct Asks {
@@ -354,7 +354,7 @@ pub fn daemonise(log: &Path) -> io::Result<()> {
     drop((log, null));
     // Whatever the starter left without CLOEXEC — the window's GPU node, a
     // pipe from its launcher — is nothing the daemon needs, and it would
-    // outlive the window in the daemon and everything it starts (D153).
+    // outlive the window in the daemon and everything it starts.
     // Nothing of ours is open yet: the lock and the socket come after.
     crate::fds::close_above_stderr();
     Ok(())
@@ -421,7 +421,7 @@ mod tests {
 
     /// A worker's `SIGTERM`: what it was to do runs first, and then it
     /// dies of the signal as it would have without the hook — its parent
-    /// reads the same end (DM12c).
+    /// reads the same end.
     #[test]
     fn the_last_words_run_and_the_end_is_the_signals() {
         let report = std::env::temp_dir().join(format!("molf-sigterm-{}.txt", std::process::id()));

@@ -8,7 +8,7 @@ publish.workspace = true
 # client is written against this crate's documentation, not against its code,
 # so anything platform-shaped that leaks in here is a bug. The rule of what a
 # connection sends first (`send`, behind `framing`) is the protocol's too:
-# both ends keep it, and each message says here how it travels (D360).
+# both ends keep it, and each message says here how it travels.
 [dependencies]
 # `rc`: screen rows are shared `Arc<[Span]>`, on the wire and off it.
 serde = { workspace = true, features = ["rc"] }
@@ -19,7 +19,7 @@ serde_bytes.workspace = true
 # holds a socket. `molf-core`, which only reads the types, goes without.
 tungstenite = { workspace = true, optional = true }
 
-# The local socket on Windows, which std does not have (spec/windows.md).
+# The local socket on Windows, which std does not have.
 [target.'cfg(windows)'.dependencies]
 uds_windows = { workspace = true, optional = true }
 

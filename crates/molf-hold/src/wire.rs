@@ -6,7 +6,7 @@
 //! they do not know and read a frame longer than they expect. `HELLO` and
 //! `HANGUP` never change meaning. A daemon never ends a holder over its
 //! version: one whose `min_daemon` is past the daemon's is left running for
-//! a daemon that can read it (D313).
+//! a daemon that can read it.
 
 use std::io;
 

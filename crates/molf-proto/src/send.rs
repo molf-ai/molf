@@ -1,4 +1,4 @@
-//! What a connection sends, and when (D360): one rule for both ends.
+//! What a connection sends, and when: one rule for both ends.
 //!
 //! A connection is one stream, and what is written to it cannot be
 //! overtaken. So what is said waits here, in three lines, until the moment
@@ -14,7 +14,7 @@
 //! the other blocked in its own — each with the other's bytes unread —
 //! would wait for ever; this one cannot. And a peer that takes nothing for
 //! [`Sender::new`]'s `patience`, or lets more queue up than [`WAITING`],
-//! ends the connection (A7): that is a peer gone or stuck, and a thread
+//! ends the connection: that is a peer gone or stuck, and a thread
 //! held by it is worse than a connection made again.
 //!
 //! Time comes in as an argument: the thread that owns the socket reads the
@@ -36,8 +36,8 @@ pub const WAITING: usize = 3 * MAX_MESSAGE;
 
 /// How long a peer may take nothing before its connection ends, unless
 /// whoever holds the sender says otherwise. A link that died is found
-/// sooner and elsewhere — by TCP or by `ssh`, in a quarter of a minute
-/// (D362); this is for a peer that is there and does not read: a socket
+/// sooner and elsewhere — by TCP or by `ssh`, in a quarter of a minute;
+/// this is for a peer that is there and does not read: a socket
 /// that has had no room for a single byte for this long has nobody
 /// reading it.
 pub const PATIENCE: Duration = Duration::from_secs(30);
@@ -340,7 +340,7 @@ mod tests {
     }
 
     /// A request for a piece of a picture is bulk by the bytes its answer
-    /// carries (D363): one flies until answered, like a piece of a file,
+    /// carries: one flies until answered, like a piece of a file,
     /// and shares the link's pace with it. A picture nobody shows any more
     /// is cancelled, and its unsent requests go with that; an upload under
     /// the same number is another stream and goes on.

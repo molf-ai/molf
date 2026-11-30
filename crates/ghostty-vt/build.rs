@@ -1,6 +1,6 @@
-//! Builds libghostty-vt from the Ghostty tree with `zig build` (A9).
+//! Builds libghostty-vt from the Ghostty tree with `zig build`.
 //!
-//! The tree is not in the repository (D82): `vendor/fetch-ghostty.sh` clones it
+//! The tree is not in the repository: `vendor/fetch-ghostty.sh` clones it
 //! at the commit pinned in `vendor/ghostty.toml`. Cloning is not done
 //! from here on purpose — network access in a build script breaks the build in
 //! the Nix sandbox and offline. Zig is a build tool on the same footing as
@@ -61,7 +61,7 @@ fn main() {
             let mut zig = Command::new("zig");
             // `baseline` always: Zig's default is the CPU of the machine that
             // builds, and a daemon built on a new desktop then dies of SIGILL
-            // on an older server (research/remote-ssh §3). Ghostty's own nix
+            // on an older server. Ghostty's own nix
             // package passes the same. No xcframework: we link the plain
             // static library, and on macOS Ghostty would otherwise build one
             // whenever `xcodebuild` is on the path — and the stub the Command
@@ -93,7 +93,7 @@ fn main() {
     };
     // Under MSVC Zig writes `ghostty-vt-static.lib` and, beside it,
     // `ghostty-vt.lib` — the import library of the DLL, which
-    // `static=ghostty-vt` would find without a word (spec/windows.md).
+    // `static=ghostty-vt` would find without a word.
     let msvc = std::env::var("TARGET").is_ok_and(|target| target.ends_with("windows-msvc"));
     let (file, name) =
         if msvc { ("ghostty-vt-static.lib", "ghostty-vt-static") } else { ("libghostty-vt.a", "ghostty-vt") };
@@ -107,7 +107,7 @@ fn main() {
 /// libc and SDK, and a `-Dtarget` naming the host would trade them for Zig's
 /// bundled headers for nothing. A cross build must pass
 /// it — a library for the host links against musl with `undefined reference
-/// to mmap64` (research/remote-ssh §3). Windows always passes it: Zig's own
+/// to mmap64`. Windows always passes it: Zig's own
 /// default there is the GNU ABI, and the library must link with MSVC's.
 fn zig_target() -> Option<String> {
     let target = std::env::var("TARGET").expect("cargo sets TARGET");

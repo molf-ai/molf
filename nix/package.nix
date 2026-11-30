@@ -1,7 +1,7 @@
-# `nix build`, the package (D103): crane with the toolchain of
+# `nix build`, the package: crane with the toolchain of
 # rust-toolchain.toml, libghostty-vt prebuilt by nix/ghostty.nix, the
 # patched crates by vendor/patch-crates.sh. Two packages: `molf-server`, and
-# `molf` — the window with that server beside it (D202).
+# `molf` — the window with that server beside it.
 { pkgs, craneLib, self, ghostty, gpuiLibs, audioLibs }:
 let
   inherit (pkgs) lib;
@@ -10,9 +10,9 @@ let
   # Only what cargo reads: the manifests, the Rust sources, and the files the
   # crates embed with `include_str!`, `include_bytes!` and rust-embed (fonts,
   # catalogues, themes, keymaps, shell rc files, the default settings).
-  # Tests, docs and research stay out, so editing them does not rebuild the
-  # package. A new embedded file that is not listed here fails the build with
-  # "couldn't read", which is the reminder to add it.
+  # Tests stay out, so editing them does not rebuild the package. A new
+  # embedded file that is not listed here fails the build with "couldn't
+  # read", which is the reminder to add it.
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -26,7 +26,7 @@ let
       ../crates/molf-keymap/keymaps
       ../crates/molf-settings/src/defaults
       ../crates/molf-server/i18n
-      # The musl build's linker (spec/remote.md).
+      # The musl build's linker.
       ../.cargo/config.toml
       ../tools/build-id.rs
       # The Ghostty commit every terminal snapshot is headed by (ghostty-vt's
@@ -35,7 +35,7 @@ let
     ];
   };
 
-  # The crates.io crates built with patches of our own (D271), made by the
+  # The crates.io crates built with patches of our own, made by the
   # script the dev shell runs, from `.crate` files laid out as cargo's own
   # download cache so that it finds them without the network. Not in `src`:
   # crane would stub them like our own crates for the dependency build, and
@@ -56,7 +56,7 @@ let
 
   version = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version;
 
-  # The build's identifier (D204, tools/build-id.rs): the sandbox has no
+  # The build's identifier (tools/build-id.rs): the sandbox has no
   # `.git`, so the flake names the commit, as `git rev-parse --short=12`
   # would. A tree with changes has no commit to name; the hash of its source
   # stands in, so two different edits are two builds.
@@ -78,10 +78,10 @@ let
     nativeBuildInputs = [ pkgs.pkg-config pkgs.rustPlatform.bindgenHook ];
     buildInputs = lib.optionals isLinux gpuiLibs ++ audioLibs;
     # `live` and `xtask` are development tools. One package per invocation:
-    # cargo unifies the features of every package of one (D259), and the
+    # cargo unifies the features of every package of one, and the
     # window would get the daemon's HTTP client and TLS.
     cargoExtraArgs = "--locked -p molf";
-    # The tests need a display and a bus (TS3); the plan's test command runs
+    # The tests need a display and a bus; the dev shell's test command runs
     # them, not the package.
     doCheck = false;
     env = {
@@ -93,15 +93,14 @@ let
 
   serverArgs = commonArgs // {
     pname = "molf-server";
-    # The holder goes with the daemon: static like it, and found beside it
-    # (holders.md, step 7).
+    # The holder goes with the daemon: static like it, and found beside it.
     cargoExtraArgs = "--locked -p molf-server -p molf-hold";
   } // lib.optionalAttrs isLinux (let
     target = "${pkgs.stdenv.hostPlatform.parsed.cpu.name}-unknown-linux-musl";
     underscored = builtins.replaceStrings [ "-" ] [ "_" ] target;
   in {
-    # Static, musl, baseline CPU — the same file that would go to a server
-    # (spec/remote.md, D202). The C of `ring` is compiled and the whole
+    # Static, musl, baseline CPU — the same file that would go to a server.
+    # The C of `ring` is compiled and the whole
     # linked by the wrappers the dev shell uses (`.cargo/config.toml`), so no
     # nixpkgs cross stdenv is involved.
     nativeBuildInputs = [ pkgs.zig_0_16 ];
@@ -137,7 +136,7 @@ let
     nativeBuildInputs = commonArgs.nativeBuildInputs ++ lib.optionals isLinux [ pkgs.imagemagick ];
 
     # The server lies beside the window: the window starts it from its own
-    # directory (D202). Linux: the icon is kept once, at 1024px; the sizes a
+    # directory. Linux: the icon is kept once, at 1024px; the sizes a
     # desktop looks for are derived here rather than committed eight times.
     postInstall = ''
       install -Dm755 ${molf-server}/bin/molf-server "$out/bin/molf-server"
@@ -161,7 +160,7 @@ let
     # notification ever shows (measured on the laptop, 2026-10-27). Signed
     # again with the bundle's identifier, after fixup so that nothing touches
     # the file later. sigtool does not bind Info.plist; the identifier is all
-    # the check reads. The tray's copy gets its own bundle's (D326).
+    # the check reads. The tray's copy gets its own bundle's.
     postFixup = if isLinux then ''
       patchelf --add-rpath "${lib.makeLibraryPath gpuiLibs}" "$out/bin/molf"
     '' else ''

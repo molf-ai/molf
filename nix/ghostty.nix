@@ -1,6 +1,6 @@
-# libghostty-vt for the package (D103), from the Ghostty commit pinned in
-# vendor/ghostty.toml — the same pin vendor/fetch-ghostty.sh clones for cargo
-# (D273). Ghostty ships the nix expression for its own library, zig cache
+# libghostty-vt for the package, from the Ghostty commit pinned in
+# vendor/ghostty.toml — the same pin vendor/fetch-ghostty.sh clones for cargo.
+# Ghostty ships the nix expression for its own library, zig cache
 # included (build.zig.zon.nix), so the sandbox needs no network.
 { pkgs }:
 let
@@ -20,7 +20,7 @@ let
 in
 {
   inherit native;
-  # For the static server (spec/remote.md, D202): Ghostty's own expression
+  # For the static server: Ghostty's own expression
   # with Zig's target.
   musl = native.overrideAttrs (old: {
     zigBuildFlags = old.zigBuildFlags ++ [ "-Dtarget=${pkgs.stdenv.hostPlatform.parsed.cpu.name}-linux-musl" ];

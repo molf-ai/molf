@@ -1,5 +1,5 @@
 //! One session: a lasting identity, the metadata the list shows, and — while
-//! there is one — a pty with its engine (DM6).
+//! there is one — a pty with its engine.
 
 //!
 //! The entry owns what it knows: nobody outside locks its metadata or sets
@@ -49,27 +49,27 @@ pub struct Meta {
     pub cols: u16,
     pub rows: u16,
     pub agent: AgentTrack,
-    /// What a program here asked the person to see (OSC 9, 777, D300),
+    /// What a program here asked the person to see (OSC 9, 777),
     /// until a look; when the last one was said, for the rate; and whether
     /// a newer one waits for the end of that second.
     pub notice: Option<molf_proto::ProgramNotice>,
     pub notice_at: Option<std::time::Instant>,
     pub notice_held: bool,
-    /// What a program here is told its colours are when it asks (T11): the
+    /// What a program here is told its colours are when it asks: the
     /// theme of `Entry::theme_of`. Kept so that a restart of the process
     /// starts in it; not written down.
     pub theme: Option<molf_proto::Theme>,
 }
 
 impl Meta {
-    /// The ladder (S4): person > agent > folder. The folder is the
+    /// The ladder: person > agent > folder. The folder is the
     /// live one: it follows `cd`.
     pub fn name(&self) -> String {
         self.user_name.clone().or_else(|| self.agent_name.clone()).unwrap_or_else(|| folder_name(self.cwd.cwd()))
     }
 
     /// The name the session's agent gave the conversation, taken onto the
-    /// ladder (S4, D106): the label of its own report when it gives one — any
+    /// ladder: the label of its own report when it gives one — any
     /// program that speaks the protocol — else what it put into the terminal
     /// title, for the programs known to put the name there. Returns whether
     /// the name changed. Called for every title and report, and an agent
@@ -142,7 +142,7 @@ struct Live {
 pub struct Entry {
     pub id: SessionId,
     /// When the session was made, in nanoseconds of the clock: the list's
-    /// order (S3), kept by the holder across daemons, which need not agree
+    /// order, kept by the holder across daemons, which need not agree
     /// on anything else.
     pub order: u64,
     /// A note to the holder is due within the second (`hub::holders`).
@@ -161,8 +161,8 @@ pub struct Entry {
     dirty: AtomicBool,
     /// Output since the daemon last looked at the foreground process.
     activity: AtomicBool,
-    /// Output since the compressor last looked: the history may have grown
-    /// (DM11). Whether it did, the engine's activity token says.
+    /// Output since the compressor last looked: the history may have grown.
+    /// Whether it did, the engine's activity token says.
     history_touched: AtomicBool,
     /// The history was read back — scrolled, searched, copied, reflowed —
     /// since the compressor last looked. The token does not always say so:
@@ -172,7 +172,7 @@ pub struct Entry {
     /// copy the program makes goes to that client's machine (OSC 52), not
     /// to whichever window happens to hold this machine's seat.
     last_typist: AtomicU64,
-    /// The client whose theme answers a program here (T11): who typed last,
+    /// The client whose theme answers a program here: who typed last,
     /// or started the session; 0 for nobody. Not `last_typist`, which a
     /// session's creator is not until it types.
     theme_of: AtomicU64,
@@ -186,8 +186,8 @@ pub struct Entry {
     render: Mutex<Option<Instant>>,
     published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
-    /// The session's pictures as PNG, for clients not on this machine
-    /// (D363): kept while the published screen has the picture.
+    /// The session's pictures as PNG, for clients not on this machine:
+    /// kept while the published screen has the picture.
     encoded: Arc<Encoded>,
     /// What tells the restore writer this session changed (`restore.rs`);
     /// `None` while sessions are not kept on disk. A lock on the output
@@ -324,7 +324,7 @@ impl Entry {
         self.theme_of.load(Ordering::Acquire)
     }
 
-    /// `client`'s theme answers a program here from now on (T11). Returns
+    /// `client`'s theme answers a program here from now on. Returns
     /// whether the colours changed: then a frame may read otherwise — what
     /// of the palette is the program's own is told apart from the theme by
     /// value (`ghostty-vt`) — and the caller raises the pump.
@@ -345,8 +345,8 @@ impl Entry {
         true
     }
 
-    /// How many bytes of pictures the session keeps per screen from now on
-    /// (D363); zero drops them and answers no program that asks. The
+    /// How many bytes of pictures the session keeps per screen from now on;
+    /// zero drops them and answers no program that asks. The
     /// picture may have lost its pictures: the caller raises the pump.
     pub fn set_image_storage(&self, bytes: u64) {
         if let Some(live) = self.live() {
@@ -355,7 +355,7 @@ impl Entry {
         self.invalidate();
     }
 
-    // ------------------------------------------------------- pictures (D363)
+    // ------------------------------------------------------- pictures
 
     /// The engine whose pictures are asked for. A session without one —
     /// its program could not be started — has no picture to call gone:
@@ -437,7 +437,7 @@ impl Entry {
         let incarnation = self.incarnation.fetch_add(1, Ordering::AcqRel) + 1;
         meta.lifecycle = Lifecycle::Running;
         // The new shell may have no integration at all: its folder is
-        // polled again until it speaks for itself (T14).
+        // polled again until it speaks for itself.
         meta.cwd.restart(cwd);
         meta.agent.reset();
         // What the old program asked to see is not the new one's.
@@ -519,7 +519,7 @@ impl Entry {
         Size::new(meta.cols, meta.rows)
     }
 
-    /// The interactive client's geometry (DM8), its cell with it (D363).
+    /// The interactive client's geometry, its cell with it.
     pub fn resize(&self, size: Size) {
         let Size { cols, rows, cell } = size;
         if let Some(live) = self.live() {
@@ -545,15 +545,15 @@ impl Entry {
     }
 
     /// The program set the terminal's title. Returns whether the session's
-    /// name changed with it: the title itself is never a name (S4), only
-    /// the name the current agent put into it is (D106).
+    /// name changed with it: the title itself is never a name, only
+    /// the name the current agent put into it is.
     pub fn set_title(&self, title: String, names_from_agent: bool) -> bool {
         let mut meta = self.meta.lock().unwrap();
         meta.title = title;
         meta.name_from_agent(names_from_agent)
     }
 
-    /// The person looked (S10): the agent's state is seen, and a program's
+    /// The person looked: the agent's state is seen, and a program's
     /// notice, having been seen, is gone. Returns whether anything changed.
     pub fn mark_seen(&self) -> bool {
         let mut meta = self.meta.lock().unwrap();
@@ -590,7 +590,7 @@ impl Entry {
         meta.notice_at = Some(now);
     }
 
-    // ------------------------------------------------------- the folder (T14)
+    // ------------------------------------------------------- the folder
 
     /// The shell said where it is (OSC 7). Returns the number of this
     /// report, for `cwd_settled` once it has stayed put. Two calls and two
@@ -637,7 +637,7 @@ impl Entry {
         meta.cwd.proc_read(read)
     }
 
-    // ------------------------------------------------------- the agent (S7)
+    // ------------------------------------------------------- the agent
 
     /// Whether `report` should say which process sends it: the caller looks
     /// the foreground process up only then. Apart from `agent_reported`

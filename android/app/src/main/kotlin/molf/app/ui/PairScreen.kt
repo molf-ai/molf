@@ -152,7 +152,7 @@ private fun Corners() {
 }
 
 /// CameraX preview with a ZXing analyser on the frames; the first link
-/// decoded is handed on once (MB4). Without the permission, a button asks
+/// decoded is handed on once. Without the permission, a button asks
 /// for it.
 @Composable
 private fun Scanner(onLink: (String) -> Unit) {

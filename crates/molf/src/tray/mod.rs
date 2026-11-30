@@ -1,12 +1,11 @@
-//! `molf --tray`: the icon that says sessions run (TR1–TR5): while there
-//! are, there is a daemon, and what works in the background is seen
-//! (DM13–DM20, D307).
+//! `molf --tray`: the icon that says sessions run: while there
+//! are, there is a daemon, and what works in the background is seen.
 //!
 //! The daemon starts this process and it leaves the moment the daemon's socket
 //! closes, so there is no "stopped" state to draw: no daemon, no icon. The
 //! daemon tells it to leave while staying — `tray: false` — by closing its
-//! standard input, the end a worker hears of its master (D320). It
-//! connects as a watcher and never starts a daemon (TR3). What the platform
+//! standard input, the end a worker hears of its master. It
+//! connects as a watcher and never starts a daemon. What the platform
 //! draws is in `linux.rs`, `macos.rs` and `windows.rs`; everything a person
 //! can do from the menu is here.
 
@@ -36,9 +35,9 @@ use molf_proto::{Call, CallResult, ClientHello, DESKTOP_VARS, Encoding, Role, Se
 pub struct Summary {
     pub sessions: usize,
     pub waiting: usize,
-    /// Something wants a look (TR5): the same marks that draw a strong dot
+    /// Something wants a look: the same marks that draw a strong dot
     /// in the list — waiting, a program asking, a turn nobody has seen end —
-    /// in the colour the list gives the most pressing of them (D342).
+    /// in the colour the list gives the most pressing of them.
     pub dot: Option<Dot>,
 }
 
@@ -104,14 +103,14 @@ pub struct Actions {
 
 impl Actions {
     /// Starts `molf`: a window process that is already there gets the request
-    /// and opens one more window (A4); none — this one restores the layout.
+    /// and opens one more window; none — this one restores the layout.
     pub fn open_window(&self) {
         start_window(&self.client, self.dirs.clone(), &[]);
     }
 
-    /// Shut down daemon (DM4, D302, D336): with nothing but shells at their
-    /// prompts, at once — asked of the daemon's master, as every stop is
-    /// (D319); with a program running, the question is a window's — the
+    /// Shut down daemon: with nothing but shells at their
+    /// prompts, at once — asked of the daemon's master, as every stop is;
+    /// with a program running, the question is a window's — the
     /// tray has no dialog of its own — so `molf --stop-all` asks it in one.
     /// The icon goes when the socket closes, like after any other end.
     pub fn shut_down_daemon(&self) {
@@ -129,7 +128,7 @@ impl Actions {
     }
 }
 
-/// The window, on the desktop the daemon's sessions start on (D321), not
+/// The window, on the desktop the daemon's sessions start on, not
 /// the tray's own: the tray has the environment the daemon was started
 /// with, and a daemon started over ssh or from a TTY knows no display —
 /// `molf` there would only say so. On Linux alone: macOS and Windows put a
@@ -138,7 +137,7 @@ impl Actions {
 /// When even the daemon knows of no display, a window would only say so in
 /// the daemon's log and the click would do nothing anyone sees: the tray
 /// says it instead, as a notification — the notification server is on the
-/// desktop the click came from (D323).
+/// desktop the click came from.
 fn start_window(client: &Client, dirs: Dirs, extra: &'static [&'static str]) {
     if !cfg!(target_os = "linux") {
         spawn_window(&dirs, extra, None);
@@ -164,7 +163,7 @@ fn start_window(client: &Client, dirs: Dirs, extra: &'static [&'static str]) {
 }
 
 /// Whether a window started with `desktop` applied would have a display:
-/// GPUI's own test (D317) on the environment it would get — the desktop's
+/// GPUI's own test on the environment it would get — the desktop's
 /// when there is one, else the tray's (`own`).
 fn draws(desktop: Option<&[(String, String)]>, own: impl Fn(&str) -> Option<String>) -> bool {
     let set = |name: &str| match desktop {
@@ -186,7 +185,7 @@ fn tell(summary: &str, body: &str) {
 /// `desktop` applied: the variables it names set, the others of the list
 /// taken out, so that none of the tray's stale ones mixes in; `None` leaves
 /// the tray's own. The agent is the exception: a desktop from the service
-/// manager says nothing of it (D321), and taking the tray's out would leave
+/// manager says nothing of it, and taking the tray's out would leave
 /// the window — its own `ssh` to other hosts, and the desk's agent it tells
 /// the daemon of — with none.
 fn spawn_window(dirs: &Dirs, extra: &[&str], desktop: Option<Vec<(String, String)>>) {
@@ -239,7 +238,7 @@ fn spawn_window(dirs: &Dirs, extra: &[&str], desktop: Option<Vec<(String, String
 }
 
 /// The `molf` a window runs as. On macOS the tray is a copy in a bundle of
-/// its own (D326); a window started from it would be that bundle — no Dock
+/// its own; a window started from it would be that bundle — no Dock
 /// icon and no menu bar (`LSUIElement`), not the app the Dock knows, and
 /// not the identifier notifications are allowed for — so it is the app's
 /// `molf`. Anywhere else, the tray's own executable.
@@ -250,7 +249,7 @@ fn window_exe(exe: std::path::PathBuf) -> std::path::PathBuf {
 
 /// The tray's own list: the answer to `Subscribe`, then every change.
 /// Replies and updates come down one channel so that the answer is never
-/// taken in over a newer update (D93).
+/// taken in over a newer update.
 enum Message {
     Snapshot(Vec<SessionInfo>),
     Update(Update),
@@ -270,7 +269,7 @@ pub fn run(dirs: Dirs) -> i32 {
         };
     let (sender, messages) = channel();
     let events = sender.clone();
-    // Its input closing is the daemon saying "leave" (D320), the same end
+    // Its input closing is the daemon saying "leave", the same end
     // as the socket's: one way out on every system.
     let told = sender.clone();
     molf_platform::process::on_input_closed(move || {
@@ -366,7 +365,7 @@ fn run_platform(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
     windows::run(actions, messages)
 }
 
-/// The attention dot (TR5) at pixel centre `x`, `y` of a square icon of
+/// The attention dot at pixel centre `x`, `y` of a square icon of
 /// `size`: in its colour, ringed in white so it reads on a dark bar and a
 /// light one alike; `None` outside it.
 #[cfg(any(target_os = "linux", windows))]
@@ -426,7 +425,7 @@ mod tests {
         ];
         assert_eq!(Summary::of(&quiet), Summary { sessions: 3, waiting: 0, dot: None });
 
-        // A turn nobody has seen end is green — only that (D342).
+        // A turn nobody has seen end is green — only that.
         let unseen = [session(1, Some((AgentState::Done, false)))];
         assert_eq!(Summary::of(&unseen), Summary { sessions: 1, waiting: 0, dot: Some(Dot::Done) });
 
@@ -449,7 +448,7 @@ mod tests {
         }
     }
 
-    /// D323: the window is started only where it would have a display —
+    /// The window is started only where it would have a display —
     /// the daemon's desktop when it names one, else the tray's own.
     #[test]
     fn a_window_is_started_only_where_it_would_have_a_display() {

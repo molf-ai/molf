@@ -1,5 +1,5 @@
 //! Everything the window tells a person beside a terminal's own content,
-//! drawn from one list (D342, `molf_core::activity`): the button in the
+//! drawn from one list (`molf_core::activity`): the button in the
 //! top bar and its list (`view`), the toasts that pop out of it (`toast`),
 //! the same entry beside a setting, on a host's page, in the window's empty
 //! area — each by one row component in three sizes (`row`). What an entry
@@ -62,8 +62,8 @@ impl Shell {
     }
 
     /// A call to `host` was refused: said with the host's name when the
-    /// window has several (D258), and logged with the daemon's own words —
-    /// "That did not work." alone says neither what nor where (D217).
+    /// window has several, and logged with the daemon's own words —
+    /// "That did not work." alone says neither what nor where.
     pub fn fail(&mut self, host: HostId, error: &CallError, cx: &mut Context<Self>) {
         let name = self.far_name(host);
         tracing::warn!(host, name = name.as_deref().unwrap_or("here"), "refused: {error}");
@@ -235,7 +235,7 @@ pub fn closable(entry: &Entry) -> bool {
     entry.life == Life::UntilDismissed
 }
 
-/// The window's layout file in trouble (W12): what only the person can
+/// The window's layout file in trouble: what only the person can
 /// settle, said while it is so — or, for a file set aside at the start,
 /// until they have read it.
 pub fn layout_entry(text: String, once: bool) -> Entry {

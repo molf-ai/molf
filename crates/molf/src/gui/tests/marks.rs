@@ -1,4 +1,4 @@
-//! Marks on rows of history (D330): the caption goes where the daemon
+//! Marks on rows of history: the caption goes where the daemon
 //! says the row is, and moves with it as the picture scrolls.
 
 use molf_proto::{Mark, MarkKind, ScreenDelta, Scrollbar};

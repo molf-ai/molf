@@ -1,4 +1,4 @@
-//! The pieces every page of the settings window is made of (C13): a card of
+//! The pieces every page of the settings window is made of: a card of
 //! rows, a row with its label, description and control, a caption over a
 //! card, a note under it, a segmented choice, a select, a stepper.
 //!
@@ -108,7 +108,7 @@ pub fn note(colors: Colors, text: impl Into<SharedString>) -> gpui_kit::Div {
 }
 
 /// A page's own answer to the person's check — the microphone's test, a
-/// dictation tried — drawn as an Activity entry inline is (D342): the
+/// dictation tried — drawn as an Activity entry inline is: the
 /// kind's mark and colour, what is so, more under it, and what can be done.
 pub fn status_line(
     colors: Colors,
@@ -208,7 +208,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
             let on = value == current;
             let pick = pick.clone();
             // A radio button to whoever reads the window from outside: its
-            // words, and which one is picked (TS7).
+            // words, and which one is picked.
             div()
                 .id(ElementId::NamedInteger(id.into(), index as u64))
                 .role(gpui_kit::Role::RadioButton)

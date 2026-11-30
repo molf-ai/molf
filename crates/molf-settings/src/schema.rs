@@ -1,7 +1,7 @@
-//! The schemas that make a person's editor explain the file back to them (S6).
+//! The schemas that make a person's editor explain the file back to them.
 //!
 //! Generated from the same types that parse the files, so the two cannot
-//! drift, and carrying the same defaults the binary ships (S2). Written next
+//! drift, and carrying the same defaults the binary ships. Written next
 //! to the config, where the `$schema` line of each file points.
 
 use std::{fs, io, path::Path};

@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Bumped when a field changes meaning. A record of another version is not
-/// read (D209: no compatibility before the first release).
+/// read: there is no compatibility before the first release.
 pub const RECORD_VERSION: u32 = 1;
 
 /// A session as it is brought back: the same id (`windows.json` names
-/// sessions by it, W12), name and place in the list, its folder and size.
+/// sessions by it), name and place in the list, its folder and size.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     pub version: u32,
@@ -18,7 +18,7 @@ pub struct Record {
     /// prints.
     pub id: u64,
     /// The name the person gave, if they gave one; the rest of the naming
-    /// ladder (S4) is worked out again.
+    /// ladder is worked out again.
     pub name: Option<String>,
     /// Its place in the session list.
     pub order: u64,
@@ -30,8 +30,8 @@ pub struct Record {
     pub rows: u16,
     /// When this was written, in seconds since the epoch.
     pub written: i64,
-    /// Empty until agent-resume.md fills it: here so that step does not
-    /// change the format.
+    /// Empty until agents are resumed after a restart: here so that step
+    /// does not change the format.
     pub agent: AgentSlot,
 }
 

@@ -1,4 +1,4 @@
-//! The window's other hosts (D201, D221): which of them it has a link
+//! The window's other hosts: which of them it has a link
 //! to, against what `hosts` in `settings.json` says, and the changes the
 //! window makes to that list itself — a host tried from "Add a
 //! host" and adopted, one reached another way, one removed.
@@ -37,7 +37,7 @@ pub enum Event {
     Try(String),
     /// The host tried answered: into `hosts` — in the place of
     /// `replacing`, when it is a new way to reach that one — and, with a
-    /// `name`, so called in its own `daemon.json` (D218).
+    /// `name`, so called in its own `daemon.json`.
     Adopt { host: HostId, replacing: Option<HostId>, name: Option<String> },
     /// The person gave up on a host being tried.
     GiveUp(HostId),
@@ -51,7 +51,7 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     /// A link to `destination`, numbered `host`; with `trial`, tried before it
-    /// is written down (D221).
+    /// is written down.
     Add { host: HostId, destination: String, trial: bool },
     /// The link and everything of the host go.
     Drop(HostId),

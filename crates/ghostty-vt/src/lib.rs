@@ -1,15 +1,14 @@
 //! libghostty-vt behind hand-written declarations.
 //!
-//! Carried over from research/terminal-engine (hand-written on purpose: the
+//! First written for a terminal-engine benchmark (hand-written on purpose: the
 //! count of functions a host touches was part of that measurement) and extended
 //! with what a workspace needs beyond a benchmark: the callbacks the engine
-//! fires for a title, a working directory, a bell and a desktop notification,
-//! a write to the clipboard, the write-back channel for VT queries, and the
-//! semantic-prompt flag; the
-//! encoders for keys, the mouse, a paste and focus (`input`); reading the
-//! grid by address — a range of text, a search, the hyperlinks of the
-//! viewport (`grid`); and the pictures of the kitty graphics protocol, with
-//! the PNG decoder the engine asks its host for (`kitty`).
+//! fires for a title, a working directory, a bell and a desktop notification, a
+//! write to the clipboard, the write-back channel for VT queries, and the
+//! semantic-prompt flag; the encoders for keys, the mouse, a paste and focus
+//! (`input`); reading the grid by address — a range of text, a search, the
+//! hyperlinks of the viewport (`grid`); and the pictures of the kitty graphics
+//! protocol, with the PNG decoder the engine asks its host for (`kitty`).
 //!
 //! Nothing of the engine's leaves this crate: every type in the public
 //! interface is declared here, and every C struct mirrored here is checked
@@ -152,7 +151,7 @@ unsafe extern "C" {
 
 /// The size of a cell in device pixels: what a program is told when it asks
 /// (XTWINOPS, the pty's `ws_xpixel`), and what the engine sizes a picture
-/// by — how many cells it covers, how far the cursor moves past it (D363).
+/// by — how many cells it covers, how far the cursor moves past it.
 /// The daemon draws nothing and knows no font: the number is the window's,
 /// and comes with its size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -393,7 +392,7 @@ impl Term {
     }
 
     /// The colours the program is told it has when it asks (OSC 10/11) —
-    /// one watcher's theme, while every watcher draws in its own (T11).
+    /// one watcher's theme, while every watcher draws in its own.
     /// Its own OSC 10/11 overrides stay its own.
     pub fn set_default_colors(&mut self, fg: Rgb, bg: Rgb) {
         // A wrong option number or layout is caught here in tests; in a
@@ -405,7 +404,7 @@ impl Term {
     }
 
     /// The sixteen ANSI colours the program is told of when it asks (OSC 4),
-    /// as `set_default_colors` (T12). The engine takes a
+    /// as `set_default_colors`. The engine takes a
     /// whole 256-entry palette or nothing, so the other 240 — the colour cube
     /// and the grey ramp, which no theme restyles — are read back from its
     /// own default and sent along. Colours a program set with OSC 4 stay its
@@ -436,7 +435,7 @@ impl Term {
     }
 
     /// True while the program has any mouse tracking mode on — the moment the
-    /// mouse stops belonging to the window (T5).
+    /// mouse stops belonging to the window.
     pub fn mouse_reporting(&self) -> bool {
         let mut out = false;
         let rc = unsafe { ghostty_terminal_get(self.raw, DATA_MOUSE_TRACKING, &mut out as *mut bool as *mut c_void) };
@@ -522,7 +521,7 @@ impl Term {
     /// page, the physical memory handed back to the kernel. The engine keeps
     /// no timer of its own; whoever holds the terminal calls this when it has
     /// been idle. Reading a compressed page — scrolling to it, a search, a
-    /// resize — brings it back transparently (DM11).
+    /// resize — brings it back transparently.
     pub fn compress_step(&mut self) -> Compression {
         let mut result = COMPRESSION_UNSUPPORTED;
         let rc = unsafe { ghostty_terminal_compress(self.raw, COMPRESS_INCREMENTAL, &mut result) };
@@ -838,13 +837,13 @@ pub struct Span {
     pub bg: Option<Colour>,
     /// Bits of [`attrs`].
     pub attrs: u8,
-    /// The address of the OSC 8 hyperlink the run belongs to (T9).
+    /// The address of the OSC 8 hyperlink the run belongs to.
     pub link: Option<String>,
     pub cells: Cells,
 }
 
 /// A colour of a [`Span`], as the program asked for it rather than as some
-/// theme makes it look (T11): every client resolves it with its own.
+/// theme makes it look: every client resolves it with its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Colour {
     /// One of the sixteen ANSI colours, `0..16`, while the program has left
@@ -897,10 +896,10 @@ pub struct Frame {
     /// `None` when the program hid it or it is scrolled out of view.
     pub cursor: Option<(u16, u16)>,
     /// What the program chose with DECSCUSR, or the engine's default: a
-    /// block that does not blink (T13).
+    /// block that does not blink.
     pub cursor_shape: CursorShape,
     pub cursor_blink: bool,
-    /// The program has a mouse mode on: the wheel and clicks are its (T5).
+    /// The program has a mouse mode on: the wheel and clicks are its.
     /// Read with the cells, so a window never holds a picture and a mode
     /// from different moments.
     pub mouse: bool,
@@ -1111,7 +1110,7 @@ impl Renderer {
 /// Attribute bits and final colours of a styled cell. The engine leaves
 /// inverse to the renderer; it is resolved here so
 /// that no client has to know the rule: swapped, with the default colours
-/// named rather than resolved, since each client has its own (T11).
+/// named rather than resolved, since each client has its own.
 fn apply_style(style: &Style, mut fg: Option<Colour>, mut bg: Option<Colour>) -> (u8, Option<Colour>, Option<Colour>) {
     let mut attrs = 0u8;
     for (on, bit) in [

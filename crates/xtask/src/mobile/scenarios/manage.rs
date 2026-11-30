@@ -3,7 +3,7 @@ use std::{path::Path, time::Duration};
 use super::pair_fresh;
 use crate::mobile::{daemon::Daemon, emulator::Emulator};
 
-/// MB-4: a session started on the phone shows up in the window; rename
+/// A session started on the phone shows up in the window; rename
 /// and reset name from the actions sheet; Stop asks when an agent
 /// lives in the session — the stand-in `claude` of the live tests — and
 /// goes without a question otherwise.
@@ -50,7 +50,7 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     desk.wait_for_sessions("the automatic name", |list| list[0].user_name.is_none())?;
     emulator.wait_for_text(&name)?;
 
-    // A program running in the session, here an agent: Stop asks (D302),
+    // A program running in the session, here an agent: Stop asks,
     // Cancel keeps, Stop ends.
     let session = desk.sessions()?.remove(0);
     desk.type_line(&session, "claude")?;
@@ -82,12 +82,12 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
 
     // Two shells with names of their own — two rows called after the same
     // home folder are one row to a finder — and the first is held and
-    // carried below the second: it lands last (S3, D149).
+    // carried below the second: it lands last.
     let first = desk.spawn(&daemon.folder(), Some("alpha"))?;
     let second = desk.spawn(&daemon.folder(), Some("beta"))?;
     emulator.wait_for_text("beta")?;
     emulator.drag_row("alpha", "beta", &out.join("session-held.png"))?;
-    // The daemon lists in creation order (D233); where the row stands is
+    // The daemon lists in creation order; where the row stands is
     // the phone's, read off its screen. Its own order outlives the
     // gesture's frame, so the place is read once the list settles.
     std::thread::sleep(Duration::from_secs(1));

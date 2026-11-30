@@ -9,7 +9,7 @@ use crate::{Axis, GroupId, Invalid, Origin, Rect, SessionId, Side, SplitId, TabI
 /// What a tab shows: a terminal session, or the session list of its window.
 /// The list is a tab like any other so that it goes wherever a tab goes — an
 /// edge, a split, a window of its own — and terminals go beside it and into
-/// its group. A side panel outside the tree could do none of that (D84).
+/// its group. A side panel outside the tree could do none of that.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Content {
@@ -330,7 +330,7 @@ impl Node {
         s.children.iter_mut().any(|c| c.node.remove_group(target))
     }
 
-    /// The shape W2 asks for: no split with fewer than two children, no split
+    /// The shape the layout's invariants ask for: no split with fewer than two children, no split
     /// inside a split of the same axis, shares that sum to 1. Flattening a
     /// same-axis child multiplies its shares by its own, so nothing on screen
     /// moves: an N-ary tree splits in three without the crooked thirds of a

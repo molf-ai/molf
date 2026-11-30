@@ -14,7 +14,7 @@ pub(crate) fn hosts(emulator: &Emulator, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// MB-2: a real daemon, pairing by the link (the QR's contents by `adb`),
+/// A real daemon, pairing by the link (the QR's contents by `adb`),
 /// the list as the window sees it, a second link of the same daemon, a
 /// `cd` that renames a row, and a daemon restarted under the phone.
 pub(crate) fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
@@ -51,7 +51,7 @@ pub(crate) fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
 
     // The daemon stopped and started again: the phone is back on its own,
     // with the new run's list — a stop ends the sessions with their holders
-    // (DM13; a crash or a restart would keep them), so the rows it showed
+    // (a crash or a restart would keep them), so the rows it showed
     // while the line was down go.
     daemon.stop()?;
     let daemon = Daemon::start_again(daemon)?;
@@ -62,11 +62,11 @@ pub(crate) fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.wait_for_text("alpha")?;
     emulator.screenshot(&out.join("sessions-restored.png"))?;
 
-    // A second host (D149): pairing it makes it current; the bar's
+    // A second host: pairing it makes it current; the bar's
     // name drops the list of hosts, a pick there switches back, and
     // the app started anew opens on the one picked last.
     // Called "second" in its own daemon.json: the name a host gives
-    // itself is the one shown (D218), and two on one machine would
+    // itself is the one shown, and two on one machine would
     // otherwise both be its host's.
     let second = Daemon::start_named(workspace, out, "second")?;
     let other = second.connect()?;

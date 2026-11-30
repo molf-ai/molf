@@ -1,10 +1,10 @@
-//! Compressing the history nobody reads (DM11).
+//! Compressing the history nobody reads.
 //!
 //! The engine can compress its cold scrollback pages — LZ4 per page, the
 //! physical memory handed back to the kernel — but keeps no timer of its own:
 //! the one who holds the terminal says when. A full history of 10 000 lines
 //! at 120 columns goes from 10.4 MiB to 1.9 MiB in 27 steps of at most
-//! 130 µs (research/perf). Without this every session paid the full 10 MiB
+//! 130 µs. Without this every session paid the full 10 MiB
 //! for as long as it lived.
 //!
 //! The wait is Ghostty's own (its renderer thread, `src/renderer/Thread.zig`):

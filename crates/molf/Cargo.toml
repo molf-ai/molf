@@ -22,10 +22,10 @@ molf-settings.workspace = true
 molf-keymap.workspace = true
 molf-voice = { workspace = true, features = ["microphone"] }
 tracing.workspace = true
-# Locks without poisoning (D259): a panic under one of the window's locks
+# Locks without poisoning: a panic under one of the window's locks
 # must not turn every later lock into a panic too.
 parking_lot.workspace = true
-# Localisation as decided in D11/D12 (archive): catalogues inside the binary,
+# Localisation: catalogues inside the binary,
 # keys checked at compile time, nothing read from disk.
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "0.10"
@@ -41,8 +41,8 @@ fluent-langneg = "0.13"
 fluent-bundle = "0.16"
 intl-memoizer = "0.5"
 
-# The tray icon's PNG, decoded once into the pixmap the host wants (TR1);
-# and a terminal's pictures from a daemon on another machine (T16, D363).
+# The tray icon's PNG, decoded once into the pixmap the host wants;
+# and a terminal's pictures from a daemon on another machine.
 png = "0.18"
 # The buffer type GPUI's `RenderImage` is made of — the version GPUI itself
 # builds with, and none of its codecs.
@@ -50,19 +50,19 @@ image = { version = "0.25", default-features = false }
 # The paired phones' dates in the host's own time zone; GPUI builds it
 # with the clock already.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# The pairing code for the phone (MB4): the window draws its modules, the
+# The pairing code for the phone: the window draws its modules, the
 # terminal prints them as half blocks.
 qrcode = { version = "0.14", default-features = false }
 
-# The tray as a StatusNotifierItem (TR1, D104): D-Bus through the zbus GPUI
+# The tray as a StatusNotifierItem: D-Bus through the zbus GPUI
 # already brings, driven by async-io rather than a tokio runtime of its own.
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
-# Agent notifications with an icon, replaced and taken back per session (S11):
+# Agent notifications with an icon, replaced and taken back per session:
 # GPUI's own carry neither.
 zbus.workspace = true
 
-# The tray as an NSStatusItem (TR1, TR7): AppKit through the objc2 crates
+# The tray as an NSStatusItem: AppKit through the objc2 crates
 # GPUI already brings, with the main queue for the thread that follows the
 # list.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -79,7 +79,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
 ] }
-# Whether macOS lets molf notify, for "Send test" (D301): GPUI posts the
+# Whether macOS lets molf notify, for "Send test": GPUI posts the
 # notifications but does not say when they are turned off.
 objc2-user-notifications = { version = "0.3", default-features = false, features = [
     "std", "block2", "UNUserNotificationCenter", "UNNotificationSettings",
@@ -89,7 +89,7 @@ block2 = "0.6"
 # Windows: the console a command role speaks to (`main.rs`), the tray in the
 # notification area (`tray/windows.rs`).
 [target.'cfg(windows)'.dependencies]
-# The HWND of a GPUI window, for which window is under the pointer (D281);
+# The HWND of a GPUI window, for which window is under the pointer;
 # the version GPUI itself uses.
 raw-window-handle = "0.6"
 windows-sys = { workspace = true, features = [

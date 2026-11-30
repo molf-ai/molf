@@ -1,8 +1,7 @@
-//! The daemon on the network (spec/mobile.md, MB4, MB5, MB6, MB11; D122,
-//! D126): pairing with its limits, who gets in and who is thrown out, the
-//! listeners on named interfaces, the phone's list of calls, and the size
-//! that follows whoever typed last (MB3). The phone here is `molf-client`
-//! over TLS with a generated identity — what the phone's core does.
+//! The daemon on the network: pairing with its limits, who gets in and who
+//! is thrown out, the listeners on named interfaces, the phone's list of
+//! calls, and the size that follows whoever typed last. The phone here is
+//! `molf-client` over TLS with a generated identity — what the phone's core does.
 
 mod common;
 
@@ -222,7 +221,7 @@ fn the_right_secret_pairs_and_the_device_then_logs_in_on_its_own() {
 
 /// The phone forgot this host and the host still remembers the
 /// phone: its certificate is let in as paired, and `Pair` with the code on
-/// screen pairs it again — the code is the proof (D130). A wrong code closes
+/// screen pairs it again — the code is the proof. A wrong code closes
 /// the window, and the known phone's connection goes on.
 #[test]
 fn a_phone_the_daemon_remembers_pairs_again_after_forgetting_it() {
@@ -433,7 +432,7 @@ fn strangers_and_revoked_phones_fail_the_handshake_and_a_revoke_ends_a_live_conn
     let desk = connect(&daemon);
     let fingerprint = daemon_fingerprint(&daemon);
 
-    // Refused by the daemon, and told apart from a line that broke (D250).
+    // Refused by the daemon, and told apart from a line that broke.
     let stranger = connect_phone(addr, &phone(), fingerprint).err().expect("a stranger got in with no window open");
     assert!(matches!(stranger, ProtocolError::NotLetIn(_)), "{stranger}");
 
@@ -606,7 +605,7 @@ fn with_the_network_on_the_daemon_outlives_its_last_window() {
         assert!(matches!(desk.call(Call::ListSessions), CallResult::Sessions { .. }));
     }
     std::thread::sleep(Duration::from_secs(3));
-    assert!(!daemon.hub.has_left(), "the daemon left although the network is on (MB11)");
+    assert!(!daemon.hub.has_left(), "the daemon left although the network is on");
     let desk = connect(&daemon);
     let (_phone, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
     assert!(matches!(result, CallResult::Ok));
@@ -623,7 +622,7 @@ fn the_phone_gets_the_extra_keys_with_its_state_and_on_every_reread_and_the_wind
     let identity = phone();
     let (live, result) = pair(&open_pairing(&desk), &identity, "Pixel");
     assert!(matches!(result, CallResult::Ok));
-    // Voice is off until daemon.json says (V8), and every subscriber is
+    // Voice is off until daemon.json says, and every subscriber is
     // told with the list, then on every change.
     let phone_state = subscribe(&live);
     let desk_state = subscribe(&desk);
@@ -651,8 +650,8 @@ fn the_phone_gets_the_extra_keys_with_its_state_and_on_every_reread_and_the_wind
     assert_eq!((change.voice, change.extra_keys), (Some(true), None), "the window got the extra keys");
 }
 
-/// MB5: the desk's calls are refused to a phone. Stopping the daemon is
-/// not a call at all — it is asked of the master, on this machine (D319).
+/// The desk's calls are refused to a phone. Stopping the daemon is
+/// not a call at all — it is asked of the master, on this machine.
 #[test]
 fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
     let daemon = start_remote();
@@ -676,7 +675,7 @@ fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
         );
     }
     assert!(!daemon.hub.has_left());
-    // And what it may do, it does: its theme is no other screen's (T11).
+    // And what it may do, it does: its theme is no other screen's.
     live.ok(Call::SetTheme(Theme { fg: 0, bg: 0, ansi: [0; 16] }));
     let session = live.spawn(daemon.dirs.state.parent().unwrap());
     assert!(daemon.hub.has_session(session.id));
@@ -694,7 +693,7 @@ fn transcribe_from_the_phone_reaches_the_daemons_service() {
     let desk = connect(&daemon);
     let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
     assert!(matches!(result, CallResult::Ok));
-    // Off until daemon.json says (V8): told, not served.
+    // Off until daemon.json says: told, not served.
     let error = live.transcribe_error(&molf_voice::wav::wrap(&[0; 3200]));
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::Disabled));
     subscribe(&live);
@@ -738,7 +737,7 @@ fn the_size_follows_whoever_typed_last() {
         let info = daemon.hub.sessions().into_iter().find(|s| s.id == session.id).unwrap();
         (info.cols, info.rows)
     };
-    // Attaching resizes as before (DM8): the phone's size holds now.
+    // Attaching resizes as before: the phone's size holds now.
     assert!(until(|| size(&daemon) == (40, 12)));
     // The window types: the pty is the window's size again.
     desk.type_line(&session, "echo back");

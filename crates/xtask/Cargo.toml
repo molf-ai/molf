@@ -4,12 +4,12 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# `cargo xtask windows-image` and `windows-live` (spec/windows.md) build and
+# `cargo xtask windows-image` and `windows-live` build and
 # drive the Windows stand: a VM of their own, QEMU from the dev shell.
-# `cargo xtask live [filter]` (TS5): builds the application and runs layer 3.
+# `cargo xtask live [filter]`: builds the application and runs layer 3.
 # Nothing else — every test sets up its own display and buses, so there is no
 # environment here to start or to clean up.
-# `cargo xtask mobile-live` (spec/mobile.md, layer 3) drives a real daemon
+# `cargo xtask mobile-live` (layer 3) drives a real daemon
 # from here — pairing, sessions, input — which is why the client crates are
 # dependencies; `live` builds without them all the same.
 [dependencies]

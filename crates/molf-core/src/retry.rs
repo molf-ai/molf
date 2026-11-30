@@ -1,4 +1,4 @@
-//! How often a host out of reach is tried again (D222, D238), for every
+//! How often a host out of reach is tried again, for every
 //! client: what the link ([`crate::link`]) keeps of a host's time away.
 
 use std::time::{Duration, SystemTime};
@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 /// handshake, and a machine out of reach is usually away for a while.
 pub const QUICK: Duration = Duration::from_secs(5);
 /// After `QUICK_TRIES` failed tries in a row, an unreachable host is
-/// tried once a minute (D222): a machine switched off for the day is not
+/// tried once a minute: a machine switched off for the day is not
 /// knocked on every few seconds, and one that only blinked is back at once.
 pub const QUICK_TRIES: u32 = 3;
 pub const SLOW: Duration = Duration::from_secs(60);
@@ -21,7 +21,7 @@ pub struct Retry<F> {
     /// Failed tries in a row since the host was last reached or the
     /// person asked for a try.
     tries: u32,
-    /// Since when the host has been out of reach (D219).
+    /// Since when the host has been out of reach.
     away_since: Option<SystemTime>,
     last_failure: Option<F>,
 }
@@ -78,7 +78,7 @@ impl<F> Retry<F> {
 mod tests {
     use super::*;
 
-    /// D222: three quick tries, then once a minute; asked for, quick again;
+    /// Three quick tries, then once a minute; asked for, quick again;
     /// reached, nothing of the time away is kept.
     #[test]
     fn three_quick_tries_then_once_a_minute() {

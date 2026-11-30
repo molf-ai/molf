@@ -1,4 +1,4 @@
-//! The one GUI seat (A4): which client is the window process, and the windows
+//! The one GUI seat: which client is the window process, and the windows
 //! other clients asked it for.
 //!
 //! Pure bookkeeping. Whether a client is still connected is asked of the
@@ -93,7 +93,7 @@ impl Seat {
         }
         self.gui = None;
         // Whether the window came up is unknown, and that is said rather than
-        // left hanging (A4).
+        // left hanging.
         self.pending
             .drain()
             .map(|(_, pending)| (pending, CallResult::Error(CallError::new(ErrorCode::Unknown))))

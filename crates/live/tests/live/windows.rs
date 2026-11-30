@@ -1,4 +1,4 @@
-//! Layer 3 on Windows (spec/windows.md, slice 3): the window on the stand's
+//! Layer 3 on Windows: the window on the stand's
 //! desktop with a daemon of its own. Run through the bridge, one test at a
 //! time: the desktop and its keyboard are one for all of them.
 
@@ -10,7 +10,7 @@ use live::{
 };
 use molf_proto::{SessionId, SessionInfo};
 
-/// The window starts its daemon (A1) out of its own reach — no console, not
+/// The window starts its daemon out of its own reach — no console, not
 /// its child in any way that matters; typing reaches the shell, and the
 /// screen reaches both the protocol and UI Automation; a key pressed in the
 /// window reaches the shell; `molf DIR` opens a window in the running
@@ -23,7 +23,7 @@ fn smoke() {
     assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
     assert!(app.dirs.socket().exists(), "the socket is in the test's runtime directory");
     // Given one, molf's own ConPTY: chosen before the daemon's environment
-    // becomes the registry's, which does not name it (WIN8, WIN10).
+    // becomes the registry's, which does not name it.
     if std::env::var_os("MOLF_CONPTY").is_some() {
         let log = app.daemon_log();
         assert!(log.contains("ConPTY: molf's own"), "not molf's ConPTY:\n{log}");
@@ -48,7 +48,7 @@ fn smoke() {
     assert_eq!(layout.windows()[0].terminals(), 1);
 
     // `molf DIR` a second time: the running process opens the window and
-    // the second start leaves (A4); the session is in that folder.
+    // the second start leaves; the session is in that folder.
     let folder = app.root().join("second");
     std::fs::create_dir_all(&folder).unwrap();
     let second = app.run_molf(&[folder.to_str().unwrap()]);
@@ -80,7 +80,7 @@ fn smoke() {
     assert!(stop.stdout.contains("The daemon has stopped."), "{}", stop.stdout);
     assert!(app.daemons().is_empty(), "no daemon after --stop returned");
     let window = app.wait_window_exit(SOON);
-    assert!(window.success(), "the window process leaves with the daemon (D105): {window:?}");
+    assert!(window.success(), "the window process leaves with the daemon: {window:?}");
     wait_until("nothing of the application on the desktop", SOON, || {
         live::win::windows::of(pid).is_empty().then_some(())
     });
@@ -90,7 +90,7 @@ fn smoke() {
     assert!(status.stdout.contains("The daemon is not running."), "{}", status.stdout);
 }
 
-/// Two `molf` at once: one daemon, one window process (D96).
+/// Two `molf` at once: one daemon, one window process.
 #[test]
 fn two_at_once() {
     let app = App::bare(Options::default());
@@ -106,7 +106,7 @@ fn two_at_once() {
     });
     assert!(left.success(), "the second window process leaves with {left:?}");
     // The master that lost the lock tries it for a moment before it leaves
-    // (`master::LOCK_WAIT`, DM2), and the window it came from is gone by
+    // (`master::LOCK_WAIT`), and the window it came from is gone by
     // then.
     wait_until("one daemon", STARTUP, || (app.daemons().len() == 1).then_some(()));
     holds("one window process", Duration::from_secs(1), || app.windows_processes() == vec![stayed]);
@@ -116,7 +116,7 @@ fn two_at_once() {
     procs::kill(stayed);
 }
 
-/// What survives what (DM5, DM13, WIN9a): a crashed window leaves the
+/// What survives what: a crashed window leaves the
 /// daemon and what runs in its sessions untouched — the daemon is in no job
 /// of the window's — and a new window puts back the layout. A crashed
 /// daemon leaves them too: each session lives in its holder, and the next
@@ -195,9 +195,9 @@ fn restore() {
     wait_until("the ping gone with its session", Duration::from_secs(15), || (!procs::alive(sleeper)).then_some(()));
 }
 
-/// The tray's process lives exactly as long as the daemon (TR2) and is a
+/// The tray's process lives exactly as long as the daemon and is a
 /// child of it; the icon is added while it lives and again after Explorer
-/// restarts; its menu opens a window and stops all sessions (TR4);
+/// restarts; its menu opens a window and stops all sessions;
 /// `"tray": false` ends it without a restart.
 #[test]
 fn tray() {
@@ -205,7 +205,7 @@ fn tray() {
     let daemons = app.daemons();
     assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
     let tray = wait_until("the tray's process", SOON, || app.trays().first().copied());
-    // The worker starts it, under the master (D308).
+    // The worker starts it, under the master.
     let workers = app.workers();
     assert_eq!(workers.len(), 1, "workers: {workers:?}");
     assert_eq!(procs::parent_of(tray), Some(workers[0]), "the daemon's worker started it");
@@ -227,7 +227,7 @@ fn tray() {
     let names: Vec<&str> = items.iter().map(|(text, _)| text.as_str()).collect();
     assert_eq!(names, ["1 session running", "Open window", "Shut down daemon"], "the menu");
     // With a window open, Open window is `molf` without a folder: the window
-    // there comes to the front (TR4, «Расхождение»), handed the right to by
+    // there comes to the front, handed the right to by
     // the `molf` the tray started.
     app.click(at(&items, "Open window"));
     wait_until("the tray's choice taken", SOON, || {
@@ -252,7 +252,7 @@ fn tray() {
 }
 
 /// Tabs, a split and a tab torn off into a window and closed again, all
-/// from the keyboard with the Windows layer's keys (windowing.md, WIN16);
+/// from the keyboard with the Windows layer's keys;
 /// `ctrl-v` pastes the clipboard into the terminal.
 #[test]
 fn layout_and_paste() {
@@ -286,7 +286,7 @@ fn layout_and_paste() {
 
 /// A tab carried out of the window by the mouse becomes a window of its own
 /// with the same process; carried back onto the first window it rejoins it
-/// and the second closes (windowing.md, acceptance 2 and 3).
+/// and the second closes.
 #[test]
 fn a_tab_dragged_out_and_back() {
     use xa11y::Key::{Ctrl, Shift};
@@ -333,7 +333,7 @@ fn a_tab_dragged_out_and_back() {
     wait_until("one window on the desktop", SOON, || (app.windows_on_screen().len() == 1).then_some(()));
 }
 
-/// A layout with AltGr and dead keys (WIN16): `@` is AltGr+Q and `ê` is
+/// A layout with AltGr and dead keys: `@` is AltGr+Q and `ê` is
 /// `^` then `e` on the German one — typed through it, with the keys a
 /// keyboard sends, the characters reach the shell.
 #[test]
@@ -357,11 +357,10 @@ fn altgr_and_dead_keys_of_another_layout() {
     app.wait_output(&format!("{mark}\u{ea}"), SOON);
 }
 
-/// Another host over the system's `ssh` (spec/remote.md RM4,
-/// spec/windows.md slice 9): Win32-OpenSSH reaches an `sshd` on the host
-/// running the stand (`stand_far.rs`), `molf-server proxy` there starts a
-/// daemon, a session it shows comes into the window's list, and what is
-/// typed in its tab here is read over there.
+/// Another host over the system's `ssh`: Win32-OpenSSH reaches an `sshd`
+/// on the host running the stand (`stand_far.rs`), `molf-server proxy`
+/// there starts a daemon, a session it shows comes into the window's list,
+/// and what is typed in its tab here is read over there.
 #[test]
 #[ignore = "run by `cargo xtask windows-live hosts`, with the far side on the host"]
 fn a_host_over_ssh() {
@@ -389,7 +388,7 @@ fn a_host_over_ssh() {
     app.wait_terminal_line(&typed);
 }
 
-/// A key behind a passphrase (D201, D213), on Windows: Win32-OpenSSH asks
+/// A key behind a passphrase, on Windows: Win32-OpenSSH asks
 /// through `SSH_ASKPASS` — `molf.exe`, a window program whose answer goes
 /// out on the pipe `ssh` gave it — and the window asks in a sheet. Each
 /// question is answered until the far session shows: without
@@ -439,13 +438,13 @@ fn identities(sessions: &[SessionInfo]) -> Vec<(SessionId, u32, String)> {
     sessions.iter().map(|s| (s.id, s.incarnation, s.name.clone())).collect()
 }
 
-/// An agent's turn as the daemon sees it (S8–S11), on Windows: the stand-in
-/// `claude.cmd` from `fixtures/fake-bin` reports through OSC 7501 (D297),
+/// An agent's turn as the daemon sees it, on Windows: the stand-in
+/// `claude.cmd` from `fixtures/fake-bin` reports through OSC 7501,
 /// through ConPTY. The state follows its reports, the title names the
-/// session (D106), and its last report ends the agent.
+/// session, and its last report ends the agent.
 ///
-/// A session's environment on Windows is the person's from the registry
-/// (D266), not the window's: the stand-in and its gates are named in the
+/// A session's environment on Windows is the person's from the registry,
+/// not the window's: the stand-in and its gates are named in the
 /// shell itself, as an agent installed in a folder of the person's own
 /// would be.
 #[test]
@@ -495,9 +494,9 @@ fn agent() {
     });
 }
 
-/// A turn in a tab nobody looks at is news (S11): a toast with the
+/// A turn in a tab nobody looks at is news: a toast with the
 /// session's name, shown by the shell through GPUI's notifications and the
-/// app identity molf registers (WIN17).
+/// app identity molf registers.
 #[test]
 fn an_agent_waiting_out_of_sight_is_a_toast() {
     use xa11y::Key::{Ctrl, Shift};
@@ -535,7 +534,7 @@ fn an_agent_waiting_out_of_sight_is_a_toast() {
 
 /// A window started without a console — a shortcut, opened by Explorer,
 /// whose "Start in" is System32 — opens its first terminal at home, not in
-/// the launcher's folder (S5); started from a terminal it keeps that folder,
+/// the launcher's folder; started from a terminal it keeps that folder,
 /// as every other test here does.
 #[test]
 fn a_shortcut_opens_at_home() {
@@ -559,7 +558,7 @@ fn a_shortcut_opens_at_home() {
     assert_eq!(sessions[0].cwd.0, home, "the first terminal's folder");
 }
 
-/// The settings window (C13, C14): opened by the window's button, a choice in it
+/// The settings window: opened by the window's button, a choice in it
 /// lands in `settings.json` and shows as made, and its own button closes
 /// it.
 #[test]
@@ -583,7 +582,7 @@ fn settings() {
     wait_until("the settings window gone", SOON, || (!titled("Settings")).then_some(()));
 }
 
-/// Dictation through WASAPI (V1, WIN20): the key opens the default
+/// Dictation through WASAPI: the key opens the default
 /// microphone and the pill shows, the key again closes it and judges what
 /// it heard. The stand's microphone records zeros, so the window says it
 /// heard only silence — which it can say only of samples that came. A

@@ -1,4 +1,4 @@
-//! The stand-in daemon (TS2): the daemon as the window sees it, in memory.
+//! The stand-in daemon: the daemon as the window sees it, in memory.
 
 use super::*;
 
@@ -27,17 +27,17 @@ pub(super) struct StandIn {
     /// Every call, in the order it was made.
     pub(super) calls: RefCell<Vec<Call>>,
     /// Sessions with a program in the foreground: `Kill` with `if_idle` is
-    /// refused for them (D289).
+    /// refused for them.
     pub(super) busy: RefCell<std::collections::HashSet<u64>>,
-    /// What `OpenPairing` is answered with (MB4); `None` is a plain Ok
+    /// What `OpenPairing` is answered with; `None` is a plain Ok
     /// that the dialog cannot show.
     pub(super) pairing: RefCell<Option<CallResult>>,
     /// The paired phones `ListDevices` lists; `RevokeDevice` takes one out.
     pub(super) devices: RefCell<Vec<molf_proto::DeviceInfo>>,
-    /// `voice.enabled` off in this daemon's json (V8); on by default here,
+    /// `voice.enabled` off in this daemon's json; on by default here,
     /// so that the dictation tests have a key that does something.
     pub(super) voice_off: std::cell::Cell<bool>,
-    /// `daemon.json`'s values as this daemon holds them (C13): the
+    /// `daemon.json`'s values as this daemon holds them: the
     /// defaults until an edit arrives.
     pub(super) daemon_json: RefCell<Option<serde_json::Value>>,
     /// What this daemon's hello says of its machine; `None` is the
@@ -47,8 +47,7 @@ pub(super) struct StandIn {
     pub(super) unreachable: RefCell<Option<crate::gui::host::driver::Failure>>,
     /// ssh lets molf in, and molf itself is not there.
     pub(super) bare: std::cell::Cell<bool>,
-    /// A daemon of another build runs, until a connection replaces it
-    /// (D204, DM20).
+    /// A daemon of another build runs, until a connection replaces it.
     pub(super) other_build: std::cell::Cell<bool>,
     /// The next connection replaces a daemon of another build.
     pub(super) replace: std::cell::Cell<bool>,
@@ -59,15 +58,15 @@ pub(super) struct StandIn {
     pub(super) hang: std::cell::Cell<bool>,
     /// A copy goes on until stopped, rather than failing.
     pub(super) slow_install: std::cell::Cell<bool>,
-    /// Copies of the server asked for (D212); each one fails, the disk
+    /// Copies of the server asked for; each one fails, the disk
     /// over there full — unless `slow_install` keeps it going.
     pub(super) installs: std::cell::Cell<u32>,
-    /// How many copies were stopped (D345).
+    /// How many copies were stopped.
     pub(super) installs_stopped: std::cell::Cell<u32>,
     /// What the window last said of its questions (`Backend::asking`).
     pub(super) asking: std::cell::Cell<bool>,
     /// How many times it was asked to stop (`Backend::stop`): of the
-    /// master, not by a call (D319).
+    /// master, not by a call.
     pub(super) stops: std::cell::Cell<u32>,
     /// Pieces of a file are taken and not answered: an upload that goes on
     /// until the test lets it.
@@ -75,7 +74,7 @@ pub(super) struct StandIn {
     /// Pieces of a file are refused: the connection lost under an upload.
     pub(super) refuse_files: std::cell::Cell<bool>,
     pub(super) unanswered: RefCell<Vec<Reply>>,
-    /// The pictures this daemon has, by key (D363): their size, how their
+    /// The pictures this daemon has, by key: their size, how their
     /// bytes are to be read, and the bytes.
     pub(super) pictures: RefCell<std::collections::HashMap<u64, Picture>>,
     /// Calls about pictures are held back, each with its answer, until the
@@ -173,7 +172,7 @@ impl StandIn {
                 sessions.retain(|s| s.id != session);
                 (CallResult::Ok, vec![Update::SessionRemoved { session }])
             }
-            // What Shut down daemon would end (D302).
+            // What Shut down daemon would end.
             Call::RunningPrograms => {
                 let count = self.busy.borrow().len() as u32;
                 (CallResult::RunningPrograms { count, program: (count > 0).then(|| "claude".into()) }, Vec::new())

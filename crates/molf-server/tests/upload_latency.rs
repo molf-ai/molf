@@ -9,7 +9,7 @@
 //! takes two megabytes that way (its channel window), a phone's TCP far
 //! less.
 //!
-//! One check (D359): with a file on its way, a keystroke still comes back
+//! One check: with a file on its way, a keystroke still comes back
 //! within a second on a link where the file alone would hold it for four.
 //! The table is a measurement, run by hand to compare builds:
 //!
@@ -200,7 +200,7 @@ fn typing_while_a_file_is_sent() {
     }
 }
 
-/// D359: the pieces of a file wait behind what a person typed, and only as
+/// The pieces of a file wait behind what a person typed, and only as
 /// many are unanswered as the link carries in a moment — through `ssh`
 /// too, which would take megabytes off the sender's hands. Before, a
 /// megabyte was always on its way: four seconds of this link.

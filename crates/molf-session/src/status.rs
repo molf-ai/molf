@@ -9,7 +9,7 @@
 //!
 //! The protocol: <https://superlogical.com/rex/docs/build/program-status>
 //! (revision 0.4). Claude Code reports through it once the terminal answers
-//! its query; Codex reports unasked (D297).
+//! its query; Codex reports unasked.
 //!
 //! A program inside tmux wraps what it sends in tmux's passthrough
 //! (`ESC P tmux; …`), and tmux unwraps it before it reaches us — when its
@@ -195,7 +195,7 @@ fn parse(body: &[u8]) -> Option<ProgramStatus> {
     // word voids the report, as a control character in `msg` does — `app`
     // reaches every client as the agent's name. `kind` is never shown,
     // only matched: one this build does not know, however spelt, is no
-    // kind (S8), and the state it came with still counts.
+    // kind, and the state it came with still counts.
     let word = |value: &str| value.bytes().all(|b| b.is_ascii_graphic());
     for pair in body.split(':') {
         // A malformed pair is skipped; the rest of the report still counts.
@@ -333,7 +333,7 @@ mod tests {
         assert!(scan_all(&[b"\x1b]7501;app=x\x07"]).is_empty());
     }
 
-    /// S8: a kind this build cannot read — too long, a bidi mark in it — is
+    /// A kind this build cannot read — too long, a bidi mark in it — is
     /// no kind; the agent still waits.
     #[test]
     fn an_unreadable_kind_is_none_and_the_state_counts() {

@@ -1,11 +1,11 @@
-//! The list of sessions and who is listening (DM6, S3): the sessions in
+//! The list of sessions and who is listening: the sessions in
 //! creation order, the connected clients with their outboxes, and the
 //! conditions every subscriber is told.
 //!
 //! Everything here lives under the hub's one `registry` lock. Whatever is
 //! sent to subscribers is built while it is held, so a client that
 //! subscribes gets a snapshot and then strictly what happened after it
-//! (PR3) — never an older picture arriving on top of a newer one.
+//! — never an older picture arriving on top of a newer one.
 
 use std::{
     collections::HashMap,
@@ -34,7 +34,7 @@ struct QueueCounts {
     pending: AtomicU64,
     high_water: AtomicU64,
     /// Somebody wants this connection ended: a revoked phone, the network
-    /// switched off (MB4, MB5). Its thread sees the flag on its next wake.
+    /// switched off. Its thread sees the flag on its next wake.
     closing: AtomicBool,
 }
 
@@ -108,17 +108,17 @@ struct Client {
     outbox: Outbox,
     /// Asked for the daemon's state and what happens to it (`Subscribe`).
     subscribed: bool,
-    /// Said so in its hello: it looks, and does not keep the daemon (TR3).
+    /// Said so in its hello: it looks, and does not keep the daemon.
     watcher: bool,
-    /// Asked for `daemon.json` and every change of it (C13).
+    /// Asked for `daemon.json` and every change of it.
     settings: bool,
-    /// Came over the network (MB5): a paired phone, or a guest that may
+    /// Came over the network: a paired phone, or a guest that may
     /// only pair. `None` is the unix socket. The connection keeps its own
     /// copy for every message it reads; this one is for what is sent to
     /// many, and follows it when a guest pairs.
     peer: Option<Peer>,
     /// Said so in its hello: a window on another machine, through
-    /// `molf-server proxy` (D206). Neither the seat's holder nor its
+    /// `molf-server proxy`. Neither the seat's holder nor its
     /// observer.
     window_afar: bool,
 }
@@ -145,27 +145,27 @@ pub enum Removed {
 pub struct Registry {
     sessions: HashMap<SessionId, Arc<Entry>>,
     /// The sessions in the list, in the order they were listed — which is
-    /// creation (S3). Nothing moves in it: where a row stands for a person
-    /// is their client's (D210, D233). A session registered
+    /// creation. Nothing moves in it: where a row stands for a person
+    /// is their client's. A session registered
     /// and not yet started is not in it.
     listed: Vec<SessionId>,
     clients: HashMap<u64, Client>,
     next_client: u64,
     seat: Seat,
     /// Set by the stop (`Hub::shutdown`): nothing new starts, and the ptys' ends are not
-    /// natural exits (DM4). Set as well when the daemon decides to leave for
+    /// natural exits. Set as well when the daemon decides to leave for
     /// being idle: from then on nobody new is served.
     pub shutting_down: bool,
     /// What the network side reports: an entry of `net.listen` not
-    /// listened on, an unreadable key (MB5).
+    /// listened on, an unreadable key.
     net_conditions: Vec<Condition>,
-    /// What `daemon.json` could not apply (C3, D330).
+    /// What `daemon.json` could not apply.
     settings_conditions: Vec<Condition>,
     /// Sessions whose holders need a newer daemon, left running.
     newer_sessions: u32,
-    /// Whether output history can be kept (D329, D330; `restore.rs`).
+    /// Whether output history can be kept (`restore.rs`).
     history_conditions: Vec<Condition>,
-    /// Ids of sessions on disk (spec/daemon.md DM12d): taken for new
+    /// Ids of sessions on disk: taken for new
     /// sessions, so that one never lands on a session waiting to come back.
     reserved: std::collections::HashSet<SessionId>,
 }
@@ -243,8 +243,8 @@ impl Registry {
         }
     }
 
-    /// The snapshot and the switch to "send me what follows", as one step
-    /// (D259). `state` is everybody's: the extra keys stay with phones.
+    /// The snapshot and the switch to "send me what follows", as one step.
+    /// `state` is everybody's: the extra keys stay with phones.
     pub fn subscribe(&mut self, client: u64, reply_id: u32, mut state: DaemonState) {
         let Some(slot) = self.clients.get_mut(&client) else { return };
         if !slot.is_device() {
@@ -255,7 +255,7 @@ impl Registry {
     }
 
     /// To every subscriber, what of it is theirs: the extra keys to paired
-    /// phones only (MB6), and nothing to one for whom nothing is left.
+    /// phones only, and nothing to one for whom nothing is left.
     pub fn tell_changed(&self, change: &StateChange) {
         for client in self.clients.values().filter(|c| c.subscribed) {
             let mut change = change.clone();
@@ -268,7 +268,7 @@ impl Registry {
         }
     }
 
-    /// The values now, then every change (C13).
+    /// The values now, then every change.
     pub fn subscribe_settings(&mut self, client: u64, reply_id: u32, state: DaemonSettingsState) {
         let Some(slot) = self.clients.get_mut(&client) else { return };
         slot.settings = true;
@@ -377,7 +377,7 @@ impl Registry {
     }
 
     /// Registered, not yet in the list: a program that exits at once still
-    /// finds the record its exit belongs to (DM6).
+    /// finds the record its exit belongs to.
     pub fn register(&mut self, entry: Arc<Entry>) {
         self.sessions.insert(entry.id, entry);
     }
@@ -395,7 +395,7 @@ impl Registry {
 
     /// Into the list at its place by creation (`Entry::order`): a session
     /// brought back from disk at the start goes among the ones taken over
-    /// from holders where it was made, not after them all (S3, DM12d).
+    /// from holders where it was made, not after them all.
     pub fn list_in_order(&mut self, id: SessionId) -> bool {
         let Some(order) = self.sessions.get(&id).map(|entry| entry.order) else {
             return false;
@@ -433,7 +433,7 @@ impl Registry {
 
     // ------------------------------------------------------------ conditions
 
-    /// Every part's set together (D330): the file first, then the network,
+    /// Every part's set together: the file first, then the network,
     /// then output history, then the sessions left for a newer daemon.
     pub fn conditions(&self) -> Vec<Condition> {
         let mut conditions = self.settings_conditions.clone();
@@ -450,7 +450,7 @@ impl Registry {
         conditions
     }
 
-    /// Holders left alone at the start for a newer daemon (DM18): known
+    /// Holders left alone at the start for a newer daemon: known
     /// once, before any client is served.
     pub fn set_newer_sessions(&mut self, count: u32) {
         self.newer_sessions = count;

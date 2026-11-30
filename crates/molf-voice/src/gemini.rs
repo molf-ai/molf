@@ -1,10 +1,10 @@
-//! One request to Gemini's transcription model (D100).
+//! One request to Gemini's transcription model.
 //!
 //! The Interactions API, `POST /v1beta/interactions`, with the audio inline
 //! as base64: the Files API would be a second round trip for a recording
 //! that is never longer than one request carries. The reply's text is in
 //! `steps[].content[].text`; the `output_text` of the SDKs is not on the
-//! wire. Both were checked against the live service — `research/voice`.
+//! wire. Both were checked against the live service.
 
 use std::time::Duration;
 
@@ -40,9 +40,9 @@ pub fn api_key(configured: Option<&str>) -> Result<String, Error> {
 }
 
 /// Everything one request needs, built from the daemon's settings when
-/// `Transcribe` arrives (D101). The window never sees the key, so a missing
+/// `Transcribe` arrives. The window never sees the key, so a missing
 /// one is only found out after the recording — the price of keeping the
-/// secret in one place (V7).
+/// secret in one place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub api_key: String,

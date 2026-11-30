@@ -1,7 +1,7 @@
 //! The holder process on Linux and macOS, the shell around the core
-//! (`core.rs`, D314): it owns the pty and the program on it, the socket a
+//! (`core.rs`): it owns the pty and the program on it, the socket a
 //! daemon connects to, and the signals — and moves bytes between them and
-//! the core, which decides everything else (docs/spec/daemon.md DM16).
+//! the core, which decides everything else.
 //!
 //! It never parses a byte of the program's output and never answers the
 //! terminal's queries: the screen is the daemon's. One thread, asleep in
@@ -305,7 +305,7 @@ impl Holder {
     ///
     /// Only a daemon of this holder's own user: whoever connects gets the
     /// terminal and displaces the daemon before. The directory is private,
-    /// but a socket can be reached by an open descriptor too (D311, M1).
+    /// but a socket can be reached by an open descriptor too.
     fn accept(&mut self) {
         while let Ok((stream, _)) = self.listener.accept() {
             set_cloexec(stream.as_raw_fd());
@@ -468,7 +468,7 @@ fn set_cloexec(fd: RawFd) {
 /// gets them back, or `yes | head -1` would not end quietly and a hangup
 /// would not end it at all.
 ///
-/// Nothing but the terminal reaches the program (D153): what the holder
+/// Nothing but the terminal reaches the program: what the holder
 /// inherited is closed at its start, and everything it opens after is
 /// close-on-exec.
 fn start_child(request: &Request, slave: File) -> io::Result<libc::pid_t> {
@@ -492,7 +492,7 @@ fn start_child(request: &Request, slave: File) -> io::Result<libc::pid_t> {
 
 /// What the program reads with TIOCGWINSZ before anyone shows the
 /// session; the pixels are a nominal cell of 8 × 16 until the first
-/// showing names its real one and the daemon resizes (D363).
+/// showing names its real one and the daemon resizes.
 fn winsize(cols: u16, rows: u16) -> libc::winsize {
     let pixels = |cells: u16, per_cell: u32| u16::try_from(u32::from(cells) * per_cell).unwrap_or(u16::MAX);
     libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: pixels(cols, 8), ws_ypixel: pixels(rows, 16) }

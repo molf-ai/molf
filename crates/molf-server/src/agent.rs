@@ -1,5 +1,5 @@
-//! What a session's agent is doing (S7, S8): the reducer from what the
-//! program reports about itself (OSC 7501, D297, D299) to what the list
+//! What a session's agent is doing: the reducer from what the
+//! program reports about itself (OSC 7501) to what the list
 //! shows.
 //!
 //! Pure: the hub hands in what the pty said, one event at a time, so the
@@ -22,15 +22,14 @@ pub struct AgentTrack {
     /// The root record: the program itself.
     root: Option<Record>,
     /// Child records that wait for the person, by id. A subagent or a
-    /// background task that asks is the session asking (D299); the other
+    /// background task that asks is the session asking; the other
     /// states of children are the program's inside, not the list's.
     blocked: BTreeMap<String, Record>,
     /// What the list shows, derived from the two above; `seen` lives here.
     shown: Option<AgentInfo>,
     /// The process in front when the program first reported: once it is
     /// gone the program is, whether or not a prompt came to say so — over
-    /// `ssh` into a host without integration, in a shell molf has none for
-    /// (D301).
+    /// `ssh` into a host without integration, in a shell molf has none for.
     process: Option<u32>,
     /// The program that reported has left — a prompt came, or its process
     /// is gone — though its record stays for the person to see: it names
@@ -69,7 +68,7 @@ impl AgentTrack {
     }
 
     /// A new process in the session, or its end: whatever agent ran is not
-    /// there any more (D62).
+    /// there any more.
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -151,7 +150,7 @@ impl AgentTrack {
     ///
     /// A program that leaves says so first (`clear`, or `idle`); one that
     /// was still working or asking when the shell came back died mid-turn,
-    /// and that is a turn that failed (D301), not nothing. Unless it lives:
+    /// and that is a turn that failed, not nothing. Unless it lives:
     /// `ctrl-z` brings the prompt back over a program that is only
     /// stopped, and `fg` brings it back as it was.
     pub fn prompt(&mut self, alive: bool) -> bool {
@@ -179,7 +178,7 @@ impl AgentTrack {
         self.derive()
     }
 
-    /// The person looked (S10).
+    /// The person looked.
     pub fn mark_seen(&mut self) -> bool {
         if let Some(idle) = self.after_seen.take()
             && self.root.is_some()
@@ -216,8 +215,8 @@ impl AgentTrack {
             }
         });
         self.shown = now.map(|now| {
-            // The same request again is not a new request for attention
-            // (S11): `seen` survives a report that changes nothing a person
+            // The same request again is not a new request for attention:
+            // `seen` survives a report that changes nothing a person
             // would look at again.
             let same = before.as_ref().filter(|b| (b.state, b.need, &b.message) == (now.state, now.need, &now.message));
             let seen = same.map_or(!asks(now.state), |b| b.seen);

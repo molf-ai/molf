@@ -4,24 +4,24 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# Dictation (V1–V5): the recorder, the WAV it becomes and the request
+# Dictation: the recorder, the WAV it becomes and the request
 # that turns it into text. No GPUI: the window drives it and shows the result,
 # this crate is what runs off the window's thread and is tested without one.
 [dependencies]
 # The request's body and reply.
 serde_json = { workspace = true, optional = true }
-# The inline form of the request carries the audio as base64 (D100).
+# The inline form of the request carries the audio as base64.
 base64 = { version = "0.23", optional = true }
 # One blocking POST from a thread of its own. Default features: rustls with
 # the webpki roots — the same on every platform, no system TLS to find.
 ureq = { version = "3", optional = true }
 tracing.workspace = true
-# The microphone (V3, D135): PipeWire on Linux, CoreAudio on macOS.
+# The microphone: PipeWire on Linux, CoreAudio on macOS.
 cpal = { workspace = true, optional = true }
 # From the device's rate to 16 kHz, once, at the stop (record.rs says why).
 rubato = { version = "5", optional = true }
 # The capture's lock is taken by the audio callback's thread: a panic there
-# must not make every later recording a panic in the window (D259).
+# must not make every later recording a panic in the window.
 parking_lot = { workspace = true, optional = true }
 
 [features]
@@ -30,9 +30,9 @@ parking_lot = { workspace = true, optional = true }
 # the WAV and the request and stay free of it.
 microphone = ["dep:cpal", "dep:rubato", "dep:parking_lot"]
 # The request to the speech service (`gemini`): an HTTP client with its own
-# TLS, which only the daemon sends (D101). The window and the phone record
+# TLS, which only the daemon sends. The window and the phone record
 # and wrap the WAV and link none of it — cargo unifies the features of one
-# invocation, so the flake builds the window apart from the daemon (D259).
+# invocation, so the flake builds the window apart from the daemon.
 service = ["dep:serde_json", "dep:base64", "dep:ureq"]
 
 [[example]]

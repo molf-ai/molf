@@ -11,7 +11,7 @@
 //! here. The tracker that diffs a picture for one client is the daemon's
 //! (`molf-server`); the replica that applies the diffs, and what a client
 //! does with its copy — columns and text, selection, links, search — is
-//! `molf-client`'s (D232).
+//! `molf-client`'s.
 
 use std::sync::Arc;
 
@@ -51,13 +51,13 @@ pub struct Pos {
     pub col: u16,
 }
 
-/// One cell of a showing in device pixels, width then height (D363): the
+/// One cell of a showing in device pixels, width then height: the
 /// font and the display are the client's, and the daemon learns of them
 /// only through this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CellPixels(pub u16, pub u16);
 
-/// A picture standing on the grid (kitty graphics, D363): which, where,
+/// A picture standing on the grid (kitty graphics): which, where,
 /// over how many cells. The pixels are not here — a client that sees an
 /// `image` it does not hold asks for it (`Call::ImageBegin`).
 ///
@@ -111,7 +111,7 @@ pub struct Row(pub u16, pub Line);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Around(pub u64, pub Line);
 
-/// The shape a program asked for with DECSCUSR (T13).
+/// The shape a program asked for with DECSCUSR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CursorShape {
     Block,
@@ -213,13 +213,13 @@ pub struct Screen {
     pub cols: u16,
     pub cursor: Cursor,
     /// The program's own default colours (OSC 10/11), `0xRRGGBB`; `None`
-    /// while they are the theme's of whoever draws the screen (T11).
+    /// while they are the theme's of whoever draws the screen.
     pub fg: Option<u32>,
     pub bg: Option<u32>,
     pub scrollback: crate::Scrollbar,
     pub history_revision: u64,
-    /// The program has a mouse mode on, and the wheel and clicks are its
-    /// (T5). Part of the picture, not an event beside it: a window that
+    /// The program has a mouse mode on, and the wheel and clicks are its.
+    /// Part of the picture, not an event beside it: a window that
     /// attaches after the switch would never hear of it, and would scroll a
     /// history the alternate screen does not have.
     pub mouse: bool,
@@ -230,15 +230,15 @@ pub struct Screen {
     /// never these vectors as they are.
     pub above: Vec<Line>,
     pub below: Vec<Line>,
-    /// The marks on any of those rows (D330), by absolute row. Each client
+    /// The marks on any of those rows, by absolute row. Each client
     /// is sent those on the rows it holds (`ScreenDelta::marks`).
     pub marks: Vec<Mark>,
-    /// The pictures on any of those rows (D363), lower layers first. Each
+    /// The pictures on any of those rows, lower layers first. Each
     /// client is sent those on the rows it holds (`ScreenDelta::images`).
     pub images: Vec<Placement>,
 }
 
-/// A mark the daemon put on a row of history (D330): its absolute row,
+/// A mark the daemon put on a row of history: its absolute row,
 /// in the numbering of the rows it comes with, and what it says. A client
 /// that knows no marks shows the row as it is — blank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,7 +249,7 @@ pub struct Mark(pub u64, pub MarkKind);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MarkKind {
-    /// The output above came back after the daemon was gone (D328);
+    /// The output above came back after the daemon was gone;
     /// `written` is when it was written, seconds since the Unix epoch, and
     /// `None` when it could not be read back.
     Restored {
@@ -379,8 +379,8 @@ pub struct ScreenDelta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<Vec<Mark>>,
     /// Every picture on the rows this client holds, the whole set in the
-    /// order to draw it, when it differs from what it was told last
-    /// (D363). Absent means unchanged — which, rows being absolute, is
+    /// order to draw it, when it differs from what it was told last.
+    /// Absent means unchanged — which, rows being absolute, is
     /// what output that scrolls a picture up and a viewport that moves
     /// over it both are.
     #[serde(default, skip_serializing_if = "Option::is_none")]

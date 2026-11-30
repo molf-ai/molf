@@ -1,4 +1,4 @@
-//! Who is on the other end of a holder's connection (D311): the user, which
+//! Who is on the other end of a holder's connection: the user, which
 //! both ends check — a holder serves only its own user's daemon, a daemon
 //! takes only its own user's holders — and, for the one holder a daemon
 //! ends without a word, the process, pinned through the connection itself.
@@ -132,7 +132,7 @@ mod unix {
     /// macOS has no pidfd: the pid from `LOCAL_PEERPID`, the connection
     /// checked to be up, then `kill`. Between the check and the signal a
     /// few microseconds remain in which the holder could die and its pid be
-    /// taken (D311, the residual risk).
+    /// taken (the residual risk).
     #[cfg(target_os = "macos")]
     pub fn kill_pinned(fd: RawFd) -> io::Result<()> {
         let mut pid: libc::pid_t = 0;

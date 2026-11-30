@@ -1,5 +1,5 @@
 //! Reading the three layers into bindings — and saying precisely what is wrong
-//! with the parts that could not be read (K1, K2, K4, K13).
+//! with the parts that could not be read.
 //!
 //! Two properties are worth more than the code that buys them:
 //!
@@ -35,7 +35,7 @@ const DEFAULT_KEYMAP_WINDOWS: &str = include_str!("../keymaps/default-windows.js
 /// The name of the person's file, as problems call it.
 pub const USER_FILE: &str = "keymap.json";
 
-/// Which layer a binding came from (K2). Later is stronger, and the order is
+/// Which layer a binding came from. Later is stronger, and the order is
 /// the whole priority rule — the same choice VSCode and Zed make. No weights,
 /// no numbers in the file, nothing to reason about beyond "mine wins".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -113,7 +113,7 @@ pub struct Loaded {
 /// Read the shipped layers for `platform` and the person's file over them.
 ///
 /// `user` is the text of `keymap.json`, or `None` if there is no file. This is
-/// all a live reload is (K3): the layers are re-read from scratch, which
+/// all a live reload is: the layers are re-read from scratch, which
 /// costs well under a millisecond, and the result replaces the old one.
 pub fn load(platform: Platform, user: Option<&str>) -> Loaded {
     let mut loaded = Loaded { platform, bindings: Vec::new(), problems: Vec::new() };
@@ -130,7 +130,7 @@ pub fn load(platform: Platform, user: Option<&str>) -> Loaded {
 impl Loaded {
     /// A problem that makes the person's file unusable as a whole, rather
     /// than a row of it. While there is one, the last text that had none
-    /// stays bound (S7).
+    /// stays bound.
     pub(crate) fn unreadable(&self) -> Option<&Problem> {
         self.problems.iter().find(|problem| {
             problem.file == USER_FILE && matches!(problem.kind, ProblemKind::Syntax { .. } | ProblemKind::NotAnObject)
@@ -174,7 +174,7 @@ fn read_file(text: &str, source: Source, loaded: &mut Loaded) {
             }
         }
         // Any other root, an array included, is one problem: the format
-        // has a single shape, and there is nothing to convert (D209).
+        // has a single shape, and there is nothing to convert.
         Some(other) => {
             reader.problem(range_of(&other), ProblemKind::NotAnObject);
             return;
@@ -327,7 +327,7 @@ impl Reader<'_> {
     }
 }
 
-/// One key written twice in one context of one file (K13): neither row is an
+/// One key written twice in one context of one file: neither row is an
 /// override of the other — somebody wrote a key twice, and only the later row
 /// does anything. That is GPUI's rule for equal contexts (`bindings_for_input`:
 /// at equal depth the one added last), so this only names what already happens.
@@ -391,7 +391,7 @@ fn range_of(value: &Ast<'_>) -> Range {
 mod tests {
     use super::*;
 
-    /// The Windows layer is Linux's and `ctrl-v` to paste (spec/windows.md):
+    /// The Windows layer is Linux's and `ctrl-v` to paste:
     /// a binding added to one file and forgotten in the other fails here.
     #[test]
     fn the_windows_layer_is_linuxs_and_ctrl_v() {

@@ -1,5 +1,5 @@
 //! A choice among a few named things, in the palette's dialog: the host
-//! a new session goes to, the one to disconnect (spec/remote.md RM12). Fuzzy
+//! a new session goes to, the one to disconnect. Fuzzy
 //! search over the names.
 
 use std::rc::Rc;

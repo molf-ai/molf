@@ -1,9 +1,9 @@
-//! The icon as an `NSStatusItem` (TR1, TR7), through `objc2-app-kit`, which
+//! The icon as an `NSStatusItem`, through `objc2-app-kit`, which
 //! GPUI already brings. AppKit wants the main thread for all of it and the
 //! process's main thread for its run loop, so the list is followed on a
 //! thread of its own and every change is handed to the main queue.
 //!
-//! What the spike (`research/macos-tray`) found and this leans on: a helper
+//! What the spike found and this leans on: a helper
 //! started after `fork`/`setsid` by a daemon of the console user reaches the
 //! WindowServer and its item lands on the bar; on macOS 26 the item is
 //! drawn by Control Center, so `button.window` proves nothing — the proof
@@ -78,7 +78,7 @@ struct Shown {
     menu: Retained<NSMenu>,
     /// Menu items point at their target weakly; this keeps it alive.
     target: Retained<Target>,
-    /// The attention dot (TR5): a layer over the template glyph, so that
+    /// The attention dot: a layer over the template glyph, so that
     /// the glyph keeps following the bar's colour and the dot keeps its own.
     dot: Retained<CALayer>,
 }
@@ -121,7 +121,7 @@ impl Shown {
         Some(Self { bar, item, button, menu, target, dot })
     }
 
-    /// The menu of TR4 for this summary, and the dot of TR5.
+    /// The menu for this summary, and the attention dot.
     fn apply(&self, summary: Summary, mtm: MainThreadMarker) {
         self.menu.removeAllItems();
         let info = |label: String| {
@@ -177,7 +177,7 @@ impl Shown {
 
 /// The main thread's part of the icon, from any thread: each call is a
 /// block on the main queue, which is also what keeps the item's mutations
-/// out of AppKit's own callouts (orca's hazard, TR7).
+/// out of AppKit's own callouts (a hazard orca ran into).
 struct Handle;
 
 impl Icon for Handle {
@@ -214,7 +214,7 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
     };
     let app = NSApplication::sharedApplication(mtm);
     // No Dock icon, no menu bar of its own: the item is all there is. The
-    // package's tray bundle says so too (`LSUIElement`, D326); a cargo build
+    // package's tray bundle says so too (`LSUIElement`); a cargo build
     // has no bundle, and this is all it has.
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let Some(shown) = Shown::new(mtm, actions) else {

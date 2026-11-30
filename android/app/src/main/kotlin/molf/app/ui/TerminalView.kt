@@ -43,7 +43,7 @@ import molf.core.ScrollPosition
 import molf.core.SelectionSnapshot
 import kotlin.math.floor
 
-/// The terminal (MB2, MB6): draws the core's copy of the screen run by run
+/// The terminal: draws the core's copy of the screen run by run
 /// on a Canvas, and hands the keyboard straight to the pty. There is no
 /// engine here — the daemon sent cells, this view paints them — and no
 /// text field: the input connection is `TYPE_NULL`, so the keyboard
@@ -51,27 +51,27 @@ import kotlin.math.floor
 class TerminalView(context: Context) : View(context) {
     interface Host {
         /// The view fits this many cells now, each this many pixels; the
-        /// pty follows (MB3), and the session's pictures are sized by the
-        /// cell while the typing comes from here (D364).
+        /// pty follows, and the session's pictures are sized by the
+        /// cell while the typing comes from here.
         fun onResize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float)
         fun onText(text: String)
         /// A key by the engine's name with modifier bits (1 shift, 2 ctrl, 4 alt).
         fun onKey(key: String, mods: Int, text: String?)
         /// Rows — any fraction of one — negative for older, and the cell
         /// under the finger: a program with the mouse gets the swipe as its
-        /// wheel there (D107). Otherwise the answer is where the picture is
-        /// now (T7), `null` while it is the program's.
+        /// wheel there. Otherwise the answer is where the picture is
+        /// now, `null` while it is the program's.
         fun onScroll(rows: Float, col: Int, row: Int): ScrollPosition?
         /// The finger is off and nothing carries the picture on.
         fun onSettle(): ScrollPosition?
         /// A tap on the cell (`col`, `row`) of the screen; `true` when it
-        /// was the program's click (it has the mouse, D107), which leaves
-        /// the keyboard as it was (MB12).
+        /// was the program's click (it has the mouse), which leaves
+        /// the keyboard as it was.
         fun onTap(col: Int, row: Int): Boolean
         /// The address of the link at `col` cells — fractional — on the
-        /// absolute row `row`, if the phone may open it (T8).
+        /// absolute row `row`, if the phone may open it.
         fun linkAt(col: Float, row: ULong): String?
-        /// The picture drawn there, if any (MB16) — `down` of a cell from
+        /// The picture drawn there, if any — `down` of a cell from
         /// the top of the row: a picture ends where its pixels do, not
         /// with its row — and a tap that opens it.
         fun pictureAt(col: Float, row: ULong, down: Float): ULong?
@@ -80,7 +80,7 @@ class TerminalView(context: Context) : View(context) {
         fun takeStickyMods(): Int
         /// A long press at `col` cells — fractional — on the absolute row
         /// `row`: the word there. The answers of these are the selection
-        /// now, `null` for none (T5).
+        /// now, `null` for none.
         fun onSelectWord(col: Float, row: ULong): SelectionSnapshot?
         /// The finger that selects moved: by words after a long press, by
         /// cells after `onSelectHold`.
@@ -95,7 +95,7 @@ class TerminalView(context: Context) : View(context) {
         fun onCopy(done: (String?) -> Unit)
         fun onPaste(text: String)
         /// Files from the clipboard or the keyboard — a picture copied, a
-        /// screenshot Gboard offers (D315): to the session's computer.
+        /// screenshot Gboard offers: to the session's computer.
         fun onFiles(uris: List<android.net.Uri>)
     }
 
@@ -106,7 +106,7 @@ class TerminalView(context: Context) : View(context) {
     /// ago, and the next copy of the screen will not name it.
     var pictures: ((ULong) -> Bitmap?)? = null
 
-    /// The cursor of the terminal a dictation goes to is red (V5).
+    /// The cursor of the terminal a dictation goes to is red.
     var cursorRed: Boolean = false
         set(value) {
             if (field != value) {
@@ -143,7 +143,7 @@ class TerminalView(context: Context) : View(context) {
     private var rows = 0
     private var screen: ScreenSnapshot? = null
 
-    /// Where the picture is (T7). The core moves it the moment a finger
+    /// Where the picture is. The core moves it the moment a finger
     /// does, and this view draws that at once rather than waiting for the
     /// next copy of the screen: a copy is a recomposition away, and while
     /// the finger is down it would bring a position a frame old.
@@ -171,7 +171,7 @@ class TerminalView(context: Context) : View(context) {
     private var lastX = 0f
     private var lastY = 0f
 
-    // ---- selection (T5): what the core holds, drawn here, with the
+    // ---- selection: what the core holds, drawn here, with the
     // platform's handles, magnifier and floating menu
 
     private var selection: SelectionSnapshot? = null
@@ -263,14 +263,14 @@ class TerminalView(context: Context) : View(context) {
             }
             // A tap on a link opens it in the phone's browser, before the
             // program is asked: agents take the mouse for the whole session,
-            // and the window opens a link over it too (T8).
+            // and the window opens a link over it too.
             val point = screen?.let { textPoint(it, e.x, e.y) }
             val link = point?.let { (col, row) -> host?.linkAt(col, row) }
             if (link != null) {
                 open(link)
                 return true
             }
-            // A picture is a link to itself (D365): a tap opens it in the
+            // A picture is a link to itself: a tap opens it in the
             // viewer, by the same rule and ahead of the program for the
             // same reason. A link drawn over a picture is the link.
             val picture = point?.let { (col, row) -> host?.pictureAt(col, row, downOf(e.y)) }
@@ -279,7 +279,7 @@ class TerminalView(context: Context) : View(context) {
                 return true
             }
             // A program with the mouse takes the tap as its click — a tab,
-            // a button — and the keyboard is the rows' key there (MB12).
+            // a button — and the keyboard is the rows' key there.
             // A tap is a finger that did not move: a swipe never gets here.
             val (col, row) = cellOf(e.x, e.y)
             if (host?.onTap(col, row) == true) return true
@@ -388,10 +388,9 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val screen = screen
-        // The core has painted the screen in the phone's own theme
-        // (spec/mobile.md, "Цвета"): its text and background are the
-        // theme's, or the program's where it set them. Before the first
-        // screen, the theme's own.
+        // The core has painted the screen in the phone's own theme: its
+        // text and background are the theme's, or the program's where it
+        // set them. Before the first screen, the theme's own.
         val background = screen?.let { rgb(it.bg) } ?: Color.rgb(0x0B, 0x0E, 0x14)
         val defaultFg = screen?.let { rgb(it.fg) } ?: Color.rgb(0xD5, 0xD2, 0xC8)
         // The view's own rectangle, not the canvas's clip: hosted in
@@ -406,7 +405,7 @@ class TerminalView(context: Context) : View(context) {
         val shift = at.fraction * cellHeight
         // Three passes — the cells' backgrounds, their text, the selection
         // — with the pictures of each layer between them, as kitty lays
-        // them (T16): under the backgrounds, under the text, over it. The
+        // them: under the backgrounds, under the text, over it. The
         // selection's tint is over a picture too: it is seen on whatever
         // it covers.
         drawPictures(canvas, screen, at, PictureLayer.BELOW_BACKGROUND)
@@ -502,7 +501,7 @@ class TerminalView(context: Context) : View(context) {
         else -> 2
     }
 
-    /// The pictures of one layer (T16, D364), where the core placed them.
+    /// The pictures of one layer, where the core placed them.
     /// A picture the phone holds is drawn; one on its way for long enough
     /// to say so is a frame with a pale fill and a bar for the part that
     /// came; one that cannot be drawn is the frame alone.
@@ -555,7 +554,7 @@ class TerminalView(context: Context) : View(context) {
         canvas.restore()
     }
 
-    /// The selected part of one row, over its text: the desk's way (T5),
+    /// The selected part of one row, over its text: the desk's way,
     /// the accent seen through.
     private fun drawSelected(canvas: Canvas, selection: SelectionSnapshot, row: Long, top: Float) {
         if (row < selection.startRow.toLong() || row > selection.endRow.toLong()) return
@@ -715,7 +714,7 @@ class TerminalView(context: Context) : View(context) {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy)
             menu.add(Menu.NONE, android.R.id.paste, 1, android.R.string.paste)
-            // Opening is a tap's (T8); what a selection cannot take whole
+            // Opening is a tap's; what a selection cannot take whole
             // is the address, so that is the one item more.
             if (pressedLink != null) menu.add(Menu.NONE, R.id.copy_link, 2, R.string.copy_link)
             return true
@@ -738,7 +737,7 @@ class TerminalView(context: Context) : View(context) {
                     val clip = clipboard().primaryClip?.takeIf { it.itemCount > 0 }
                     endSelection()
                     // A copied picture is an address, not text: it goes as
-                    // a file, as ctrl-shift-v on the desk (story 9).
+                    // a file, as ctrl-shift-v on the desk.
                     val uris = clip?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } }.orEmpty()
                     val text = clip?.getItemAt(0)?.takeIf { it.uri == null }?.coerceToText(context)?.toString()
                     if (uris.isNotEmpty()) {
@@ -857,7 +856,7 @@ class TerminalView(context: Context) : View(context) {
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         outAttrs.inputType = InputType.TYPE_NULL
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE
-        // Pictures from the keyboard (story 10): Gboard offers a fresh
+        // Pictures from the keyboard: Gboard offers a fresh
         // screenshot only to a field that says it takes them.
         androidx.core.view.inputmethod.EditorInfoCompat.setContentMimeTypes(outAttrs, arrayOf("image/*"))
         return androidx.core.view.inputmethod.InputConnectionCompat.createWrapper(

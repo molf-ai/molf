@@ -1,4 +1,4 @@
-//! A daemon of another build on this machine (D204, D286, DM20, D313): it
+//! A daemon of another build on this machine: it
 //! is replaced as the window starts, of whatever protocol, without a
 //! question — the sessions stay, the same programs in them.
 
@@ -13,8 +13,8 @@ use live::{
 };
 
 /// The daemon written down as another build's, as an update leaves it:
-/// its record in the lock names another build and `wire` as its protocol
-/// (D242, D286). Its pid, returned.
+/// its record in the lock names another build and `wire` as its protocol.
+/// Its pid, returned.
 fn pretend_other_build(app: &App, wire: &str) -> u32 {
     let Daemon::Running { pid, exe, .. } = running::daemon(&app.dirs) else { panic!("no daemon to pretend with") };
     let exe = exe.expect("the daemon names its program");
@@ -52,7 +52,7 @@ fn other_build_without_sessions() {
     assert!(app.all(&line).is_empty(), "nothing was asked");
 }
 
-/// DM13–DM20: a window started after an update replaces the daemon with
+/// A window started after an update replaces the daemon with
 /// its own build, of another protocol or of this one, and the sessions
 /// stay — the same program, the same screen — with nothing asked.
 #[test]

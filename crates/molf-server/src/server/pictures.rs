@@ -1,4 +1,4 @@
-//! The pixels of a session's pictures (D363), asked for by whoever shows
+//! The pixels of a session's pictures, asked for by whoever shows
 //! its screen and does not hold them. Nothing is kept here of what a
 //! client has: it asks, it is answered, and a client that asks again — on
 //! a new connection, or having dropped the picture to make room — is

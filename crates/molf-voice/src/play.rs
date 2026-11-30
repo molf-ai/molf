@@ -1,5 +1,5 @@
 //! Playing a recording back: the settings window's microphone check, which
-//! records a few seconds and lets the person hear them (C13). Through the
+//! records a few seconds and lets the person hear them. Through the
 //! system's default output, in the output's own rate and format, the way
 //! the recorder takes the input's.
 

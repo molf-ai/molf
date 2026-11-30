@@ -1,5 +1,5 @@
 //! Toasts: an entry popping out of the Activity button's corner — never a
-//! message of its own (D342). It carries the entry's buttons; a note goes
+//! message of its own. It carries the entry's buttons; a note goes
 //! after 5 s, the rest after 10 s, the count paused while the pointer is
 //! over it. A failure with something to do stays in the list after its
 //! toast has gone: the toast's own cross hides the toast, not the entry.
@@ -49,7 +49,7 @@ fn id(entry: &Entry) -> SharedString {
     format!("{:?}-{}", entry.source, entry.seq).into()
 }
 
-/// The toasts waiting, into the window the person is in (D157): the
+/// The toasts waiting, into the window the person is in: the
 /// settings window when it has the focus — a change made there that was
 /// not saved, said behind it in the main window, was never seen — else the
 /// active main window.

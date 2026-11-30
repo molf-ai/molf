@@ -1,4 +1,4 @@
-//! The wire contract, in both encodings (PR2, PR6, PR8, PR12; TS6).
+//! The wire contract, in both encodings.
 
 use molf_proto::{activity::Kind, *};
 use serde_json::json;
@@ -45,7 +45,7 @@ fn both_encodings_carry_the_same_values() {
     }
 }
 
-/// Window and daemon are one build (D99): a kind nobody here knows is a
+/// Window and daemon are one build: a kind nobody here knows is a
 /// broken peer, and the frame that carries it is an error on either side.
 #[test]
 fn a_kind_nobody_knows_is_an_error_on_either_side() {
@@ -59,7 +59,7 @@ fn a_kind_nobody_knows_is_an_error_on_either_side() {
     }
 }
 
-/// The daemon's envelopes have no `Unknown` (D99, D113): the window is the
+/// The daemon's envelopes have no `Unknown`: the window is the
 /// same build, and a kind it does not know is a broken peer, not a newer one.
 #[test]
 fn a_server_message_of_an_unknown_kind_is_an_error() {
@@ -74,7 +74,7 @@ fn a_server_message_of_an_unknown_kind_is_an_error() {
 }
 
 /// The body of a server message is read in place, not buffered first:
-/// the kind comes before the body (D113).
+/// the kind comes before the body.
 #[test]
 fn a_server_message_puts_its_kind_before_its_body() {
     let message = ServerMessage::Update(Update::SessionRemoved { session: SessionId(3) });
@@ -84,7 +84,7 @@ fn a_server_message_puts_its_kind_before_its_body() {
     );
 }
 
-/// A known call with a body of the wrong shape is an error too (PR6).
+/// A known call with a body of the wrong shape is an error too.
 #[test]
 fn a_known_call_with_a_malformed_body_is_an_error() {
     let text = json!({"t": "request", "id": 1, "call": {"call": "resize", "session": "seven", "cols": 80, "rows": 24}});
@@ -292,7 +292,7 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
     }
 }
 
-/// The cell of a showing (D363): two numbers when the client draws, absent
+/// The cell of a showing: two numbers when the client draws, absent
 /// when it does not — and absent is what a client that never heard of it
 /// sends.
 #[test]

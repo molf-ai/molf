@@ -1,5 +1,5 @@
 //! What clients ask of a session: start it, end it, name it, size it,
-//! colour it (DM6, DM8, D289).
+//! colour it.
 
 use std::{
     path::{Path, PathBuf},
@@ -16,7 +16,7 @@ use crate::{
     registry::{Registry, Removed},
 };
 
-/// Names of shells, for "a shell is in the foreground" (T14, D115): only
+/// Names of shells, for "a shell is in the foreground": only
 /// then does the kernel's idea of the folder mean the person's `cd` and not a
 /// build tool's, and only then is closing the tab losing nothing.
 /// By the program's name without its extension — `pwsh`, not `pwsh.exe` —
@@ -25,7 +25,7 @@ const SHELLS: &[&str] =
     &["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "xonsh", "elvish", "powershell", "cmd"];
 
 impl Hub {
-    /// How sessions are started: what a window's hello tells it (D208).
+    /// How sessions are started: what a window's hello tells it.
     pub fn launcher(&self) -> &Launcher {
         &self.launcher
     }
@@ -39,7 +39,7 @@ impl Hub {
     }
 
     /// `theme` is the creator's, with its client number: the first to
-    /// answer the program's questions about colours (T11).
+    /// answer the program's questions about colours.
     pub fn spawn(self: &Arc<Self>, request: Spawn, theme: Option<(u64, Theme)>) -> Result<SessionInfo, CallError> {
         let cwd = existing_dir(request.cwd.as_path())?;
         let entry = {
@@ -63,7 +63,7 @@ impl Hub {
                 entry.set_theme(client, theme);
             }
             // Registered before the pty exists: a program that exits at once
-            // still finds the record its exit belongs to (DM6). Nobody is told
+            // still finds the record its exit belongs to. Nobody is told
             // about the session until it has actually started.
             registry.register(entry.clone());
             entry
@@ -74,8 +74,7 @@ impl Hub {
                 let mut registry = self.registry.lock().unwrap();
                 let info = entry.info();
                 // The reader can finish before spawn lists the entry: an exit
-                // already took the record out, and the row is not resurrected
-                // (DM10).
+                // already took the record out, and the row is not resurrected.
                 if registry.list(entry.id) {
                     registry.broadcast(Update::SessionAdded { session: info.clone() });
                     drop(registry);
@@ -105,8 +104,8 @@ impl Hub {
         prelude: Vec<molf_session::Prelude>,
         desktop: Option<&crate::launch::Desktop>,
     ) -> Result<(), CallError> {
-        // Checked again right at the start, and never replaced by home or `/`
-        // (DM9): a shell in another folder than the one asked for is worse
+        // Checked again right at the start, and never replaced by home or `/`:
+        // a shell in another folder than the one asked for is worse
         // than no shell.
         if !cwd.is_dir() {
             return Err(CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", cwd.display())));
@@ -154,7 +153,7 @@ impl Hub {
         })
     }
 
-    /// `Kill` with `if_idle` (D289, D302): refused, naming the program,
+    /// `Kill` with `if_idle`: refused, naming the program,
     /// while something other than a shell at its prompt is in the
     /// foreground.
     pub fn refuse_if_busy(&self, id: SessionId, incarnation: u32) -> Result<(), CallError> {
@@ -175,7 +174,7 @@ impl Hub {
         if current != incarnation {
             return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
         }
-        // The person closed it: it does not come back (DM12c).
+        // The person closed it: it does not come back.
         self.keeping.kill(&entry);
         if let Some(session) = entry.live() {
             session.kill();
@@ -201,7 +200,7 @@ impl Hub {
     }
 
     /// How many sessions run more than a shell at its prompt, and the first
-    /// one's program: what Shut down daemon would end unasked (D302).
+    /// one's program: what Shut down daemon would end unasked.
     pub fn programs_running(&self) -> Option<(u32, String)> {
         let running: Vec<String> = self.entries().iter().filter_map(|entry| self.running_program(entry)).collect();
         let first = running.first()?.clone();
@@ -209,7 +208,7 @@ impl Hub {
     }
 
     /// The program that ending this session would end besides a shell at
-    /// its prompt (D289, D302), by its process name — empty when the
+    /// its prompt, by its process name — empty when the
     /// process cannot be read. A pty with nothing in front at all has
     /// nothing left to lose.
     fn running_program(&self, entry: &Entry) -> Option<String> {
@@ -226,7 +225,7 @@ impl Hub {
         (!idle).then(|| program_name(&foreground.comm))
     }
 
-    /// The person looked (S10): the agent's state is seen, and a program's
+    /// The person looked: the agent's state is seen, and a program's
     /// notice, having been seen, is gone.
     pub fn mark_seen(self: &Arc<Self>, id: SessionId) -> Result<(), CallError> {
         let entry = self.find(id)?;
@@ -237,7 +236,7 @@ impl Hub {
         Ok(())
     }
 
-    /// The interactive client's geometry (DM8). Not written down: the next
+    /// The interactive client's geometry. Not written down: the next
     /// window to show the session sets its own.
     pub fn resize(&self, entry: &Entry, size: molf_session::Size) {
         entry.resize(size);
@@ -245,10 +244,10 @@ impl Hub {
     }
 
     /// What a program in the session is told its colours are when it asks
-    /// (OSC 4, 10, 11): `client`'s theme (T11). Every client draws the
+    /// (OSC 4, 10, 11): `client`'s theme. Every client draws the
     /// screen in its own, but a program asks once and gets one answer, so
     /// one of them answers — whoever typed there last, as the size follows
-    /// whoever typed last (MB3), or the session's creator before that.
+    /// whoever typed last, or the session's creator before that.
     pub fn set_theme(&self, entry: &Entry, client: u64, theme: Theme) {
         if entry.set_theme(client, theme) {
             self.request_pump();
@@ -285,7 +284,7 @@ pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
 }
 
 /// `~` is the daemon's home: a phone cannot know it and asks for it by
-/// name (spec/mobile.md, MB-4). Anything else is taken as written (DM9).
+/// name. Anything else is taken as written.
 fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
     let not_a_folder =
         |path: &Path| CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", path.display()));

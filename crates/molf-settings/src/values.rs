@@ -2,7 +2,7 @@
 //!
 //! A value that breaks the rule fails to deserialize, so it is rejected by the
 //! same repair loop as a value of the wrong type — its key keeps its last
-//! valid value (S7) — and the schema says the same rule to the person's
+//! valid value — and the schema says the same rule to the person's
 //! editor. There is no second place where the rule is checked.
 
 use std::borrow::Cow;

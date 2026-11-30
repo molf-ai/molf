@@ -60,7 +60,7 @@ import molf.core.ActivityKind
 fun App(bridge: CoreBridge) {
     val state by bridge.state.collectAsStateWithLifecycle()
     // The agents' notifications need a permission from Android 13 on;
-    // asked once there is a host to hear from (spec/mobile.md, MB9).
+    // asked once there is a host to hear from.
     val askNotifications = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) {}
@@ -83,7 +83,7 @@ fun App(bridge: CoreBridge) {
         val snackbars = remember { SnackbarHostState() }
         Toasts(state.toasts, several, snackbars, onShown = bridge::toastShown, onAct = bridge::act)
         // Test tags reach uiautomator as resource ids: what the live layer
-        // taps by (spec/mobile.md, layer 3).
+        // taps by (layer 3).
         Box(
             Modifier.fillMaxSize().safeDrawingPadding().semantics { testTagsAsResourceId = true },
         ) {
@@ -129,7 +129,7 @@ fun App(bridge: CoreBridge) {
                     onVoiceHost = bridge::setVoiceHost,
                 )
                 is Screen.Terminal -> {
-                    // Send a file (story 8): the system's picker, with
+                    // Send a file: the system's picker, with
                     // Recent and its screenshots on top; the session is the
                     // one in front when it was opened.
                     val pickFiles = rememberLauncherForActivityResult(
@@ -154,7 +154,7 @@ fun App(bridge: CoreBridge) {
                         onFiles = { uris -> bridge.sendFiles(screen.host, screen.session, uris.map { context.outgoing(it) }) },
                         linkLost = state.hosts.firstOrNull { it.id == screen.host }?.status?.kind.let { it != null && it != molf.core.HostKind.CONNECTED },
                         activity = activityButton,
-                        // Some host hears it, not only this one (D203).
+                        // Some host hears it, not only this one.
                         voice = screen.host in state.hearing,
                         onMic = {
                             when {
@@ -174,7 +174,7 @@ fun App(bridge: CoreBridge) {
                     onLink = bridge::pair,
                 )
             }
-            // Shared to molf (story 7): which session of the current host.
+            // Shared to molf: which session of the current host.
             state.sharing?.let { files ->
                 val current = state.hosts.firstOrNull { it.id == state.current }
                 if (current != null) {
@@ -258,7 +258,7 @@ private fun ShownTerminal(
     )
 }
 
-/// The viewer over the terminal (MB16), while the core says a picture of
+/// The viewer over the terminal, while the core says a picture of
 /// this terminal is opened. What it draws is read here, in a function of
 /// its own, as the terminal's frames are.
 @Composable
@@ -275,7 +275,7 @@ private fun ShownPicture(bridge: CoreBridge, shown: Screen.Terminal) {
     )
 }
 
-/// The entries to pop up once (D342), as Snackbars: each taken off the
+/// The entries to pop up once, as Snackbars: each taken off the
 /// queue as it is asked for — the host keeps its own queue and shows one at
 /// a time. A failure with Retry carries it and stays long; a note goes
 /// soon. Whatever a Snackbar's button does is the entry's act, as in the

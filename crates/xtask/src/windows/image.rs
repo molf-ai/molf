@@ -11,8 +11,8 @@ use std::{
 
 use super::vm::{self, Disks, Home, Vm};
 
-/// The evaluation of Windows 11 Enterprise, current release (decided by the
-/// owner, spec/windows.md). Microsoft publishes no hash: the file is pinned
+/// The evaluation of Windows 11 Enterprise, current release (a deliberate
+/// choice). Microsoft publishes no hash: the file is pinned
 /// by the first download (`iso/win11.txt`), and a different file behind the
 /// same link is a reason to rebuild the image, not an error.
 const ISO_LINK: &str = "https://go.microsoft.com/fwlink/?LinkId=2382600&clcid=0x409&culture=en-us&country=us";

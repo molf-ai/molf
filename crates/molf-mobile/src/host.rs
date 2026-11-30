@@ -1,11 +1,11 @@
-//! One paired daemon, as the phone carries out its link (MB2, MB7): the
+//! One paired daemon, as the phone carries out its link: the
 //! connection, the screens the phone looks at, and a thread that turns
 //! whatever happened — a try's outcome, the daemon's news, a timer — into
 //! events of the link's core (`molf_core::link`) and the list's
 //! (`molf_core::sessions`, `molf_core::attention`), and does what they
 //! answer. The thread waits; it decides nothing: when to try, when to give
 //! up, what to do on the return from the background is the core's, the
-//! same as the window's (D238, D249).
+//! same as the window's.
 //!
 //! Every address of the host is tried at once and the first handshake
 //! wins. A new connection voids every screen held: each showing is
@@ -49,10 +49,10 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const ANSWER: Duration = Duration::from_secs(10);
 /// How long a ping on return may take before the connection is remade.
 const PING_WAIT: Duration = Duration::from_secs(3);
-/// How long connections outlive the app's trip to the background (D126).
+/// How long connections outlive the app's trip to the background.
 pub const BACKGROUND_GRACE: Duration = Duration::from_secs(30);
 
-/// The phone's link (D238, MB7): a lost connection is made again at once —
+/// The phone's link: a lost connection is made again at once —
 /// on a phone it is mostly a change of network, or a socket Android cut —
 /// a host out of reach is tried at every client's pace, a daemon stopped
 /// on purpose cannot be started from here and is tried for, and the
@@ -76,18 +76,17 @@ pub(crate) struct HostModel {
     /// The connection of the latest try that reached the daemon.
     client: Option<Arc<Client>>,
     extra_keys: Option<Vec<Vec<ExtraKey>>>,
-    /// Voice input on at the host (V8): off until the daemon says.
+    /// Voice input on at the host: off until the daemon says.
     voice: bool,
     /// The daemon's home, what session folders are shown from.
     pub(crate) home: Option<std::path::PathBuf>,
-    /// What the host calls itself, as its hello or its state last said
-    /// (D218).
+    /// What the host calls itself, as its hello or its state last said.
     name: Option<String>,
     showings: HashMap<SessionId, Showing>,
     /// Typing while a daemon that said it restarts is away, for the next
-    /// one (DM13–DM20).
+    /// one.
     held: molf_core::link::held::Held,
-    /// Who types on this phone to this host, on every connection (D361):
+    /// Who types on this phone to this host, on every connection:
     /// what the last one did not deliver goes to the next.
     typist: Arc<Typist>,
 }
@@ -98,7 +97,7 @@ impl HostModel {
         self.client.clone().filter(|_| self.link.connected())
     }
 
-    /// The pictures the screens shown name now (D363), and whether the
+    /// The pictures the screens shown name now, and whether the
     /// daemon can be asked for them: the link serves. Without it they are
     /// named all the same — those held are on the screen still.
     fn pictures(&mut self) -> (Vec<Named>, bool) {
@@ -204,8 +203,7 @@ impl HostLink {
         }
     }
 
-    /// How the host stands, as the core decides it for every client
-    /// (D254, D260).
+    /// How the host stands, as the core decides it for every client.
     pub fn status(&self) -> HostStatus {
         HostStatus::of(&self.model.lock().link)
     }
@@ -252,7 +250,7 @@ impl HostLink {
         molf_core::provider::Candidate { key, connected: self.client().is_some(), voice }
     }
 
-    /// The host's own name, once its daemon has said it (D218).
+    /// The host's own name, once its daemon has said it.
     pub fn name(&self) -> Option<String> {
         self.model.lock().name.clone()
     }
@@ -288,7 +286,7 @@ impl HostLink {
         })
     }
 
-    /// The picture under the finger (MB16): at `col` cells from the left
+    /// The picture under the finger: at `col` cells from the left
     /// edge — fractional — and `down` of a cell from the top of absolute
     /// row `row`. The one drawn on top there among those a person sees:
     /// one the phone draws nothing for — not heard of yet, or gone at the
@@ -316,8 +314,8 @@ impl HostLink {
         self.pictures_moved();
     }
 
-    /// The showing changed size — rotation, the keyboard, a pinch (MB7):
-    /// the pty takes the phone's size (MB3).
+    /// The showing changed size — rotation, the keyboard, a pinch:
+    /// the pty takes the phone's size.
     pub fn resize(&self, session: SessionId, grid: Grid) {
         let (cols, rows, cell) = {
             let mut model = self.model.lock();
@@ -329,7 +327,7 @@ impl HostLink {
             showing.replica.overscan = overscan(showing.rows);
             (showing.cols, showing.rows, showing.cell)
         };
-        // The cell travels with the size (T3a, D364): whoever types, his
+        // The cell travels with the size: whoever types, his
         // size and his cell are the session's.
         self.send(Call::Resize {
             session,
@@ -370,11 +368,11 @@ impl HostLink {
     }
 
     /// A tap over the cell (`col`, `row`). While the program has the mouse
-    /// (D107) it is that program's click — pressed and let go there, as a
+    /// it is that program's click — pressed and let go there, as a
     /// mouse would — and the answer is `true`; otherwise nothing is sent,
-    /// and the tap is the interface's to show the keyboard (MB12). The
+    /// and the tap is the interface's to show the keyboard. The
     /// core decides, as for the swipe: it holds the copy of the screen
-    /// that knows the mode (D141).
+    /// that knows the mode.
     pub fn tap(&self, session: SessionId, incarnation: Option<u32>, col: u16, row: u16) -> bool {
         let mouse = self.model.lock().showings.get(&session).is_some_and(|s| s.replica.screen.mouse);
         if mouse {
@@ -386,7 +384,7 @@ impl HostLink {
     }
 
     /// Input to the session's current process; nothing without the
-    /// process's incarnation (PR12). Without a connection it is held while
+    /// process's incarnation. Without a connection it is held while
     /// a restart's next daemon is awaited, and dropped otherwise.
     pub fn input(&self, session: SessionId, incarnation: Option<u32>, event: InputEvent) {
         let Some(incarnation) = incarnation else { return };
@@ -431,7 +429,7 @@ impl HostLink {
 
     /// Copy, second half: the text, read by the daemon — soft-wrapped rows
     /// come back as the one line they are, and rows the phone never held
-    /// are there (T6). Blocks for the answer. Without a connection, the rows
+    /// are there. Blocks for the answer. Without a connection, the rows
     /// the phone held are the text; a history renumbered since is `Err`
     /// with the refusal — nothing is copied rather than other text.
     /// The connection is handed in, taken out of the link beforehand: the
@@ -507,11 +505,11 @@ fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, at
             cols,
             rows,
             // The pace is the link's: each screen waits for the ack of the
-            // last (MB8, D144).
+            // last.
             interval_ms: None,
             observer: false,
             overscan: overscan(rows),
-            // The phone's own cell, once its view has said it (D364): a
+            // The phone's own cell, once its view has said it: a
             // showing that names none leaves the session's as it was.
             cell: cell.map(crate::types::CellSize::wire),
         },
@@ -522,7 +520,7 @@ fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, at
 }
 
 /// A wait the link asked for: one of every link's, or the end of a trip's
-/// grace (D126).
+/// grace.
 enum Due {
     Link(Timer),
     Grace(u64),
@@ -676,7 +674,7 @@ impl Worker {
     fn carry_out(&mut self, effect: Effect) {
         match effect {
             // Never `replace`: that is the window's word to a daemon of
-            // another build (D204), which the phone does not reach.
+            // another build, which the phone does not reach.
             Effect::Link(common::Effect::Connect { attempt, .. }) => self.connect(attempt),
             Effect::Link(common::Effect::Schedule(timer, wait)) => {
                 self.timers.push((Instant::now() + wait, Due::Link(timer)))
@@ -688,7 +686,7 @@ impl Worker {
             Effect::Link(common::Effect::Subscribe(attempt)) => {
                 let Some(client) = self.model.lock().client.clone() else { return };
                 // Ahead of anything spawned or typed from here: what a
-                // program started from the phone hears its colours are (T11).
+                // program started from the phone hears its colours are.
                 client.send(Call::SetTheme(crate::types::THEME));
                 // Answered through the connection's own order: nothing that
                 // follows the snapshot is taken in before it.
@@ -700,7 +698,7 @@ impl Worker {
             Effect::Ping(attempt) => {
                 let Some(client) = self.model.lock().client.clone() else { return };
                 // A half-open socket on Android says it is open and is not
-                // (MB7, orca's issue 5049): the answer is what proves it.
+                // (orca's issue 5049): the answer is what proves it.
                 let to_self = self.to_self.clone();
                 let _ = std::thread::Builder::new().name("ping".into()).spawn(move || {
                     let alive = !matches!(client.call_blocking(Call::ConnectionStats, PING_WAIT), CallResult::Error(_));
@@ -806,7 +804,7 @@ impl Worker {
         })
     }
 
-    /// The daemon's state came (D259): the list into the core, the showings
+    /// The daemon's state came: the list into the core, the showings
     /// of sessions the daemon no longer has are over, and the rest is taken
     /// as a change would be.
     fn synced(&mut self, attempt: Attempt, result: CallResult) {
@@ -868,7 +866,7 @@ impl Worker {
         }
     }
 
-    /// The showings let go for the background (MB7): the daemon stops
+    /// The showings let go for the background: the daemon stops
     /// sending screens; the copies stay for the return.
     fn detach(&self) {
         let (client, sessions) = {
@@ -916,7 +914,7 @@ impl Worker {
                 };
                 match outcome {
                     Ok(()) => self.inner.listener.screen_changed(self.host.clone(), delta.session.0),
-                    // Out of step: a full screen is the way back (PR3).
+                    // Out of step: a full screen is the way back.
                     Err(()) => {
                         tracing::info!(session = delta.session.0, "screen out of step, attaching again");
                         let client = self.model.lock().client.clone();
@@ -946,16 +944,15 @@ impl Worker {
             | Update::OpenWindow { .. }
             | Update::Clipboard { .. }
             | Update::DaemonSettings(_)
-            // The daemon stopping on purpose is the window's switch (D105);
+            // The daemon stopping on purpose is the window's switch;
             // to the phone its close says it, and the link tries for the
             // next one.
             | Update::ShuttingDown
-            // The typist's, taken by the connection itself (D361).
+            // The typist's, taken by the connection itself.
             | Update::InputTaken { .. } => {}
             // The daemon leaves for another and its sessions stay, as in the
             // window: typing is held for the next one, which is tried for at
-            // once, and the host looks connected for a moment longer
-            // (DM13–DM20).
+            // once, and the host looks connected for a moment longer.
             Update::Restarting => {
                 self.model.lock().held.start(Instant::now());
                 self.link(common::Event::Restart.into());
@@ -1008,9 +1005,9 @@ impl Worker {
     }
 }
 
-/// Every address at once; the first handshake wins (MB4). Blocks up to
+/// Every address at once; the first handshake wins. Blocks up to
 /// `CONNECT_TIMEOUT`. A daemon that answered and refused the phone's
-/// certificate on any address is the answer when none let it in (D250).
+/// certificate on any address is the answer when none let it in.
 pub fn connect_first(
     addrs: &[SocketAddr],
     config: Arc<rustls::ClientConfig>,

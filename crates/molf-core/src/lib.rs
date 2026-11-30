@@ -1,5 +1,5 @@
-//! What a client of molf decides, apart from how it carries it out (D248,
-//! D249). The window (GPUI) and the phone (its own threads behind UniFFI)
+//! What a client of molf decides, apart from how it carries it out.
+//! The window (GPUI) and the phone (its own threads behind UniFFI)
 //! are executors: they turn what happened to them into events of these
 //! automata and carry out the effects that come back, in their order. None
 //! of them decides anything of its own about hosts and sessions.

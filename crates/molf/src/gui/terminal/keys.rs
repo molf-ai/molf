@@ -1,4 +1,4 @@
-//! A GPUI keystroke as the wire wants it (T4, PR5).
+//! A GPUI keystroke as the wire wants it.
 //!
 //! No encoding happens here. The window says which key, which modifiers and
 //! what the key would type; the engine on the daemon turns that into bytes
@@ -34,7 +34,7 @@ pub fn key_input(keystroke: &Keystroke, action: KeyAction) -> KeyInput {
 }
 
 /// `terminal::SendKeystroke` carries a keystroke as text (`ctrl-shift-c`), the
-/// way a keymap file spells it (C8).
+/// way a keymap file spells it.
 pub fn parse(source: &str) -> Option<KeyInput> {
     let keystroke = Keystroke::parse(source).ok()?;
     Some(key_input(&keystroke, KeyAction::Press))

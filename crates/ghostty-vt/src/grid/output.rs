@@ -1,15 +1,14 @@
-//! A session's recent output as text, for bringing it back after a reboot
-//! (D334, D335; spec/daemon.md DM12a).
+//! A session's recent output as text, for bringing it back after a reboot.
 //!
 //! Two halves, split by the terminal's lock. [`Term::capture_output`] runs
 //! under it and only reads. On the primary screen that is the last lines as
 //! VT, already final. While a full-screen program holds the alternate
 //! screen it is more: the program's frame and a snapshot of the whole
 //! engine — the primary history is not on view, and the engine formats
-//! only the screen on view (write-cost.md: 6.4 ms for the snapshot of a
+//! only the screen on view (measured at 6.4 ms for the snapshot of a
 //! busy session). No cache instead: `:!cmd` in vim writes to the primary
 //! screen and returns within one chunk of output, which no "screen
-//! changed" flag sees (D335). [`Capture::finish`] runs anywhere else: it
+//! changed" flag sees. [`Capture::finish`] runs anywhere else: it
 //! owns nothing of the terminal, so the expensive part — decoding the
 //! snapshot, leaving the alternate screen in a copy, formatting its
 //! primary history, 17 ms — never makes the session's output wait.
@@ -159,7 +158,7 @@ impl Capture {
     /// The text to write down. For the alternate screen this decodes the
     /// snapshot into a copy, leaves the alternate screen there and reads the
     /// primary history from it — milliseconds, which is why it is done here
-    /// and not under the lock (write-cost.md: 17 ms against 6.4 for the
+    /// and not under the lock (measured: 17 ms against 6.4 for the
     /// snapshot alone).
     pub fn finish(self) -> Result<SavedOutput, SnapshotError> {
         match self {
@@ -363,8 +362,8 @@ mod tests {
         assert_eq!(saved.marks, [Some(1)]);
     }
 
-    /// The property D335 rests on: under the lock, only reading. What comes
-    /// out owns no part of the terminal — the rest is done after the lock
+    /// The property this split rests on: under the lock, only reading. What
+    /// comes out owns no part of the terminal — the rest is done after the lock
     /// is released and the terminal itself is gone.
     #[test]
     fn finishing_needs_neither_the_lock_nor_the_terminal() {

@@ -1,4 +1,4 @@
-//! A picture that moves ahead of the daemon's viewport (T7).
+//! A picture that moves ahead of the daemon's viewport.
 //!
 //! The viewport is the daemon's, and a move of it is a round trip: under a
 //! finger on a phone a network away, or a trackpad that moves by pixels, a

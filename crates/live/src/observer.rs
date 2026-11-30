@@ -2,7 +2,7 @@
 //!
 //! A test asserts on sessions and screens the way any client sees them: over
 //! the protocol. A screen is read by an observer attach, which neither
-//! resizes nor scrolls what the window shows (DM10), so looking cannot change
+//! resizes nor scrolls what the window shows, so looking cannot change
 //! what is looked at.
 
 use std::{sync::Arc, time::Duration};
@@ -48,7 +48,7 @@ impl Observer {
         self.sessions().is_some()
     }
 
-    /// Which start of the daemon answers (PR16): incarnations count within
+    /// Which start of the daemon answers: incarnations count within
     /// one run, so a new run is told apart by this, not by them.
     pub fn run(&mut self) -> Option<String> {
         Some(self.client()?.hello.run.clone())
@@ -86,7 +86,7 @@ impl Observer {
         )
     }
 
-    /// The pictures standing on the session's screen (D363), in the order
+    /// The pictures standing on the session's screen, in the order
     /// they are drawn.
     pub fn pictures(&mut self, id: SessionId) -> Option<Vec<molf_proto::Placement>> {
         Some(self.replica(id)?.screen.images)
@@ -116,7 +116,7 @@ impl Observer {
         Some(replica)
     }
 
-    /// Stops the daemon as every client does, through its master (D319),
+    /// Stops the daemon as every client does, through its master,
     /// and waits for it to be gone.
     pub fn shutdown(&mut self) {
         if let Err(error) = molf_platform::running::stop(&self.dirs) {

@@ -3,7 +3,7 @@ use std::{path::Path, time::Duration};
 use super::pair_fresh;
 use crate::mobile::{daemon::Daemon, emulator::Emulator};
 
-/// MB-3: the terminal on the phone — the screen, typing from both sides
+/// The terminal on the phone — the screen, typing from both sides
 /// with the size following whoever typed last, rotation, the rows of
 /// keys from daemon.json changing live, and `cat -v` reading the rows.
 pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
@@ -14,7 +14,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.wait_for_text("term")?;
     emulator.tap_text("term")?;
     emulator.wait_for_tag("TerminalView")?;
-    // No `voice.enabled` in this daemon's json: no microphone key (V8).
+    // No `voice.enabled` in this daemon's json: no microphone key.
     emulator.wait_for_tag("text-line-key")?;
     if emulator.has_tag("mic")? {
         return Err("the microphone key is there with voice off".into());
@@ -91,7 +91,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.type_text("q")?;
     std::thread::sleep(Duration::from_secs(1));
 
-    // A program with the mouse (D107): the swipe is its wheel — `cat -v`
+    // A program with the mouse: the swipe is its wheel — `cat -v`
     // shows the SGR reports, wheel up is button 64 — a tap its click, and
     // CTRL+c ends it.
     desk.type_line(&term, "printf '\\033[?1000h\\033[?1006h'; cat -v")?;
@@ -99,7 +99,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.swipe_tag("TerminalView", 300)?;
     // As the dump writes `<`.
     emulator.wait_for_text("^[[&lt;64;")?;
-    // A tap is its click (MB12): the left button, button 0, pressed and
+    // A tap is its click: the left button, button 0, pressed and
     // let go. The keyboard comes from its key in the rows.
     emulator.tap_tag("TerminalView")?;
     emulator.wait_for_text("^[[&lt;0;")?;
@@ -120,7 +120,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.key(66)?;
     emulator.wait_for_text("from-the-line")?;
 
-    // The shell ends on CTRL+d: the daemon drops the session (DM10) and
+    // The shell ends on CTRL+d: the daemon drops the session and
     // the phone is back on the list, with no row for it.
     emulator.tap_tag("TerminalView")?;
     emulator.tap_text("CTRL")?;

@@ -1,4 +1,4 @@
-//! A picture opened to be looked at alone (D365): a layer over the
+//! A picture opened to be looked at alone: a layer over the
 //! window's content, as `ssh`'s question is a sheet in it — not a window
 //! of the desktop's. The top bar stays out from under it: where the
 //! window draws its own frame, that is where it is moved and closed.

@@ -8,7 +8,7 @@
 
 use molf_settings::problem::ContextError;
 
-/// The contexts the window puts on the focus path (C9). Used for the schema's
+/// The contexts the window puts on the focus path. Used for the schema's
 /// suggestions and for catching a misspelt name; a name that is not here is
 /// not an error, because the widget library has contexts of its own.
 pub const CONTEXTS: &[&str] =

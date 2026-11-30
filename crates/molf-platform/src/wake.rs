@@ -5,11 +5,11 @@
 //! its socket and the read end of a pipe. Anybody with something for that
 //! client — the screen pump, a session's event — writes a byte.
 //! The alternative the spike used was a 16 ms read timeout as a frame clock,
-//! which is sixty wake-ups a second per client with nothing to say (A8).
+//! which is sixty wake-ups a second per client with nothing to say.
 //!
 //! On Windows the same shape stands on `WSAPoll`, which waits on sockets
 //! only: the pipe is a pair of AF_UNIX sockets, and everything waited on
-//! with it is a socket too (spec/windows.md, slice 2). Linux and macOS keep
+//! with it is a socket too. Linux and macOS keep
 //! their one `poll`.
 
 #[cfg(unix)]
@@ -75,8 +75,7 @@ fn pipe() -> io::Result<[OwnedFd; 2]> {
 /// macOS has no `pipe2`: the window between the two calls stays open there.
 /// Closing it would take a lock every fork in the process honours, and the
 /// standard library's `Command` takes none. A shell is covered all the same:
-/// the holder that starts it closes everything it inherited above stderr
-/// (D153).
+/// the holder that starts it closes everything it inherited above stderr.
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 fn pipe() -> io::Result<[OwnedFd; 2]> {
     let mut fds = [0 as RawFd; 2];

@@ -1,4 +1,4 @@
-//! The Windows stand (spec/windows.md, slice 1): a Windows 11 VM under KVM
+//! The Windows stand: a Windows 11 VM under KVM
 //! that `xtask` builds from Microsoft's evaluation ISO and drives over ssh.
 //!
 //! - `cargo xtask windows-image [--rebuild]` — the base image (image.rs).
@@ -9,7 +9,7 @@
 //!   on this host pairing with the stand's daemon over its network card),
 //!   `hosts` (the stand's window reaching this host over Win32-OpenSSH).
 //! - `cargo xtask windows-package` — a release build in a fresh VM, packed
-//!   as the zip a person unpacks, in `target/windows-package/` (slice 10).
+//!   as the zip a person unpacks, in `target/windows-package/`.
 //! - `cargo xtask windows <verb>` — the same pieces by hand, for working on
 //!   the port: `up` (a fresh VM that stays), `sync`, `run -- <command>`
 //!   (over ssh, Session 0), `desk -- <command>` (in molf's desktop session),
@@ -133,7 +133,7 @@ fn up(home: &Home) -> Result<Vm, String> {
     Ok(vm)
 }
 
-/// The days the evaluation has left (D265: the image is rebuilt when it
+/// The days the evaluation has left (the image is rebuilt when it
 /// runs out, and this is the reminder).
 fn evaluation_left(ssh: &Ssh) {
     let query = "powershell -NoProfile -Command \"(Get-CimInstance SoftwareLicensingProduct | Where-Object { $_.PartialProductKey -and $_.Name -like 'Windows*' } | Select-Object -First 1).GracePeriodRemaining\"";
@@ -147,7 +147,7 @@ fn evaluation_left(ssh: &Ssh) {
 }
 
 /// This tree into C:\molf: what git tracks, plus the three things it does not
-/// that the build needs — the Ghostty tree (D82), the patched crates (D271),
+/// that the build needs — the Ghostty tree, the patched crates,
 /// which the dev shell has just prepared, and molf's ConPTY, fetched here.
 /// Modification times travel with the files, so cargo rebuilds only what
 /// changed since the last run.
@@ -295,9 +295,9 @@ type Step = fn(&Ssh, &Path) -> Result<(), String>;
 const STEPS: &[(&str, Step)] =
     &[("stand", stand), ("layer1", layer1), ("layer3", layer3), ("phone", phone), ("hosts", hosts)];
 
-/// Slice 1's check: GPUI's own example opens a window on WARP in molf's
+/// The first check: GPUI's own example opens a window on WARP in molf's
 /// desktop session, and xa11y-windows reads its tree through UIA — the
-/// platform and the bridge before any code of ours (research/windows-stand).
+/// platform and the bridge before any code of ours.
 fn stand(ssh: &Ssh, _out: &Path) -> Result<(), String> {
     ssh.check(&in_tree("cargo build --locked --manifest-path research\\windows-stand\\Cargo.toml --bins"))?;
     match desk(ssh, "M:\\target\\debug\\probe.exe", None)? {
@@ -306,7 +306,7 @@ fn stand(ssh: &Ssh, _out: &Path) -> Result<(), String> {
     }
 }
 
-/// Layers 1 and 2 (TS1, TS2) over ssh: every test of the workspace but the
+/// Layers 1 and 2 over ssh: every test of the workspace but the
 /// live ones. Session 0 is enough — nothing here shows a window.
 fn layer1(ssh: &Ssh, _out: &Path) -> Result<(), String> {
     // xtask is the host's: it drives QEMU and the emulator, and has no
@@ -317,7 +317,7 @@ fn layer1(ssh: &Ssh, _out: &Path) -> Result<(), String> {
     ssh.check(&in_tree("cargo test --locked --workspace --exclude live --exclude xtask"))
 }
 
-/// Layer 3 (slice 3): the application and the test binary built over ssh,
+/// Layer 3: the application and the test binary built over ssh,
 /// the scenarios run in molf's desktop session, one at a time — the
 /// desktop and its keyboard are one for all of them.
 fn layer3(ssh: &Ssh, _out: &Path) -> Result<(), String> {
@@ -366,7 +366,7 @@ fn package(home: &Home) -> Result<(), String> {
     result
 }
 
-/// The phone over the network (slice 8): the stand's daemon listens on its
+/// The phone over the network: the stand's daemon listens on its
 /// network card, and a phone's core on this host pairs with it through the
 /// port QEMU forwards — through Windows' own firewall. Refused first, as a
 /// first start is until the person answers the firewall's question; let in
@@ -446,12 +446,12 @@ fn forward(link: &str, addr: &str) -> String {
     format!("{head}?{}", parts.join("&"))
 }
 
-/// Another host over `ssh` (slice 9): the stand's window, through the
+/// Another host over `ssh`: the stand's window, through the
 /// system's Win32-OpenSSH, reaches an `sshd` of this host's live layer
 /// (`stand_far.rs`), whose `molf-server proxy` starts a daemon there; a
 /// session of it shows in the window, and what the window types in it is
 /// read here. The far server is built as `unknown`, the build the stand's
-/// tree — copied without `.git` — calls itself (D204).
+/// tree — copied without `.git` — calls itself.
 fn hosts(ssh: &Ssh, out: &Path) -> Result<(), String> {
     let workspace = workspace();
     let far_target = workspace.join("target/windows-hosts");

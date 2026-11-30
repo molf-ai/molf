@@ -325,7 +325,7 @@ impl Emulator {
 
     /// Back, once or twice — the keyboard takes the first one when it is
     /// open — until the tagged view is on screen. A tag, not a word: the
-    /// list's title is the host's name (D149), which a scenario does not
+    /// list's title is the host's name, which a scenario does not
     /// know in advance.
     pub fn back_until(&self, tag: &str) -> Result<(), String> {
         for _ in 0..3 {

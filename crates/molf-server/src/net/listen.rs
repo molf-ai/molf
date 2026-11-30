@@ -1,4 +1,4 @@
-//! Where the daemon listens for phones (MB5, D126): `net.listen` names
+//! Where the daemon listens for phones: `net.listen` names
 //! interfaces or addresses, never everything; the addresses of a named
 //! interface are read from the kernel and followed as they come and go.
 
@@ -25,7 +25,7 @@ pub enum ListenSpec {
 
 impl ListenSpec {
     /// `<interface>:<port>`, `<ip>:<port>` or `[<ipv6>]:<port>`. A wildcard
-    /// is refused here: it is not an address of anything (D126).
+    /// is refused here: it is not an address of anything.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
         if let Ok(addr) = text.parse::<SocketAddr>() {
@@ -66,7 +66,7 @@ pub trait AddressSource: Send + Sync {
     fn addresses(&self, interface: &str) -> Vec<IpAddr>;
 
     /// Every interface with an address, loopback left out: what the
-    /// settings window offers to listen on (C13). Link-local IPv6 is left
+    /// settings window offers to listen on. Link-local IPv6 is left
     /// out as in `resolve`.
     fn interfaces(&self) -> Vec<(String, Vec<IpAddr>)> {
         Vec::new()

@@ -38,7 +38,7 @@ import molf.core.SessionRow
 /// progress count in.
 internal fun megabytes(bytes: Long): String = String.format(java.util.Locale.ROOT, "%.1f", bytes / 1_000_000.0)
 
-/// The Send to sheet (D315, story 7): what was shared, and the sessions of
+/// The Send to sheet: what was shared, and the sessions of
 /// the current host — the one opened last first, the rest in home's order.
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable

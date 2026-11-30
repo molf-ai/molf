@@ -31,8 +31,7 @@ import molf.core.Storage
 
 /// Which screen is in front. One stack of at most two: home — the
 /// sessions of the current host — and what was opened from it. There
-/// is no screen of hosts: the current one is picked in home's bar
-/// (D149).
+/// is no screen of hosts: the current one is picked in home's bar.
 sealed interface Screen {
     data object Home : Screen
     data object Pair : Screen
@@ -46,7 +45,7 @@ enum class PairError { NotALink, Unreachable, Refused, Failed }
 /// home may show rows of several.
 data class SessionId(val host: String, val id: ULong)
 
-/// A Stop the person is asked about (S2): the session, and the process in
+/// A Stop the person is asked about: the session, and the process in
 /// it the question is about — a yes ends that one, not a shell that
 /// replaced it meanwhile.
 data class Stopping(val session: SessionId, val incarnation: UInt, val program: String)
@@ -56,7 +55,7 @@ data class Stopping(val session: SessionId, val incarnation: UInt, val program: 
 data class AppState(
     val hosts: List<HostInfo> = emptyList(),
     val sessions: Map<String, List<SessionRow>> = emptyMap(),
-    /// The host home shows, as the core decided (D149); none only while
+    /// The host home shows, as the core decided; none only while
     /// nothing is paired.
     val current: String? = null,
     val screen: Screen = Screen.Home,
@@ -64,15 +63,15 @@ data class AppState(
     val pairError: PairError? = null,
     val extraKeys: Map<String, List<ExtraKeyRow>> = emptyMap(),
     /// Hosts whose sessions a dictation can go into: some host would
-    /// hear it (D203, V8). Asked of the core when hosts or their settings
+    /// hear it. Asked of the core when hosts or their settings
     /// move, not while drawing.
     val hearing: Set<String> = emptySet(),
-    /// The line under Runs on in Settings, as the core decides it (D255);
+    /// The line under Runs on in Settings, as the core decides it;
     /// none while there is nothing to choose from, and then no row.
     val runsOn: RunsOn? = null,
     val textLine: Boolean = false,
     /// Everything molf tells the person beside a terminal, most urgent
-    /// first (D342): the icon in the bar and its sheet draw it.
+    /// first: the icon in the bar and its sheet draw it.
     val activity: List<ActivityEntry> = emptyList(),
     /// The number of that list: one told later with a lower number is
     /// older, and is dropped.
@@ -93,7 +92,7 @@ data class AppState(
     val lastOpened: SessionId? = null,
 )
 
-/// A file on its way to a session (D315): what the interface read of it —
+/// A file on its way to a session: what the interface read of it —
 /// its name and size, `-1` when the provider would not say — and how to
 /// open it, every time anew: the core's Retry reads it again. `preview` is
 /// a small picture of it for the Send to sheet, where the provider has one.
@@ -104,7 +103,7 @@ data class Outgoing(
     val open: () -> java.io.InputStream?,
 )
 
-/// An [Outgoing] as the core reads it (D343): opened anew on each of the
+/// An [Outgoing] as the core reads it: opened anew on each of the
 /// core's tries, read in pieces on its thread. A provider that would not
 /// say the size is read whole first.
 internal class OutgoingSource(private val file: Outgoing) : molf.core.OutgoingFile {
@@ -161,7 +160,7 @@ internal class OutgoingSource(private val file: Outgoing) : molf.core.OutgoingFi
 /// one arriving for another session is dropped in the same `update`.
 data class Frame(val host: String, val session: ULong, val screen: ScreenSnapshot? = null)
 
-/// A dictation under way (MB12): its target, how long, how loud, and
+/// A dictation under way: its target, how long, how loud, and
 /// whether it is at the service now.
 data class Dictation(
     val host: String,
@@ -192,10 +191,10 @@ class CoreBridge(
     /// apart could reach the daemon the other way round. Not the pty's:
     /// a keystroke does not wait behind them.
     private val control: CoroutineScope = ControlScope,
-    /// Files are handed to the core down a lane of their own (D315).
+    /// Files are handed to the core down a lane of their own.
     private val filesLane: CoroutineScope = FilesScope,
-    /// Pictures are decoded off every lane above and off the main thread
-    /// (MB15): a screenshot is a moment of work on a core of its own.
+    /// Pictures are decoded off every lane above and off the main thread:
+    /// a screenshot is a moment of work on a core of its own.
     decoding: CoroutineScope = DecodeScope,
     makeCore: (Storage, Listener) -> CoreInterface = { s, l -> Core(s, l, deviceName) },
 ) {
@@ -205,10 +204,10 @@ class CoreBridge(
     private val _frame = MutableStateFlow<Frame?>(null)
     val frame: StateFlow<Frame?> = _frame
 
-    /// The bitmaps of the pictures the screens draw (MB15).
+    /// The bitmaps of the pictures the screens draw.
     val pictures = Pictures(decoding)
 
-    /// The picture opened in the viewer (MB16) and what the viewer draws
+    /// The picture opened in the viewer and what the viewer draws
     /// of it, as the core last said; `null` while none is opened. Whether
     /// one is opened is the core's to say and nobody else's: it closes the
     /// viewer itself — the picture's daemon started anew — and a second
@@ -230,7 +229,7 @@ class CoreBridge(
         screen is Screen.Terminal && screen.host == viewed.host && screen.session == viewed.session
 
     /// The state with `hosts` in it, and what home shows as the core
-    /// decides it from `wanted` (D149): a forgotten current gives way.
+    /// decides it from `wanted`: a forgotten current gives way.
     /// What is kept per host goes with a host no longer paired: a host
     /// forgotten and paired again starts from its fresh list, not the one
     /// it had; a new one gets its key rows once.
@@ -250,7 +249,7 @@ class CoreBridge(
         )
     }
 
-    /// The hosts into whose sessions a dictation would be heard (D203).
+    /// The hosts into whose sessions a dictation would be heard.
     private fun hearing(hosts: List<HostInfo>): Set<String> =
         hosts.mapNotNullTo(HashSet()) { host -> host.id.takeIf { core.dictationHost(it) != null } }
 
@@ -265,7 +264,7 @@ class CoreBridge(
             val sessions = core.sessions(host)
             val hosts = core.hosts()
             _state.update { state ->
-                // The session in front is gone — its process ended (DM10),
+                // The session in front is gone — its process ended,
                 // or the desk stopped it: there is nothing left to show, so
                 // the list comes back, as the window's tab closes.
                 val shown = state.screen
@@ -295,7 +294,7 @@ class CoreBridge(
         override fun settingsChanged(host: String) {
             val rows = core.extraKeys(host)
             // Voice on or off here may change who hears a dictation
-            // everywhere (D203), and whether there is a choice (D255).
+            // everywhere, and whether there is a choice.
             val hosts = core.hosts()
             val hearing = hearing(hosts)
             _state.update {
@@ -345,12 +344,12 @@ class CoreBridge(
         }
     }
 
-    /// Where an undelivered dictation goes: the clipboard (V4).
+    /// Where an undelivered dictation goes: the clipboard.
     var keep: ((String) -> Unit)? = null
 
     private var recorder: Recorder? = null
 
-    /// The microphone opens for the session in front (V1, V2); the
+    /// The microphone opens for the session in front; the
     /// interface has asked for the permission before this.
     fun startDictation(context: android.content.Context) {
         val shown = _state.value.screen as? Screen.Terminal ?: return
@@ -366,7 +365,7 @@ class CoreBridge(
         }.also { it.start() }
     }
 
-    /// The button again: stop and send (V1).
+    /// The button again: stop and send.
     fun stopDictation() {
         val current = _state.value.dictation ?: return
         recorder?.stop()
@@ -384,16 +383,16 @@ class CoreBridge(
     }
 
     /// Whether a dictation into a session of `host` would be heard by
-    /// some host (D203): the core's rule, asked again at the tap.
+    /// some host: the core's rule, asked again at the tap.
     private fun canDictate(host: String): Boolean = core.dictationHost(host) != null
 
-    /// Runs on in the phone's settings (D214), or Automatic with `null`.
+    /// Runs on in the phone's settings, or Automatic with `null`.
     /// On the control lane: two choices in a row are kept in that order.
     fun setVoiceHost(host: String?) {
         control.launch { core.setVoiceHost(host) }
     }
 
-    /// Who posts the agents' notifications (MB9); none on the JVM.
+    /// Who posts the agents' notifications; none on the JVM.
     var notifier: Notifier? = null
 
     /// The showing's grid, kept so a re-opened terminal starts at it. No
@@ -527,7 +526,7 @@ class CoreBridge(
         }
     }
 
-    /// The viewer's gestures (MB16). On the caller's thread, as a scroll
+    /// The viewer's gestures. On the caller's thread, as a scroll
     /// is: the answer is where to draw this frame, and the calls only take
     /// a lock in the core.
     val viewer = object : molf.app.ui.ViewerActions {
@@ -546,7 +545,7 @@ class CoreBridge(
 
     fun setTextLine(on: Boolean) = _state.update { it.copy(textLine = on) }
 
-    // ---------------------------------------------------------------- files (D315)
+    // ---------------------------------------------------------------- files
 
     /// Shared to molf: the Send to sheet asks which session.
     fun share(files: List<Outgoing>) = _state.update { it.copy(sharing = files.ifEmpty { null }) }
@@ -562,7 +561,7 @@ class CoreBridge(
         sendFiles(host, session, files)
     }
 
-    /// Files into the session (D315, D343): the core sends them one after
+    /// Files into the session: the core sends them one after
     /// another and pastes their paths once all are there; how it goes is
     /// an Activity entry, with Stop while it goes and Retry if it fails.
     fun sendFiles(host: String, session: ULong, files: List<Outgoing>) {
@@ -570,7 +569,7 @@ class CoreBridge(
         filesLane.launch { core.sendFiles(host, session, files.map { OutgoingSource(it) }) }
     }
 
-    // ---------------------------------------------------------------- activity (D342)
+    // ---------------------------------------------------------------- activity
 
     /// A button of an Activity entry, in the sheet or on a Snackbar. Pair
     /// again is the pairing screen, here; the rest is the core's.
@@ -585,7 +584,7 @@ class CoreBridge(
     /// The Snackbar of `entry` is on its way: it leaves the queue.
     fun toastShown(entry: ActivityEntry) = _state.update { it.copy(toasts = it.toasts.filter { t -> t.seq != entry.seq }) }
 
-    // ---------------------------------------------------------------- managing (MB-4)
+    // ---------------------------------------------------------------- managing
 
     /// The host a new session goes to: the one shown.
     private fun host(): String? = when (val screen = _state.value.screen) {
@@ -619,13 +618,13 @@ class CoreBridge(
         control.launch { core.rename(host, id, name) }
     }
 
-    /// A row dragged to `index` of its host's list (S3). The order is the
-    /// phone's own (D210): the list shows it at once.
+    /// A row dragged to `index` of its host's list. The order is the
+    /// phone's own: the list shows it at once.
     fun reorder(host: String, id: ULong, index: Int) {
         control.launch { core.reorder(host, id, index.toUInt()) }
     }
 
-    /// Stop (S2, D302): the daemon ends a shell at its prompt at once, and
+    /// Stop: the daemon ends a shell at its prompt at once, and
     /// with a program running the core comes back with a question
     /// (`stopAsked`).
     fun askStop(host: String, id: ULong) {
@@ -649,7 +648,7 @@ class CoreBridge(
         val hosts = core.hosts()
         // Nothing is wanted yet: the core opens on the host it kept.
         _state.update { withHosts(it, hosts).copy(activity = core.activity()) }
-        // Kept by the core between launches: the app opens on it (D149).
+        // Kept by the core between launches: the app opens on it.
         // Written from the state, by one collector: not from inside
         // `update`, whose function runs again when another update wins the
         // race, nor as a launch per change, whose order the IO pool does not
@@ -673,7 +672,7 @@ class CoreBridge(
     }
 
     /// Android wants memory back (`onTrimMemory`): the core lets go of the
-    /// pictures no screen names (MB15). Off the main thread, which tells of
+    /// pictures no screen names. Off the main thread, which tells of
     /// it: the copies let go come back to be recycled there.
     fun memoryTrimmed() {
         control.launch { core.memoryTrimmed() }
@@ -683,7 +682,7 @@ class CoreBridge(
     fun background() = core.background()
     fun networkChanged() = core.networkChanged()
 
-    /// Try again under the host (D250): a try now, as the window's.
+    /// Try again under the host: a try now, as the window's.
     fun retry(host: String) = core.retryHost(host)
 
     fun show(screen: Screen) = _state.update { it.copy(screen = screen, pairError = null) }
@@ -717,7 +716,7 @@ class CoreBridge(
 
     /// An agent's notification tapped: its session, on its host, which
     /// becomes the current one — Back from the terminal lands among that
-    /// host's sessions (D149).
+    /// host's sessions.
     fun openFromNotification(host: String, session: ULong) {
         if (_state.value.hosts.none { it.id == host }) return
         val shown = _state.value.screen

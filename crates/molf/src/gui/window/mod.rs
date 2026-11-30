@@ -1,4 +1,4 @@
-//! One GPUI window drawing one model window (W1): the session list beside the
+//! One GPUI window drawing one model window: the session list beside the
 //! layout, splits with draggable borders, groups with their own strip of tabs,
 //! drop zones. Gestures and commands become model calls through
 //! [`shell::later`]; the view keeps only what a gesture needs while it lasts,
@@ -32,7 +32,7 @@ mod tab;
 pub(super) mod top_bar;
 mod viewer;
 
-/// The other windows a tab here can be sent to (P16 in the archive), by
+/// The other windows a tab here can be sent to, by
 /// number: worked out once a frame, shared by every tab's menu.
 type Targets = Rc<[(u32, WindowId)]>;
 
@@ -41,9 +41,9 @@ pub struct WindowView {
     /// The tab the keyboard was last put into: another tab coming to the
     /// front takes the keyboard even from the list.
     focused: Option<TabId>,
-    /// The group and zone a dragged tab is over (W5), shown until release.
+    /// The group and zone a dragged tab is over, shown until release.
     hover: Option<(GroupId, Zone)>,
-    /// Where focus was when a drag began: `Escape` puts it back (D76).
+    /// Where focus was when a drag began: `Escape` puts it back.
     focus_before_drag: Option<FocusHandle>,
     root_focus: FocusHandle,
     list: gpui_kit::Entity<SessionList>,
@@ -54,11 +54,11 @@ pub struct WindowView {
     /// is a round trip to the compositor.
     title: String,
     /// The field of `ssh`'s question being asked here, by the question's
-    /// id (D213).
+    /// id.
     ask: Option<(u64, gpui_kit::Entity<gpui_kit::component::input::InputState>, Subscription)>,
-    /// The Activity list is open from this window's button (D342).
+    /// The Activity list is open from this window's button.
     activity_open: bool,
-    /// The picture opened over this window (D365), while it is.
+    /// The picture opened over this window, while it is.
     viewer: Option<viewer::Viewer>,
     _subscriptions: Vec<Subscription>,
 }
@@ -84,13 +84,13 @@ impl WindowView {
             if window.is_window_active() {
                 let id = this.id;
                 shell::later(cx, move |shell, cx| {
-                    // Raising a window is being here (D300).
+                    // Raising a window is being here.
                     shell.person_here(cx);
                     if shell.model().active_window() != id {
                         let _ = shell.apply(cx, |ws| ws.set_active_window(id));
                     } else {
                         // Back to a window already active: what is on view
-                        // there is being looked at again (S10).
+                        // there is being looked at again.
                         shell.mark_seen_if_looked_at(cx);
                     }
                 });
@@ -109,7 +109,7 @@ impl WindowView {
         let viewer_focus = cx.on_focus(&root_focus, window, |this, window, cx| {
             this.keep_viewer_focused(window, cx);
         });
-        // A window nobody can see takes no screens either (T2a): minimized,
+        // A window nobody can see takes no screens either: minimized,
         // fully covered or on a sleeping display, as the platform reports it.
         let visibility = window.observe_window_visibility(move |_, window, cx| {
             let visible = window.is_visible();
@@ -145,7 +145,7 @@ impl WindowView {
 
     /// The window's close button. The model decides: another window alive —
     /// this one's tabs are hidden and reconcile closes it; the last one — the
-    /// window process ends with the layout kept (W9). A window already gone
+    /// window process ends with the layout kept. A window already gone
     /// is no reason to quit: a second click on a closing window's button
     /// arrives after the first has closed it.
     pub fn request_close(id: WindowId, cx: &mut App) {
@@ -179,7 +179,7 @@ impl WindowView {
         if self.focus_before_drag.is_some() || window.has_active_dialog(cx) || self.ask.is_some() {
             return;
         }
-        // And so does a picture opened over the window (D365): its keys
+        // And so does a picture opened over the window: its keys
         // are its own until it closes.
         if self.keep_viewer_focused(window, cx) {
             return;
@@ -213,15 +213,15 @@ impl WindowView {
                 }
             }
             // The list is the selected tab of the active group, or the
-            // window is empty (W9): the list takes the keyboard, as a
+            // window is empty: the list takes the keyboard, as a
             // terminal would.
             None if list_open => {
                 if another || !list_focused {
                     self.list.update(cx, |list, cx| list.focus_list(window, cx));
                 }
             }
-            // Even "nowhere": a hidden terminal must not keep it (archive,
-            // windows.md).
+            // Even "nowhere": a hidden terminal must not keep it,
+            // or keys would go to a view nobody sees.
             None => window.focus(&self.root_focus, cx),
         }
     }
@@ -251,7 +251,7 @@ impl Render for WindowView {
         let (title, dragging, layout, top_bar, other_build) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
-            // "molf", and with two or more windows "molf — N" (W8).
+            // "molf", and with two or more windows "molf — N".
             let title = if shell.model().windows().len() > 1 {
                 t!("window-title-numbered", n = model.number)
             } else {
@@ -282,7 +282,7 @@ impl Render for WindowView {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             // The window that started a drag hears every move and the
-            // release, wherever they happen (W7).
+            // release, wherever they happen.
             .on_drag_move(cx.listener(|this, _: &DragMoveEvent<Dragged>, window, cx| this.begin_drag(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drop_outside))
             // A release inside the window but on no target ends the gesture.
@@ -297,7 +297,7 @@ impl Render for WindowView {
         let body = div().id("body").flex_1().min_h_0().flex();
         let body = match other_build {
             // The list keeps a column of its own at its edge, and what this
-            // machine's daemon has to say takes the terminal's place (DM20).
+            // machine's daemon has to say takes the terminal's place.
             Some((panel, list_right)) => {
                 let list = layout.flex_none().w(rems_from_px(300.));
                 if list_right { body.child(panel).child(list) } else { body.child(list).child(panel) }

@@ -154,7 +154,7 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
 /// to what it asked before it come back. A side that waited in its write
 /// for the other to read — as both did — would wait for ever here: the
 /// daemon's answers fill the client's socket while the client's paste
-/// fills the daemon's. Neither waits now (`molf_proto::send`, D360).
+/// fills the daemon's. Neither waits now (`molf_proto::send`).
 #[test]
 fn neither_side_waits_for_the_other_to_read() {
     let daemon = start();
@@ -175,7 +175,7 @@ fn neither_side_waits_for_the_other_to_read() {
 }
 
 /// A client that takes nothing for as long as the daemon waits loses its
-/// connection: its thread is not held for ever (A7).
+/// connection: its thread is not held for ever.
 #[test]
 fn a_client_that_never_reads_again_is_let_go() {
     let patience = Duration::from_millis(400);

@@ -1,4 +1,4 @@
-//! Marks on rows of a session's history (D330): something the daemon says
+//! Marks on rows of a session's history: something the daemon says
 //! about a row — "the output before this came back after a restart" —
 //! that is not written into it. A mark hangs on a row the engine tracks,
 //! so scrolling, a reflow and pruned history move it or take it away
@@ -21,7 +21,7 @@ use crate::Session;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkKind {
     /// The output above this row came back after the daemon was gone — a
-    /// reboot, a shutdown (D328), a takeover — or, with `written: None`,
+    /// reboot, a shutdown, a takeover — or, with `written: None`,
     /// could not come back. `written` is when it was written, in seconds
     /// since the Unix epoch.
     Restored { written: Option<i64> },
@@ -37,8 +37,8 @@ pub(crate) struct Marks {
     /// pins rows only of the screen on view, so they are pinned the moment
     /// the primary screen is on view again. Until then they keep the
     /// number the snapshot gave them; a resize in between reflows the
-    /// primary history under them unseen (an assumption the spec states,
-    /// daemon.md PR6a).
+    /// primary history under them unseen (an assumption, not
+    /// a guarantee).
     waiting: Vec<(u64, MarkKind)>,
 }
 
@@ -103,7 +103,7 @@ impl Marks {
 }
 
 impl Session {
-    /// The last `lines` of output for the disk (spec/daemon.md DM12a) and
+    /// The last `lines` of output for the disk and
     /// the kinds of the marks on them, in the order of the lines the
     /// capture gives them. Under the engine's lock only what must be read
     /// there is read (`Term::capture_output`); a full-screen program's

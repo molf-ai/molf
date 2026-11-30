@@ -1,6 +1,6 @@
 //! How long a daemon takes to start — until its first client has the list —
 //! with nothing on disk and with twenty sessions to bring back, each with
-//! two thousand lines of output (DM12d). Measured, not judged: nothing here
+//! two thousand lines of output. Measured, not judged: nothing here
 //! fails over a number.
 //!
 //! `cargo test -p molf-server --test startup -- --ignored --nocapture`

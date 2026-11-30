@@ -1,6 +1,6 @@
-//! Dictation from the phone (MB12): Kotlin records, the core gathers the
+//! Dictation from the phone: Kotlin records, the core gathers the
 //! PCM, and a daemon turns it into text — the one chosen for it, else the
-//! session's own, else any that can (D203).
+//! session's own, else any that can.
 
 use molf_proto::{Call, CallResult, InputEvent, SessionId};
 
@@ -22,7 +22,7 @@ pub(crate) struct Dictation {
 const TRANSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The text of a recording, from `client`'s daemon: the WAV goes in pieces
-/// (`upload::recording`, D359), then the call for its text. Blocks. The
+/// (`upload::recording`), then the call for its text. Blocks. The
 /// pieces go from a thread of their own, so that a link gone silent ends
 /// the wait here as it ends the wait for the text.
 ///
@@ -64,7 +64,7 @@ fn transcribed(client: std::sync::Arc<molf_client::Client>, wav: Vec<u8>) -> Cal
 
 #[uniffi::export]
 impl Core {
-    /// Runs on (D203, D214): `host` turns every dictation into text from
+    /// Runs on: `host` turns every dictation into text from
     /// now on; `None` lets the core choose again. Kept with the hosts.
     pub fn set_voice_host(&self, host: Option<String>) {
         let write = {
@@ -77,7 +77,7 @@ impl Core {
     }
 
     /// Who turns a dictation into a session of `host` into text: the rule
-    /// is the core's and the window's (`molf_core::provider`, D255) —
+    /// is the core's and the window's (`molf_core::provider`) —
     /// the host chosen under Runs on, else `host` itself, else the first
     /// that hears. `None`: nobody would, and the microphone is not offered.
     pub fn dictation_host(&self, host: String) -> Option<String> {
@@ -85,9 +85,9 @@ impl Core {
         provider::provider(Capability::Voice, chosen.as_ref(), Some(&host), &self.candidates())
     }
 
-    /// The line under Runs on in the phone's settings (D214): `None` while
+    /// The line under Runs on in the phone's settings: `None` while
     /// there is nothing to choose from — voice on in fewer than two
-    /// hosts, and nothing chosen (D255) — and then there is no row.
+    /// hosts, and nothing chosen — and then there is no row.
     pub fn runs_on(&self) -> Option<RunsOn> {
         let chosen = self.inner.stored.lock().voice_host.clone();
         let name = |id: String| self.hosts().into_iter().find(|h| h.id == id).map_or(id, |h| h.name);
@@ -99,13 +99,13 @@ impl Core {
         })
     }
 
-    /// The microphone opened for `session`: the address is taken now (V2),
+    /// The microphone opened for `session`: the address is taken now,
     /// whatever is in front when it ends.
     pub fn dictation_start(&self, host: String, session: u64) {
         *self.inner.dictation.lock() = Some(Dictation { host, session, pcm: Vec::new() });
     }
 
-    /// PCM s16le, mono, 16 kHz, as the daemon expects (V3). Returns the
+    /// PCM s16le, mono, 16 kHz, as the daemon expects. Returns the
     /// level of this chunk, 0–1 by RMS, for the meter. The ceiling of one
     /// request is 14 MiB, and what is over it is dropped.
     pub fn dictation_feed(&self, pcm: Vec<u8>) -> f32 {
@@ -128,17 +128,17 @@ impl Core {
     }
 
     /// Stop and send: the WAV goes to the daemon of the session's host,
-    /// and the text into the session as one paste (V4, V6). Blocks for
+    /// and the text into the session as one paste. Blocks for
     /// the service — the interface calls from a background thread and
     /// shows its spinner meanwhile.
     pub fn dictation_stop(&self) {
         let Some(Dictation { host, session, pcm }) = self.inner.dictation.lock().take() else { return };
         let audio = molf_voice::wav::wrap(&pcm);
-        // Heard by the host chosen for it (D203); the text goes into the
+        // Heard by the host chosen for it; the text goes into the
         // session, on its own host.
         let hearer = self.dictation_host(host.clone());
         // What the hearer's daemon refuses is said about the hearer, which
-        // the interface names while there are several (D258) — it need
+        // the interface names while there are several — it need
         // not be the session's host.
         let about = hearer.clone().unwrap_or_else(|| host.clone());
         let done = |text: String, delivered: bool, voice: Option<Voice>| {
@@ -156,7 +156,7 @@ impl Core {
                 done(String::new(), false, Some(Voice::NothingHeard))
             }
             CallResult::Text { text } => {
-                // Into the session the recording began in (V2); gone
+                // Into the session the recording began in; gone
                 // meanwhile, the text is the interface's to keep.
                 let incarnation = self.incarnation(&host, session);
                 let client = self.with_link_value(&host, crate::host::HostLink::client).flatten();
@@ -206,7 +206,7 @@ impl Core {
     }
 }
 
-/// The loudness of a chunk of PCM s16le, 0–1: the meter's reading (V5).
+/// The loudness of a chunk of PCM s16le, 0–1: the meter's reading.
 fn rms(pcm: &[u8]) -> f32 {
     let samples = pcm.len() / 2;
     if samples == 0 {

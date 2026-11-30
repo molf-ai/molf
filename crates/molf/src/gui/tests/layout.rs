@@ -1,5 +1,5 @@
-//! Tabs, groups, splits and windows: what windowing.md accepts for the
-//! layout, and the gestures of the layout spike.
+//! Tabs, groups, splits and windows: what the layout
+//! must do, and the gestures of the layout spike.
 
 #![allow(
     clippy::float_cmp,
@@ -8,7 +8,7 @@
 
 use super::*;
 
-/// Acceptance 1: a tab dragged onto the right edge of its group makes a
+/// A tab dragged onto the right edge of its group makes a
 /// second group, with the same session in it.
 #[gpui_kit::test]
 fn a_tab_dragged_to_the_right_edge_makes_a_split(cx: &mut TestAppContext) {
@@ -26,7 +26,7 @@ fn a_tab_dragged_to_the_right_edge_makes_a_split(cx: &mut TestAppContext) {
     assert_eq!(ws.windows()[0].active().tabs()[0].session().unwrap(), SessionId::new(0, 3));
 }
 
-/// D123: a tab dropped before another takes that row's place in the list,
+/// A tab dropped before another takes that row's place in the list,
 /// and the strip follows the list.
 #[gpui_kit::test]
 fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
@@ -40,7 +40,7 @@ fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
     assert_eq!(sessions(cx), vec![3, 1, 2], "the row moved with the tab");
 }
 
-/// D123: the strip is the list laid on its side: a row dropped on a tab
+/// The strip is the list laid on its side: a row dropped on a tab
 /// lands where the tab is, in the list and the strip.
 #[gpui_kit::test]
 fn a_row_dropped_on_a_tab_lands_where_the_tab_is(cx: &mut TestAppContext) {
@@ -55,9 +55,9 @@ fn a_row_dropped_on_a_tab_lands_where_the_tab_is(cx: &mut TestAppContext) {
     assert_eq!(terminal_groups(&model(cx), 0), 1, "no split on the way");
 }
 
-/// Acceptance 6: next round the strip, `ctrl-3` (the list's row, D354), moving
+/// Next round the strip, `ctrl-3` (the list's row), moving
 /// the tab; the cross hides the tab of a session a program runs in and ends
-/// one at its prompt (D289).
+/// one at its prompt.
 #[gpui_kit::test]
 fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
@@ -76,7 +76,7 @@ fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), 3, "the third row of the list");
     cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
     assert_eq!(order(&model(cx)), vec![1, 2, 4, 3]);
-    assert_eq!(sessions(cx), vec![1, 2, 4, 3], "the list moved with the tab (D123)");
+    assert_eq!(sessions(cx), vec![1, 2, 4, 3], "the list moved with the tab");
     cx.simulate_keystrokes(window, "ctrl-9");
     assert_eq!(selected(cx), 3, "nine is the ninth row, not the last; past the list, nothing");
 
@@ -95,7 +95,7 @@ fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     assert!(!sessions(cx).contains(&3), "a session at its prompt ends with its tab");
 }
 
-/// Acceptance 7: three groups `[[a / b] | c]`; right from the bottom left
+/// Three groups `[[a / b] | c]`; right from the bottom left
 /// goes to the right one.
 #[gpui_kit::test]
 fn focus_moves_by_geometry(cx: &mut TestAppContext) {
@@ -112,7 +112,7 @@ fn focus_moves_by_geometry(cx: &mut TestAppContext) {
     assert_eq!(model(cx).windows()[0].active_group(), right);
 }
 
-/// Acceptance 5, the first half: to the pane on the right with no pane there
+/// To the pane on the right with no pane there
 /// splits; back to the left joins again.
 #[gpui_kit::test]
 fn moving_a_tab_to_a_pane_by_keyboard(cx: &mut TestAppContext) {
@@ -125,11 +125,11 @@ fn moving_a_tab_to_a_pane_by_keyboard(cx: &mut TestAppContext) {
     assert_eq!(terminal_groups(&model(cx), 0), 1);
 }
 
-/// C7, W11: the macOS defaults — `cmd-*` — drive the same actions as the
+/// The macOS defaults — `cmd-*` — drive the same actions as the
 /// Linux set. Pressed on the test platform, where `cmd` is the platform key
 /// on every system, with the macOS map installed in place of the Linux one
-/// (`install` starts from scratch). That a Mac hands `cmd-t` to GPUI the
-/// owner saw with his own hands (2026-09-26); the rest of the map follows
+/// (`install` starts from scratch). That a Mac hands `cmd-t` to GPUI was
+/// checked by hand on a real Mac; the rest of the map follows
 /// the same path as here.
 #[gpui_kit::test]
 fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
@@ -161,10 +161,10 @@ fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
     assert_eq!(order(&ws)[1], shown.id, "cmd-2: the second row of the list");
     cx.simulate_keystrokes(window, "cmd-w");
     assert_eq!(terminal_tabs(&model(cx), 0), 3, "cmd-w: the tab closed");
-    assert!(!sessions(cx).contains(&shown.id), "and the session at its prompt ended (D289)");
+    assert!(!sessions(cx).contains(&shown.id), "and the session at its prompt ended");
 }
 
-/// D159: the zoom keys are edits of `appearance.zoom`, and the window follows
+/// The zoom keys are edits of `appearance.zoom`, and the window follows
 /// the value — the rem of the interface and the font of every terminal. A
 /// held key steps from the last press, not from a file not yet written back;
 /// `ctrl-0` takes the key out of the file.
@@ -232,9 +232,9 @@ fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext)
     assert_eq!(terminal_tabs(&ws, 0), 2);
 }
 
-/// Acceptance 6, the last part: the only terminal of a window can be dragged
+/// The only terminal of a window can be dragged
 /// out, and that moves the window — its session list goes along — rather
-/// than leaving one behind with nothing but the list (W25 in the archive).
+/// than leaving one behind with nothing but the list.
 #[gpui_kit::test]
 fn the_last_tab_of_a_window_can_be_dragged_out(cx: &mut TestAppContext) {
     let window = start(cx, 1);
@@ -252,7 +252,7 @@ fn the_last_tab_of_a_window_can_be_dragged_out(cx: &mut TestAppContext) {
 }
 
 /// The keyboard is in the terminal of the active tab after a move, not left
-/// on the window's root (the archive's focus defects, W11).
+/// on the window's root, where a hidden view could keep it.
 #[gpui_kit::test]
 fn focus_follows_the_active_tab(cx: &mut TestAppContext) {
     let window = start(cx, 2);
@@ -304,8 +304,8 @@ fn a_border_follows_the_pointer(cx: &mut TestAppContext) {
 }
 
 /// Tabs with one name are still different tabs: with the label as the
-/// element's id, a drag started on one tab carried another (found live on
-/// step 4, where every shell was named after the same folder).
+/// element's id, a drag started on one tab carried another (found live,
+/// where every shell was named after the same folder).
 #[gpui_kit::test]
 fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {
     let window = start(cx, 3);
@@ -326,7 +326,7 @@ fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {
     );
 }
 
-/// Acceptance 8 and W9: closing a window while another is alive hides its
+/// Closing a window while another is alive hides its
 /// tabs — the sessions live on — and the window goes.
 #[gpui_kit::test]
 fn closing_one_of_two_windows_hides_its_tabs(cx: &mut TestAppContext) {
@@ -370,7 +370,7 @@ fn closing_a_window_twice_does_not_quit(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }
 
-/// Acceptance 8: the last tab of the only window hidden — the window stays,
+/// The last tab of the only window hidden — the window stays,
 /// empty, and keyboard focus is not left on a hidden terminal.
 #[gpui_kit::test]
 fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {

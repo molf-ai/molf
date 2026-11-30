@@ -1,6 +1,6 @@
 //! How long the screen pump takes to carry a flood of output to a client
 //! that acknowledges every screen. Not a check — a measurement, run by hand
-//! to compare builds (spec/remote.md RM1: musl's allocator against
+//! to compare builds (musl's allocator against
 //! glibc's):
 //!
 //! ```text

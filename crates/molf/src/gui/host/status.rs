@@ -2,7 +2,7 @@
 //! says it: its Activity entry (the button, the list, the window's empty
 //! area), the settings sidebar and the host's page, the "Disconnect a
 //! host…" picker. A row says only the word — Connected, Not connected,
-//! Action needed (D254, D260); where the person looks closer the reason is
+//! Action needed; where the person looks closer the reason is
 //! one sentence, with `ssh`'s words as they came, and one action. A place
 //! chooses which parts to show, never its own wording.
 //!
@@ -20,7 +20,7 @@ use super::driver::Failure;
 use crate::t;
 
 /// A failure in the window's words: molf's reason as a sentence of the
-/// catalogue, `ssh`'s words as they came (D222). The reason itself is the
+/// catalogue, `ssh`'s words as they came. The reason itself is the
 /// core's; only the wording is the window's.
 pub trait Describe {
     fn describe(&self) -> String;
@@ -66,7 +66,7 @@ pub fn label(action: Action) -> String {
     }
 }
 
-/// The standing in a word: wait, or act (D254).
+/// The standing in a word: wait, or act.
 fn word(need: Option<Kind>) -> String {
     match need {
         None => t!("host-connected"),
@@ -87,7 +87,7 @@ pub struct Status {
     /// there: "rednite offline".
     pub short: String,
     /// The word as the heading of the host's page, with since when,
-    /// where that is known (D219).
+    /// where that is known.
     pub head: String,
     /// The reason, as a sentence that names the host: the title of its
     /// Activity entry, the line under the page's heading. Connected has no
@@ -103,7 +103,7 @@ pub struct Status {
 }
 
 impl Status {
-    /// Whether only the person can settle it (D260).
+    /// Whether only the person can settle it.
     pub fn warns(&self) -> bool {
         matches!(self.need, Some(Kind::Action | Kind::Failure))
     }
@@ -118,7 +118,7 @@ impl Status {
 pub struct Context<'a> {
     pub name: &'a str,
     /// Other hosts are in the window too: a sentence about this one's
-    /// daemon says which (D258). With one, "the daemon" says it all.
+    /// daemon says which. With one, "the daemon" says it all.
     pub several: bool,
     pub sessions: &'a [SessionInfo],
     pub daemon_log: &'a Path,
@@ -161,7 +161,7 @@ pub fn of(link: &Link, facts: &Context) -> Status {
             (false, _) => t!("host-connecting-to", host = name),
         }),
         // Out of sight is the phone's; the window says it as away. How
-        // many tries there were is not said (D254): Try again is the same
+        // many tries there were is not said: Try again is the same
         // after one or after ten.
         LinkState::Reconnecting | LinkState::Paused => {
             let title = match (here, facts.several) {
@@ -203,7 +203,7 @@ pub fn of(link: &Link, facts: &Context) -> Status {
         LinkState::Refused(Refusal::OtherBuild { .. }) if here => blank(t!("window-other-build")),
         LinkState::Refused(Refusal::OtherBuild { .. }) => blank(t!("host-other-build", host = name)),
         // Only where it goes, not a command: what this machine has does
-        // not run there (one that would was put there already, D212), and
+        // not run there (one that would was put there already), and
         // the server for that system comes from wherever the person gets
         // molf.
         LinkState::Refused(Refusal::ServerMissing { platform, path, .. }) => {

@@ -1,5 +1,5 @@
 //! Replacing a file so that a reader sees the old text or the new one, never
-//! half of either (ST6, D7): temporary file → fsync → rename → fsync of the
+//! half of either: temporary file → fsync → rename → fsync of the
 //! directory.
 //!
 //! The last step is the one usually skipped. `rename` is atomic for readers,
@@ -26,15 +26,14 @@ const MAX_LINKS: usize = 40;
 ///
 /// An error means the file on disk is what it was before the call. Nothing
 /// here retries or swallows: "saved" is reported by the caller only after this
-/// returns `Ok` (S10). The one writer for everything molf keeps on disk — the
+/// returns `Ok`. The one writer for everything molf keeps on disk — the
 /// settings a person edits and the state files alike — so a fix to the ritual
 /// reaches all of them.
 ///
 /// The one step whose failure is *not* an error is the fsync of the directory
 /// after the rename: by then every reader sees the new content, and reporting
-/// "not saved" for a file that did change would be the lie S10 forbids in the
-/// other direction. What is lost is only the guarantee across a power cut,
-/// and that is logged.
+/// "not saved" for a file that did change would be a lie in the other direction.
+/// What is lost is only the guarantee across a power cut, and that is logged.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = link_target(path)?;
     let directory = target

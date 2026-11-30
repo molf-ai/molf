@@ -1,5 +1,5 @@
-//! `daemon.json` as the daemon reads and serves it (C1, C13), and what this
-//! machine is called (D218).
+//! `daemon.json` as the daemon reads and serves it, and what this
+//! machine is called.
 
 use std::sync::Arc;
 
@@ -39,9 +39,9 @@ impl Hub {
             let host = &self.machine.hostname;
             let name = |settings: &DaemonSettings| name_of(settings).unwrap_or_else(|| host.clone());
             let (was, now) = (name(&current), name(&config));
-            // One name in every window and on every phone (D218); the rows
+            // One name in every window and on every phone; the rows
             // are this host's, and the phone hears of them the moment
-            // daemon.json is reread (MB6); so does everyone of voice (V8).
+            // daemon.json is reread; so does everyone of voice.
             let change = StateChange {
                 conditions: None,
                 voice: (current.voice.enabled != config.voice.enabled).then_some(config.voice.enabled),
@@ -54,7 +54,7 @@ impl Hub {
         registry.tell_changed(&change);
     }
 
-    /// What this host is called: `name` in daemon.json, else its hostname (D218).
+    /// What this host is called: `name` in daemon.json, else its hostname.
     pub fn name(&self) -> String {
         name_of(&self.config.read().unwrap()).unwrap_or_else(|| self.machine.hostname.clone())
     }
@@ -76,7 +76,7 @@ impl Hub {
     }
 
     /// What `daemon.json` could not apply, after every read: every
-    /// subscriber hears the whole set again when it differs (D330).
+    /// subscriber hears the whole set again when it differs.
     pub fn set_settings_conditions(&self, conditions: Vec<molf_proto::Condition>) {
         let mut registry = self.registry.lock().unwrap();
         if registry.set_settings_conditions(conditions) {

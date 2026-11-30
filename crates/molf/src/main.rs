@@ -1,24 +1,24 @@
-//! molf: one executable, several roles (A1).
+//! molf: one executable, several roles.
 //!
 //!   molf [DIR]      the window: connect to the daemon (start one if none
 //!                   answers), restore the windows, and with DIR open one more
 //!                   with a terminal in that folder; with no display to draw
 //!                   on, the request goes to the window that has one, and
-//!                   with none an error names `molf-server daemon` (D317)
-//!   molf --tray     the icon in the system tray; the daemon starts it (TR2)
+//!                   with none an error names `molf-server daemon`
+//!   molf --tray     the icon in the system tray; the daemon starts it
 //!   molf --status   whether the daemon runs, and with how many sessions
-//!   molf --stop     stop the daemon and every session in it (DM4)
+//!   molf --stop     stop the daemon and every session in it
 //!   molf --stop-all the window, asking whether to shut down the daemon: how
 //!                   the tray asks while a program runs
 //!   molf --restart  replace the daemon with this build's, the sessions
-//!                   kept (DM13–DM20)
-//!   molf --pair     show a code for pairing a phone (MB4); starts the
+//!                   kept
+//!   molf --pair     show a code for pairing a phone; starts the
 //!                   daemon when none answers, as the window does
 //!   molf --devices  the paired phones; with --revoke FINGERPRINT, forget one
 //!
 //! Every role takes `--config-dir`, `--state-dir`, `--runtime-dir`,
 //! `--support-dir` and `--cache-dir`, so a test never touches the person's own files. The window also takes `--json`:
-//! it speaks JSON to the daemon instead of MessagePack (PR1), so a captured
+//! it speaks JSON to the daemon instead of MessagePack, so a captured
 //! conversation can be read by eye.
 
 // On Windows the window is a program of the desktop: started from a
@@ -57,7 +57,7 @@ struct Cli {
     /// `--revoke FINGERPRINT`, with `--devices`.
     revoke: Option<String>,
     /// `--stop-all`: the window asks whether to shut down the daemon (the
-    /// tray's way to a question, DM4).
+    /// tray's way to a question).
     stop_all: bool,
 }
 
@@ -149,7 +149,7 @@ fn positional(cli: &mut Cli, arg: String) -> Result<(), CliError> {
 }
 
 fn main() {
-    // `ssh`'s question for another host (D201): the argument is the
+    // `ssh`'s question for another host: the argument is the
     // question, not a folder, and nothing else of the window runs.
     if std::env::var_os(askpass::VARIABLE).is_some() {
         // Its stderr is `ssh`'s, whose last line the window shows as what
@@ -178,7 +178,7 @@ fn main() {
     };
     // The tray is a child of the daemon's worker, and whatever the worker or
     // a library under it left open without `CLOEXEC` would live here as long
-    // as the tray does, as the daemon closes it after `setsid` (DM2, D153).
+    // as the tray does, as the daemon closes it after `setsid`.
     // First thing, while nothing of the tray's own is open.
     #[cfg(unix)]
     if cli.role == Role::Tray {
@@ -207,7 +207,7 @@ fn main() {
 
     i18n::follow_system_language();
     // A path that does not resolve is an error here and now — never a window
-    // in the home folder under another name (A1). Relative to where molf was
+    // in the home folder under another name. Relative to where molf was
     // started.
     let cwd = match cli.folder {
         None => None,
@@ -222,11 +222,11 @@ fn main() {
     };
     // GPUI with neither a Wayland nor an X display runs headless: windows
     // "open" with no surface and the process lives on. Such a window would
-    // take the seat (A4) and every later `molf` — a key binding, the tray's
-    // Shut down daemon — would hand its request to a window nobody can see (D317).
+    // take the seat and every later `molf` — a key binding, the tray's
+    // Shut down daemon — would hand its request to a window nobody can see.
     // Asked of GPUI itself, so the answer is the one it acts on. Here the
-    // request goes to the window that has a display, if one holds the seat
-    // (D323); nothing is started either way.
+    // request goes to the window that has a display, if one holds the seat;
+    // nothing is started either way.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if gpui::guess_compositor() == "Headless" {
         std::process::exit(handoff::run(&dirs, cwd, cli.stop_all));
@@ -234,7 +234,7 @@ fn main() {
     // Explorer, the Dock, a launcher or the tray start the window in a
     // folder of their own — System32, the folder of the exe, `/` on macOS —
     // which means nothing to the person: the first terminal opens at home,
-    // as an empty window's does (S5, D282, D357). From a terminal, where
+    // as an empty window's does. From a terminal, where
     // `molf` was typed is meant.
     if !started_from_a_terminal()
         && let Some(home) = &dirs.home
@@ -272,7 +272,7 @@ fn started_from_a_terminal() -> bool {
 
 /// A window program on Windows has no console; a command role speaks to
 /// the one of whoever started it — `molf.com`, or a shell that ran
-/// `molf.exe` by that name (Git Bash looks for `.exe`, spec/windows.md). Its
+/// `molf.exe` by that name (Git Bash looks for `.exe`). Its
 /// standard handles then are that console's, and so are those of the
 /// `molf-server` it hands over to.
 fn attach_console() {
@@ -339,7 +339,7 @@ fn hand_over(command: &str, dirs: &Dirs, revoke: Option<&str>) -> ! {
         Err(error) => error,
     };
     i18n::follow_system_language();
-    // Each reason a whole sentence of the catalogue (AGENTS.md, rule 3):
+    // Each reason a whole sentence of the catalogue, translatable whole:
     // a missing file is not an error slotted into another sentence.
     let said = match failed {
         NoServer::Missing(path) => t!("cli-server-missing", path = path.display().to_string()),

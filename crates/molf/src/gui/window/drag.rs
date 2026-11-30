@@ -1,4 +1,4 @@
-//! Dragging a tab or a row (W5, W7): what the view keeps while the
+//! Dragging a tab or a row: what the view keeps while the
 //! gesture lasts, and where a release puts it.
 
 use gpui_kit::{App, Context, DragMoveEvent, MouseUpEvent, Pixels, Point, Window, px};
@@ -38,7 +38,7 @@ impl WindowView {
         }
     }
 
-    /// Released outside this window, which is what the root covers (W7):
+    /// Released outside this window, which is what the root covers:
     /// over another of our windows the tab joins its active group; anywhere
     /// else it becomes a window of its own at that spot.
     ///
@@ -111,7 +111,7 @@ impl WindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A row let go over the list is the list's (D115); the list takes it
+        // A row let go over the list is the list's; the list takes it
         // before the group does, and this is only the fallback.
         if shows_list && matches!(drag, Dragged::Session(_)) {
             self.end_drag(window, cx);
@@ -131,7 +131,7 @@ impl WindowView {
     }
 
     /// Let go in a gap of a strip: before the `index`-th tab, or past the
-    /// end after the last (D123).
+    /// end after the last.
     pub(super) fn drop_on_strip(
         &mut self,
         group: GroupId,
@@ -185,7 +185,7 @@ const HOVER_CHECK_EVERY: std::time::Duration = std::time::Duration::from_millis(
 /// further. GPUI on Windows opens a window whose middle is off every display
 /// at that display's default bounds instead — the whole screen, under a tab
 /// let go near its edge (seen in the live layer); elsewhere the window may
-/// stand partly off the screen, as W7 places it.
+/// stand partly off the screen, where the drop places it.
 #[cfg(windows)]
 fn onto_display(bounds: &mut molf_layout::Bounds, at: (f32, f32), cx: &App) {
     let point = gpui_kit::point(px(at.0), px(at.1));
@@ -218,11 +218,11 @@ fn hovered_window(except: WindowId, cx: &mut App) -> Option<WindowId> {
 }
 
 /// Whether the pointer is over `window`, as the platform tells it. GPUI's
-/// hover on Linux and macOS (D83). On Windows the hover follows a mouse
+/// hover on Linux and macOS. On Windows the hover follows a mouse
 /// move, and a hand that lets go without moving leaves none — seen in the
 /// live layer, where the tab went to a window of its own: Windows itself
 /// is asked there, which window is topmost at the pointer, a stranger's
-/// included (D281).
+/// included.
 fn under_pointer(window: &gpui_kit::Window) -> bool {
     #[cfg(windows)]
     {

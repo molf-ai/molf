@@ -18,8 +18,8 @@ pub(super) const HEIGHT: f32 = 28.;
 
 impl WindowView {
     /// The window's own strip above the layout: the Activity button —
-    /// everything molf has to say beside the terminals (D342) — and the way
-    /// into the settings window (C12, C13).
+    /// everything molf has to say beside the terminals — and the way
+    /// into the settings window.
     pub(super) fn top_bar(&self, shell: &Shell, me: gpui_kit::WeakEntity<Self>, cx: &App) -> AnyElement {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         let activity = crate::gui::activity::view::button(shell, self.id, self.activity_open, me, cx);
@@ -34,8 +34,8 @@ impl WindowView {
             .tooltip_with_action(t!("cmd-settings-open"), &settings_actions::Open, None)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(settings_actions::Open), cx));
         let settings = div().flex_none().debug_selector(|| "open-settings".into()).child(settings);
-        // The list has no key of its own to show it (W11), so without this
-        // button a window whose list is folded — every moved-out window (W8)
+        // The list has no key of its own to show it, so without this
+        // button a window whose list is folded — every moved-out window
         // — gives no hint that there is one.
         let side = shell.settings().sidebar.side;
         let toggle = Button::new("toggle-sidebar")
@@ -66,7 +66,7 @@ impl WindowView {
                 .text_color(theme.muted_foreground)
                 .child(SharedString::from(t!("window-badge", n = n)))
         });
-        // A window with one terminal puts it back where it came from (W8).
+        // A window with one terminal puts it back where it came from.
         // Not `DetachTab`: that acts on the selected tab, and with the list
         // selected it would take the list out rather than the terminal back.
         let id = self.id;
@@ -105,7 +105,7 @@ impl WindowView {
     /// something to say — it did not come up, it is of another build —
     /// says it large in the
     /// terminals' place: `molf DIR` from a hotkey otherwise opens a window
-    /// with nothing in it (DM13–DM20, D342). With the list's edge.
+    /// with nothing in it. With the list's edge.
     pub(super) fn empty_area(&self, shell: &Shell, cx: &App) -> Option<(AnyElement, bool)> {
         let window = shell.model().window(self.id)?;
         if window.groups().any(|group| group.tabs().iter().any(|tab| tab.session().is_some())) {

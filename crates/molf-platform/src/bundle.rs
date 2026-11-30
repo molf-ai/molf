@@ -1,4 +1,4 @@
-//! Where the tray sits in the macOS package (D326): a bundle of its own,
+//! Where the tray sits in the macOS package: a bundle of its own,
 //! `molf.app/Contents/Helpers/molf-tray.app`, holding a copy of `molf`.
 //! The daemon starts it from there and the tray starts the window from the
 //! app around it; the layout is written once here and once in

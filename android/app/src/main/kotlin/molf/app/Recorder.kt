@@ -7,7 +7,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import java.io.File
 
-/// The microphone as the daemon wants it (V3): PCM s16le, mono, 16 kHz,
+/// The microphone as the daemon wants it: PCM s16le, mono, 16 kHz,
 /// in chunks of a tenth of a second. A debug build takes the recording
 /// from `dictation.raw` in the app's files directory when that file
 /// exists — the emulator's microphone is not to be relied on, and the

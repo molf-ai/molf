@@ -1,4 +1,4 @@
-//! Another host in the window (spec/remote.md RM4), against an
+//! Another host in the window, against an
 //! `sshd` of the test's own on this machine: the window reaches it through
 //! the system's `ssh`, `molf-server proxy` there starts a daemon of its own,
 //! a session of that daemon shows up in the window's list beside this
@@ -21,7 +21,7 @@ fn remote() {
     let _ = std::fs::remove_dir_all(&far_root);
     std::fs::create_dir_all(&far_root).unwrap();
     let sshd = Sshd::start(&far_root, &server_binary());
-    // The far side calls itself by its daemon.json (D218): without it, it
+    // The far side calls itself by its daemon.json: without it, it
     // would be this machine's hostname, the test running on one machine.
     std::fs::create_dir_all(sshd.dirs.daemon_file().parent().unwrap()).unwrap();
     std::fs::write(sshd.dirs.daemon_file(), format!(r#"{{ "name": "{HOST}" }}"#)).unwrap();
@@ -61,7 +61,7 @@ fn remote() {
     });
 
     // For a person to look at: one list, the far session with its
-    // host's name (D211).
+    // host's name.
     if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
         let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-list.png"));
     }
@@ -79,7 +79,7 @@ fn remote() {
     live::holds("the window and this machine's daemon stay", std::time::Duration::from_secs(2), || {
         app.windows_processes().len() == 1 && app.daemons() == local
     });
-    // Said at the foot of the list, with a way back (D211).
+    // Said at the foot of the list, with a way back.
     app.wait_for(&live::named(live::role::BUTTON, &format!("{HOST}: Not connected")), SOON);
     if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
         let _ = app.x.screenshot(&std::path::Path::new(&dir).join("remote-stopped.png"));
@@ -89,7 +89,7 @@ fn remote() {
     let _ = std::fs::remove_dir_all(&far_root);
 }
 
-/// A key behind a passphrase (D201, D213): `ssh` asks through the window's
+/// A key behind a passphrase: `ssh` asks through the window's
 /// `SSH_ASKPASS` — `molf` itself, handing the question to the window — and
 /// the window asks it in a sheet: "Passphrase for …", typed there, the
 /// host is reached. Cancel instead is "Action needed" at the foot of
@@ -137,7 +137,7 @@ fn a_passphrase_is_asked_in_a_window() {
     let _ = std::fs::remove_dir_all(&far_root);
 }
 
-/// No server of this build over there, and the same system here (D212):
+/// No server of this build over there, and the same system here:
 /// the window puts its own there over the same `ssh`, and the host is
 /// reached without a word from the person.
 #[test]
@@ -162,7 +162,7 @@ fn the_server_is_put_there() {
     let _ = std::fs::remove_dir_all(&far_root);
 }
 
-/// D228: a `molf-server` of this build installed over there — here, on
+/// A `molf-server` of this build installed over there — here, on
 /// the far side's `PATH` only — is used as it is: no copy is put in
 /// `~/.molf/server`, and no "Needs molf".
 #[test]
@@ -175,7 +175,7 @@ fn an_installed_server_is_found() {
     let installed = far_root.join("installed");
     std::fs::create_dir_all(&installed).unwrap();
     std::fs::copy(server_binary(), installed.join("molf-server")).unwrap();
-    // A package puts the holder beside it (DM13–DM20).
+    // A package puts the holder beside it.
     std::fs::copy(server_binary().with_file_name("molf-hold"), installed.join("molf-hold")).unwrap();
     // Every command over there runs through the sshd's script: the
     // installed directory goes first on its PATH, as a package's would.
@@ -199,7 +199,7 @@ fn an_installed_server_is_found() {
     let _ = std::fs::remove_dir_all(&far_root);
 }
 
-/// D214: which host recognises is the app's, on Microphone, with the
+/// Which host recognises is the app's, on Microphone, with the
 /// hosts to choose from; a daemon's pages do not hold it.
 #[test]
 fn runs_on_is_with_the_microphone() {
@@ -233,7 +233,7 @@ fn runs_on_is_with_the_microphone() {
     let _ = std::fs::remove_dir_all(&far_root);
 }
 
-/// Hosts in the settings (D219, D220) and "Add a host" (D221) on a
+/// Hosts in the settings and "Add a host" on a
 /// real display, for a person to look at: the far host's page, its
 /// Devices, and a typo said with ssh's own words.
 #[test]

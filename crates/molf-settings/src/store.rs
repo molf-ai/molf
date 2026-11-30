@@ -1,4 +1,4 @@
-//! One settings file, held by its one owner (S1): the state in memory, the
+//! One settings file, held by its one owner: the state in memory, the
 //! reaction to the file changing, and the only way an interface writes to it.
 
 use std::{
@@ -33,7 +33,7 @@ pub enum ApplyError {
     /// A parent on the edited path holds something that is not an object.
     /// Replacing it would destroy what the person wrote there.
     NotAnObject { key: String },
-    /// The write failed (denied, disk full). Never reported as saved (S10).
+    /// The write failed (denied, disk full). Never reported as saved.
     Io(io::Error),
 }
 
@@ -47,7 +47,7 @@ pub struct Store<T: Document> {
 }
 
 impl<T: Document> Store<T> {
-    /// Read `path` now. A missing file is the defaults, not an error (S2).
+    /// Read `path` now. A missing file is the defaults, not an error.
     pub fn open(path: impl Into<PathBuf>, platform: Platform) -> Self {
         let defaults = Defaults::of::<T>(platform);
         let settled = load::settle::<T>(&defaults, &Value::Object(Map::new()), "", None);
@@ -85,7 +85,7 @@ impl<T: Document> Store<T> {
 
     /// Take what the watch saw. Returns whether anything changed; content this
     /// store already holds — our own write coming back as an event, a save
-    /// that changed nothing — is not a change (S11).
+    /// that changed nothing — is not a change.
     pub fn ingest(&mut self, content: Content) -> bool {
         let revision = content.revision();
         if revision == self.snapshot.revision {
@@ -107,7 +107,7 @@ impl<T: Document> Store<T> {
 
         match load::parse_layer(T::FILE_NAME, &text) {
             Ok(user) => self.accept(&user, &text),
-            // The last valid configuration stays as it is (S7); only the list
+            // The last valid configuration stays as it is; only the list
             // of problems says the file has moved on.
             Err(problem) => self.snapshot.problems = vec![problem],
         }
@@ -122,7 +122,7 @@ impl<T: Document> Store<T> {
         self.snapshot.overridden = tree::leaves(user).into_iter().filter(|key| key != "$schema").collect();
     }
 
-    /// Write edits made against the revision `expected` (S9, PR17).
+    /// Write edits made against the revision `expected`.
     ///
     /// On `Ok` the file holds the edits and the returned snapshot describes
     /// it. On any `Err` the file was not touched.
@@ -132,7 +132,7 @@ impl<T: Document> Store<T> {
     }
 
     /// [`Store::apply`] in two halves, for an owner whose thread must not
-    /// touch the disk (the window's, A5): the job is run anywhere, and what it
+    /// touch the disk (the window's): the job is run anywhere, and what it
     /// wrote is handed back to [`Store::settle`] on the owner's thread.
     pub fn edit(&self, expected: Revision, edits: Vec<Edit>) -> EditJob<T> {
         EditJob { path: self.path.clone(), expected, edits, document: PhantomData }
@@ -148,7 +148,7 @@ impl<T: Document> Store<T> {
     /// revision takes the job's content. One that moved on is left as it is
     /// rather than read again: it moved because the watch delivered a save,
     /// and the watch delivers every save after that one too — reading the
-    /// file here would put the disk on the owner's thread (A5) for nothing.
+    /// file here would put the disk on the owner's thread for nothing.
     pub fn settle(&mut self, written: Written) -> Result<&Snapshot, ApplyError> {
         let Written { outcome, expected } = written;
         let take = |store: &mut Self, content: Content| {
@@ -218,7 +218,7 @@ impl<T: Document> EditJob<T> {
 /// The text a settings file starts from when molf creates it — for an edit
 /// in the interface, or to hand to the desktop's handler: the `$schema` line
 /// is what makes the person's editor complete and check the file from then
-/// on (S6).
+/// on.
 pub fn new_file<T: Document>() -> String {
     let schema = format!("./schemas/{}", T::FILE_NAME);
     format!("{{\n  \"$schema\": {}\n}}\n", json!(schema))

@@ -1,8 +1,8 @@
-//! What is wrong with a configuration file, as data (C3).
+//! What is wrong with a configuration file, as data.
 //!
 //! A problem is a file, a place and a kind with the facts in it. The sentence
 //! is the interface's: one whole catalogue message per kind, the facts in its
-//! slots (L5). Nothing here is English meant for a person — the only text a
+//! slots. Nothing here is English meant for a person — the only text a
 //! kind carries is a `detail` from somebody else's parser or from the system,
 //! shown verbatim because there is nothing to translate it from.
 //!
@@ -119,7 +119,7 @@ pub enum ProblemKind {
         written: String,
         error: KeystrokeError,
     },
-    /// One key twice in one context of one file (K13). The later row wins.
+    /// One key twice in one context of one file. The later row wins.
     BoundTwice {
         keystrokes: String,
         winner: String,

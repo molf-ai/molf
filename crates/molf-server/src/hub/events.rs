@@ -1,6 +1,6 @@
 //! What a pty says on its own — output, title, bell, folder, clipboard,
 //! a program's status, a prompt, exit — and the look at the foreground
-//! processes that stands in for a shell that says nothing (T14).
+//! processes that stands in for a shell that says nothing.
 
 use std::{
     path::PathBuf,
@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// A reported folder is believed once it has stayed put this long: a script
-/// that `cd`s through five folders must not repaint the list five times (T14).
+/// that `cd`s through five folders must not repaint the list five times.
 const CWD_SETTLE: Duration = Duration::from_millis(500);
 
 /// The fastest a session's program notices are taken.
@@ -48,9 +48,9 @@ impl Hub {
             Event::Title(title) => {
                 let names_from_agent = self.config.read().unwrap().agents.names_from_agent;
                 let renamed = entry.set_title(title.clone(), names_from_agent);
-                // The title itself is never a name (S4): it goes out as Meta,
+                // The title itself is never a name: it goes out as Meta,
                 // and the list is not repainted for it. Only the name the
-                // current agent put into it is (D106).
+                // current agent put into it is.
                 self.registry.lock().unwrap().broadcast(Update::Meta(SessionMeta {
                     session: id,
                     incarnation,
@@ -73,7 +73,7 @@ impl Hub {
             // To the machine of whoever typed here last, when that was a
             // window from another one: a copy belongs where the person is,
             // not in the buffer of a machine they are not at (herdr does the
-            // same, research/remote-ssh §4). Otherwise to this machine's
+            // same). Otherwise to this machine's
             // window. No window, no clipboard: a copy made while none runs is
             // lost, as it would be in a terminal that is closed.
             Event::Clipboard { clipboard, text } => {
@@ -91,17 +91,17 @@ impl Hub {
             Event::Pwd(None) => {}
             // The timer's note would come within the second; a worker that
             // crashes inside it left the next daemon to answer the same
-            // query again, from the holder's tail (DM18). Before the
+            // query again, from the holder's tail. Before the
             // session is live this finds none, and the note written once
             // it is live covers the answer: both go through the `live`
             // lock, after the chunk was counted.
             Event::Answered => self.note_now(entry),
             // The leading process ended on its own: the session goes, with
-            // its output and its tab (DM10).
+            // its output and its tab.
             Event::Exited(_) => {
                 // Before the look at a stop: during one the writer keeps
                 // the record anyway, and outside one it goes after the
-                // grace (DM12c).
+                // grace.
                 self.keeping.exited(entry);
                 let mut registry = self.registry.lock().unwrap();
                 // A stop's SIGHUP is not a natural exit: every client has
@@ -125,7 +125,7 @@ impl Hub {
         }
     }
 
-    /// A program asked for a notification (OSC 9, OSC 777, D300). It stays
+    /// A program asked for a notification (OSC 9, OSC 777). It stays
     /// on the session until someone looks; a newer one replaces it. Said at
     /// most once a second per session, as ghostty does: a loop that prints
     /// them must not become a stream of notes on every device. What comes
@@ -178,8 +178,8 @@ impl Hub {
         // Canonical once, on the way in. A folder that cannot be
         // resolved is not a folder we were told about: the last good one stays.
         let Some(cwd) = canonical(&reported) else { return };
-        // The folder is the name unless a prompt or a person gave another
-        // (S4), so the list hears of every settled move.
+        // The folder is the name unless a prompt or a person gave another,
+        // so the list hears of every settled move.
         if entry.set_cwd(cwd) {
             self.changed(entry);
         }
@@ -205,7 +205,7 @@ impl Hub {
     }
 
     /// Returns whether another look is already known to be needed: a folder
-    /// read once waits for its second, equal reading (T14).
+    /// read once waits for its second, equal reading.
     fn poll_proc(&self) -> bool {
         let config = self.config();
         let configured_shell = config.terminal.shell.as_ref().map(|shell| shell.as_str());
@@ -215,7 +215,7 @@ impl Hub {
                 continue;
             }
             // The program that reported died without a word: the shell
-            // printing behind it is what brought this look (D301).
+            // printing behind it is what brought this look.
             if entry.agent_died(molf_platform::process::alive) {
                 self.changed(&entry);
             }

@@ -1,7 +1,7 @@
-//! The terminal and the X selections (T6): a double click selects a word
+//! The terminal and the X selections: a double click selects a word
 //! and owns PRIMARY, `ctrl-shift-c` puts it on the clipboard, `ctrl-shift-v`
 //! pastes the clipboard, a middle click pastes PRIMARY; a program copies to
-//! either with OSC 52 (T5). Layer 2 has no X server and no second program to
+//! either with OSC 52. Layer 2 has no X server and no second program to
 //! read a selection back.
 
 use live::{SOON, app::App, named, nonce, role, wait_until};

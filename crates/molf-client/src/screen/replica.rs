@@ -111,11 +111,11 @@ impl ScreenReplica {
         if let Some(mouse) = delta.mouse {
             self.screen.mouse = mouse;
         }
-        // The whole set on the rows this copy holds, when it changed (D330).
+        // The whole set on the rows this copy holds, when it changed.
         if let Some(marks) = &delta.marks {
             self.screen.marks = marks.clone();
         }
-        // And the pictures, likewise (D363).
+        // And the pictures, likewise.
         if let Some(images) = &delta.images {
             self.screen.images = images.clone();
         }

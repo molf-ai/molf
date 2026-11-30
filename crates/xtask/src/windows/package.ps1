@@ -1,4 +1,4 @@
-# The zip a person unpacks (spec/windows.md, slice 10), from the release
+# The zip a person unpacks, from the release
 # build in this tree: the window and its console twin, the daemon and the
 # holder of its sessions, molf's own ConPTY, the notification icon, a word on
 # the first start. Run by
@@ -17,7 +17,7 @@ Copy-Item (Join-Path $release 'molf.exe') $stage
 # A console program by its header; `.com` only makes PATHEXT find it first.
 Copy-Item (Join-Path $release 'molf-com.exe') (Join-Path $stage 'molf.com')
 Copy-Item (Join-Path $release 'molf-server.exe') $stage
-# The holder of each session (WIN9a): the daemon runs it from a copy of its own.
+# The holder of each session: the daemon runs it from a copy of its own.
 Copy-Item (Join-Path $release 'molf-hold.exe') $stage
 Copy-Item 'vendor\conpty\conpty.dll', 'vendor\conpty\OpenConsole.exe' $stage
 Copy-Item 'assets\icon\molf.png' $stage

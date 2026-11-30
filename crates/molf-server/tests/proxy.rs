@@ -1,13 +1,13 @@
 //! `molf-server proxy`, driven the way a window drives it: its standard
 //! streams are one end of a socket pair, the status line comes first, and
-//! after it the window's protocol, unread by the proxy (D204, D206).
+//! after it the window's protocol, unread by the proxy.
 //!
 //! `MOLF_TEST_SSH=host cargo test -p molf-server --test proxy -- --ignored`
 //! runs the same against a real machine through `ssh`, with this build
-//! copied to where a window expects it (spec/remote.md RM4, D212).
+//! copied to where a window expects it.
 
-// Windows as a host a window reaches through `ssh` is later (spec/windows.md,
-// "Не входит"): the proxy is driven here on Unix only.
+// Windows as a host a window reaches through `ssh` is not supported yet:
+// the proxy is driven here on Unix only.
 #![cfg(unix)]
 
 use std::{
@@ -52,7 +52,7 @@ impl Drop for Dirs {
     }
 }
 
-/// The record in the daemon's lock: its pid and its build (D242); the
+/// The record in the daemon's lock: its pid and its build; the
 /// protocol's fingerprint after them is left out.
 fn record(dirs: &Dirs) -> (u32, String) {
     let text = std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap();
@@ -89,7 +89,7 @@ fn proxy(command: &mut Command) -> (UnixStream, Child) {
     let (ours, theirs) = UnixStream::pair().unwrap();
     let child = command
         // A session bus with nobody on it: the person's own systemd would
-        // tell the daemon's sessions of the person's desktop (D322).
+        // tell the daemon's sessions of the person's desktop.
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/molf-test-bus")
         .stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs.try_clone().unwrap())))
         .stdout(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
@@ -124,7 +124,7 @@ fn the_proxy_starts_the_daemon_and_then_is_a_pipe() {
     talk(stream);
     let _ = child.wait();
 
-    // The daemon outlives its proxy (DM1), and a second one joins it.
+    // The daemon outlives its proxy, and a second one joins it.
     let (mut stream, mut child) = local(&dirs, &[]);
     assert_eq!(status(&mut stream)["status"], "ready");
     assert_eq!(record(&dirs), daemon);
@@ -132,8 +132,8 @@ fn the_proxy_starts_the_daemon_and_then_is_a_pipe() {
     let _ = child.wait();
 }
 
-/// D204: a daemon of another protocol is named, not spoken to; `--replace`
-/// restarts it and starts this build's, the sessions kept (DM20).
+/// A daemon of another protocol is named, not spoken to; `--replace`
+/// restarts it and starts this build's, the sessions kept.
 #[test]
 fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     let dirs = dirs();
@@ -160,7 +160,7 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     let _ = child.wait();
 }
 
-/// DM4, PR7: SIGTERM — how a client of another build stops the daemon —
+/// SIGTERM — how a client of another build stops the daemon —
 /// is an orderly stop: every client hears `ShuttingDown`, and its line
 /// closes as intended, so a window does not start the daemon again.
 #[test]
@@ -199,7 +199,7 @@ fn sigterm_is_an_orderly_stop() {
     let _ = child.wait();
 }
 
-/// RM5: a daemon that dies at start is not started again for ever — the
+/// A daemon that dies at start is not started again for ever — the
 /// lock stays free, and after its wait (ten seconds for a person, one here)
 /// the proxy says `failed` with where the daemon's log is, and leaves.
 #[test]
@@ -221,7 +221,7 @@ fn a_daemon_that_cannot_start_is_given_up() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-/// RM5: the proxy has no terminal, so `ssh` going away sends it no signal;
+/// The proxy has no terminal, so `ssh` going away sends it no signal;
 /// its standard input closing while it waits for a daemon ends it.
 #[test]
 fn the_proxy_leaves_when_its_window_does() {
@@ -244,7 +244,7 @@ fn the_proxy_leaves_when_its_window_does() {
     assert!(left.elapsed() < Duration::from_secs(5));
 }
 
-/// D286: a daemon of another build that speaks this protocol is joined —
+/// A daemon of another build that speaks this protocol is joined —
 /// a window of last week's build reaches a host updated since.
 #[test]
 fn a_daemon_of_another_build_and_this_protocol_is_joined() {
@@ -263,9 +263,9 @@ fn a_daemon_of_another_build_and_this_protocol_is_joined() {
     let _ = child.wait();
 }
 
-/// D313: `--bring` names the window's build, and a proxy brings it only
+/// `--bring` names the window's build, and a proxy brings it only
 /// when it is that build — what it starts is itself. Of the same protocol
-/// too: a window's first connection puts its own build in place (DM20).
+/// too: a window's first connection puts its own build in place.
 #[test]
 fn bring_replaces_the_daemon_only_with_the_windows_build() {
     let dirs = dirs();
@@ -358,7 +358,7 @@ fn a_restart_outrun_by_a_quick_starter_brings_its_build_after_all() {
     assert_eq!(build, ours);
 }
 
-/// D229: the commands find the daemon as the proxy does, so one of another
+/// The commands find the daemon as the proxy does, so one of another
 /// build is never spoken to — `status` names it, `devices` refuses, and
 /// `stop` stops it by its lock.
 #[test]

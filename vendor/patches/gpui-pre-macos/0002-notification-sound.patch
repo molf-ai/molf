@@ -1,4 +1,4 @@
-Notifications on macOS (D301): the default sound when the notification asks
+Notifications on macOS: the default sound when the notification asks
 for one (gpui-pre 0001) and while the app is frontmost too; the permission
 asked when the app first takes notifications rather than with the first one,
 which was lost while the prompt was up; Badge asked with it, without which

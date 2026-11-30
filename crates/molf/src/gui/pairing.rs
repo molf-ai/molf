@@ -1,4 +1,4 @@
-//! Pairing a phone (MB4): the dialog with the code, over the settings
+//! Pairing a phone: the dialog with the code, over the settings
 //! window's Devices page, where the paired phones are listed.
 //!
 //! The dialog asks the daemon for a code the moment it opens and shows the
@@ -52,7 +52,7 @@ impl EventEmitter<()> for PairingView {}
 /// dialog over it.
 pub fn pair_phone(cx: &mut App) {
     super::settings::open(Some(super::settings::Section::Devices), cx);
-    // The window opens once the handler asking is over (W6): the dialog
+    // The window opens once the handler asking is over: the dialog
     // goes over it after that.
     cx.defer(|cx| {
         let Some((handle, _)) = shell::shell(cx).read(cx).settings_window() else { return };
@@ -222,7 +222,7 @@ impl PairingView {
                         .child(t!("pair-reach"))
                         // The first listen asks Windows Defender Firewall,
                         // and a network marked Public keeps the phone out
-                        // whatever was answered (WIN19).
+                        // whatever was answered.
                         .when(cfg!(windows), |this| this.child(t!("pair-reach-firewall")))
                         .child(h_flex().gap_4().font_family(mono.clone()).text_color(strong).children(
                             addrs.iter().map(|addr| div().debug_selector(|| "pair-addr".into()).child(addr.clone())),

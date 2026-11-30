@@ -1,6 +1,5 @@
 //! The phone's link by sequences of events: a link lost and made again, a
-//! new network, the trips to the background, a list that never comes (D238,
-//! D250).
+//! new network, the trips to the background, a list that never comes.
 
 use std::time::Duration;
 
@@ -74,7 +73,7 @@ fn waits(effects: &[Effect]) -> Vec<Duration> {
         .collect()
 }
 
-/// The phone (D238, MB7): a lost link is made again at once; out of reach,
+/// The phone: a lost link is made again at once; out of reach,
 /// the window's pace; the network changing starts the quick tries over. A
 /// daemon stopped on purpose cannot be started from here, and is tried for.
 #[test]
@@ -100,7 +99,7 @@ fn the_phone_reconnects_at_once_and_on_a_new_network() {
     assert_eq!(link.state(), &LinkState::Connecting);
 }
 
-/// D250: a tap on "Can't reach" is Try again; a daemon that does not let
+/// A tap on "Can't reach" is Try again; a daemon that does not let
 /// the phone in is not knocked on again.
 #[test]
 fn the_phone_tries_on_a_tap_and_knows_a_refusal() {
@@ -113,7 +112,7 @@ fn the_phone_tries_on_a_tap_and_knows_a_refusal() {
     assert!(matches!(link.state(), LinkState::SignInFailed(Failure::NotLetIn(_))));
 }
 
-/// MB7, D126: in the background the connection is kept for the grace, then
+/// In the background the connection is kept for the grace, then
 /// let go; a lost link stays lost until the return, which pings a kept one
 /// and makes a let-go one again.
 #[test]
@@ -223,7 +222,7 @@ fn a_leaving_client_tries_nothing() {
     assert_eq!(link.apply(Event::Foreground), []);
 }
 
-/// DM13–DM20: a daemon that says it restarts is tried for at once and
+/// A daemon that says it restarts is tried for at once and
 /// then at the restart's pause, not at the pace of a host out of reach;
 /// for its first seconds the host reads as connected, and the end of that
 /// quiet is said like a change.

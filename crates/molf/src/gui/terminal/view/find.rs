@@ -1,4 +1,4 @@
-//! Search in a terminal (T7): the field, the daemon's answers, the
+//! Search in a terminal: the field, the daemon's answers, the
 //! matches on view.
 
 use super::*;
@@ -84,7 +84,7 @@ impl TerminalView {
         let offset = self.replica.screen.scrollback.offset;
         let Some(search) = self.search.as_mut() else { return };
         // An answer to a query that has been replaced since scrolls nothing
-        // and highlights nothing (T7).
+        // and highlights nothing.
         let CallResult::Match { query_revision, found } = result else { return };
         if query_revision != search.revision {
             return;

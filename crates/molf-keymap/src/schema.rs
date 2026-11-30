@@ -1,5 +1,5 @@
 //! The schema that makes a person's editor complete command names for them
-//! (S6, K1).
+//!.
 //!
 //! Generated from the registry, never written: a hand-written list of commands
 //! would be wrong the moment one is added. This is the part that pays for the

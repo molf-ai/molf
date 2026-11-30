@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Clones the Ghostty tree that libghostty-vt is built from into vendor/ghostty,
-# at the commit pinned in vendor/ghostty.toml (A9). The tree is not committed
-# to molf (D82); the pin is shared with the Nix package (D273), so changing it
+# at the commit pinned in vendor/ghostty.toml. The tree is not committed
+# to molf; the pin is shared with the Nix package, so changing it
 # means editing that file and running this again.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

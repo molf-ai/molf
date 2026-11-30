@@ -1,5 +1,5 @@
 //! How much bulk — pieces of a file, of a recording — may be on its way to
-//! the other side and not yet answered (D359, D360).
+//! the other side and not yet answered.
 //!
 //! Everything a side says goes down one connection, and what is written
 //! cannot be overtaken: a keystroke waits behind every byte sent before it
@@ -24,7 +24,7 @@
 //! ones, since the link takes longer to carry the longer: a whole piece is
 //! judged by whole pieces alone — a file is paced as if nothing else flew
 //! — and a short one by short ones, so that a stream with no whole piece
-//! in it, the small pictures of a screen (D363), is paced at all.
+//! in it, the small pictures of a screen, is paced at all.
 //!
 //! The path's cost is forgotten after a while ([`AGE`]), as both of those
 //! forget theirs: a phone that walked from Wi-Fi to a cell, an `ssh` whose
@@ -106,7 +106,7 @@ pub struct Pace {
     /// The same for pieces shorter than a whole one, kept apart for that
     /// very reason — and kept at all because a stream may have no whole
     /// piece in it: the pictures of a screen are mostly a few kilobytes
-    /// each (D363). With nothing to judge them by they flew one a round
+    /// each. With nothing to judge them by they flew one a round
     /// trip, fifty thumbnails in five seconds over `ssh`. A short piece is
     /// judged by this, a whole one never is: what a file is paced by is
     /// what it was before pictures.
@@ -426,7 +426,7 @@ mod tests {
     }
 
     /// A stream with no whole piece in it — the thumbnails of a screen,
-    /// ten kilobytes each (D363) — is given what the link carries too, in
+    /// ten kilobytes each — is given what the link carries too, in
     /// the first seconds and after the path's cost has aged: with whole
     /// pieces alone to read the path by, such a stream flew one piece a
     /// round trip, and after [`AGE`] strictly one.

@@ -30,7 +30,7 @@ pub fn connect(
     over(UnixStream::connect(socket)?, encoding, hello_)
 }
 
-/// The phone's way in (MB5): TCP to one of the daemon's addresses, TLS with
+/// The phone's way in: TCP to one of the daemon's addresses, TLS with
 /// the phone's own certificate and the daemon's fingerprint pinned in
 /// `config`, and the same WebSocket handshake as over the unix socket. A
 /// daemon whose certificate is not the pinned one fails inside the TLS
@@ -49,8 +49,8 @@ pub fn connect_tls(
     socket.set_read_timeout(Some(timeout))?;
     socket.set_write_timeout(Some(timeout))?;
     socket.set_nodelay(true)?;
-    // A link that dies under this connection is the kernel's to notice
-    // (D362). Refused by a system that has no such option, the connection
+    // A link that dies under this connection is the kernel's to notice.
+    // Refused by a system that has no such option, the connection
     // is made all the same.
     if let Err(error) = molf_platform::socket::notice_a_dead_link(&socket) {
         tracing::debug!("no bound on a silent link: {error}");
@@ -86,7 +86,7 @@ fn hello<S: Transport>(mut framed: Framed<S>, hello: ClientHello) -> Result<(Fra
 
 /// The handshake and `hello` over a stream already connected: the one
 /// [`crate::daemon::ensure`] hands back, or a window's through `ssh` to
-/// `molf-server proxy` on another machine (D201, D206), which says
+/// `molf-server proxy` on another machine, which says
 /// `Role::WindowAfar`.
 pub fn over<S: Transport>(
     stream: S,
@@ -103,12 +103,12 @@ pub fn over<S: Transport>(
 /// How long the handshake and the hello may wait for the socket to take
 /// them — a few hundred bytes. After them the connection's thread never
 /// waits in a write at all (`Client::start`); a caller that goes on using
-/// the stream itself, as the command line does, keeps this bound (A7).
+/// the stream itself, as the command line does, keeps this bound.
 const HELLO_WRITE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The WebSocket handshake, carrying our version and encoding in the
 /// subprotocol. A daemon that cannot read this refuses here, before either
-/// side has sent a message it might half-understand (PR2).
+/// side has sent a message it might half-understand.
 fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, ProtocolError> {
     let request = tungstenite::http::Request::builder()
         // A unix socket has no host; the header is required all the same.
@@ -141,8 +141,8 @@ fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, P
 }
 
 /// The daemon's own refusal of this client, as opposed to a link that
-/// broke or a daemon this client does not trust: an alert the daemon sent
-/// (D250). A daemon that is not the pinned one is refused by this side's
+/// broke or a daemon this client does not trust: an alert the daemon sent.
+/// A daemon that is not the pinned one is refused by this side's
 /// verifier, which is no alert received.
 #[cfg(feature = "tls")]
 fn refused(error: &std::io::Error) -> Option<ProtocolError> {

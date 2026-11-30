@@ -1,4 +1,4 @@
-//! Pairing a phone (MB4) and the networks it is reached on (D220).
+//! Pairing a phone and the networks it is reached on.
 
 use super::*;
 
@@ -117,7 +117,7 @@ fn the_paired_phones_are_on_the_devices_page(cx: &mut TestAppContext) {
     assert!(daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::ListDevices)));
 }
 
-/// D220: the networks are named and ticked; a tick is an entry of
+/// The networks are named and ticked; a tick is an entry of
 /// `net.listen` on the host's port, Tailscale listed first.
 #[gpui_kit::test]
 fn a_network_is_ticked_into_net_listen(cx: &mut TestAppContext) {

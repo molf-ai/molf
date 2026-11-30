@@ -1,7 +1,7 @@
 //! A terminal tab: the copy of a session's screen and everything a person does
 //! to it by hand — typing, selecting, scrolling, searching, following links.
 //!
-//! The copy is the only truth here (T2). There is no engine and no history in
+//! The copy is the only truth here. There is no engine and no history in
 //! this process: keys go out as events, scrolling and searching are calls, and
 //! what comes back is always a screen. What the copy means — its columns,
 //! words, links and matches — is answered by `molf_proto::screen`, the same
@@ -77,15 +77,15 @@ const WHEEL_ROWS: f32 = 3.0;
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 
 pub enum TerminalEvent {
-    /// The person typed into this terminal, which is looking at it (S10).
+    /// The person typed into this terminal, which is looking at it.
     Typed,
 }
 
 /// How long a panel's size must hold before the daemon hears of it.
 const RESIZE_SETTLES: std::time::Duration = std::time::Duration::from_millis(120);
 
-/// How long a tab may stay out of sight before it lets go of its screens
-/// (T2a). An agent printing behind another tab cost about 5% of a core in
+/// How long a tab may stay out of sight before it lets go of its screens.
+/// An agent printing behind another tab cost about 5% of a core in
 /// window and daemon together; flipping between two tabs must not attach
 /// anew on every flip, so a glance away keeps the screens coming.
 const HIDDEN_LETS_GO: std::time::Duration = std::time::Duration::from_secs(5);
@@ -110,7 +110,7 @@ pub struct TerminalView {
     /// attaching is, a refusal would be a call a frame — each resizing
     /// the pty over there and building a screen to be refused.
     refused_at: Option<(u16, u16)>,
-    /// Its tab is the selected one of its group (T2a). Out of sight it
+    /// Its tab is the selected one of its group. Out of sight it
     /// attaches for nobody, and lets go after `HIDDEN_LETS_GO`.
     on_view: bool,
     letting_go: Option<gpui_kit::Task<()>>,
@@ -118,9 +118,9 @@ pub struct TerminalView {
     /// of the tests has no socket to hear the `Detach` on.
     #[cfg(test)]
     pub(crate) let_go: u32,
-    /// What the panel asked for; the replica may lag a frame behind (T3).
+    /// What the panel asked for; the replica may lag a frame behind.
     grid: (u16, u16),
-    /// One cell of the panel in device pixels (D363), from its first
+    /// One cell of the panel in device pixels, from its first
     /// frame on: it goes to the daemon with the grid, and changes without
     /// it when the window moves to a display of another density.
     cell: Option<CellPixels>,
@@ -132,18 +132,18 @@ pub struct TerminalView {
     look: TerminalLook,
     selection: Option<Selection>,
     selecting: bool,
-    /// Changes when absolute rows stop meaning what they meant (T5).
+    /// Changes when absolute rows stop meaning what they meant.
     history_revision: u64,
     /// By absolute row.
     hovered_link: Option<(u64, Link)>,
-    /// The picture under the pointer while the modifier is held (D365):
+    /// The picture under the pointer while the modifier is held:
     /// a click there opens it, as one on a link opens the link.
     hovered_picture: Option<Placement>,
     /// A press opened a link or a picture: its release is not the program's
     /// either, which never saw the press.
     press_opened: bool,
     /// The picture under the trackpad, ahead of the daemon's viewport by
-    /// any fraction of a row (T6), and where it was last drawn from.
+    /// any fraction of a row, and where it was last drawn from.
     scroller: Scroller,
     at: ScrollView,
     /// Brings the picture to rest on a whole row once the wheel is quiet.
@@ -156,10 +156,10 @@ pub struct TerminalView {
     thumb_grab: Option<f32>,
     search: Option<Search>,
     matches: Option<Matches>,
-    /// The rows as text runs of the accessibility tree (TS7): built per
+    /// The rows as text runs of the accessibility tree: built per
     /// screen, and only copied into the tree that GPUI rebuilds each frame.
     spoken: Rc<[gpui_kit::accesskit::Node]>,
-    /// The pane's frame flashes for a moment on a bell (T10).
+    /// The pane's frame flashes for a moment on a bell.
     flash: bool,
     /// Whether this terminal has the keyboard, as its focus events said.
     has_focus: bool,
@@ -167,11 +167,11 @@ pub struct TerminalView {
     /// a tab carried to another window subscribes there anew.
     focus_events: Option<(gpui_kit::AnyWindowHandle, [Subscription; 2])>,
     /// IME composition in progress: shown nowhere in history, sent nowhere
-    /// until committed (T4).
+    /// until committed.
     marked: Option<String>,
     connected: bool,
     /// The pictures this screen names now, each with how soon it is
-    /// wanted, as the shell was last told (D363): none while the tab is
+    /// wanted, as the shell was last told: none while the tab is
     /// out of sight or out of touch.
     named: Vec<(u64, Rank)>,
     /// How many times the daemon has said which pictures this screen has
@@ -185,7 +185,7 @@ pub struct TerminalView {
     /// for it.
     frame_due: Option<std::time::Instant>,
     frame_wait: Option<gpui_kit::Task<()>>,
-    /// Files on their way to the session's computer (D315).
+    /// Files on their way to the session's computer.
     sending: Option<files::Sending>,
     /// Batches that did not arrive, by number, kept for Retry.
     failed: files::FailedBatches,
@@ -291,7 +291,7 @@ impl TerminalView {
     }
 
     /// The session and the process behind this view right now: what a
-    /// result that took its time checks before landing (V2).
+    /// result that took its time checks before landing.
     pub fn address(&self) -> (Key, u32) {
         (key(self.host, self.session), self.info.incarnation)
     }
@@ -323,7 +323,7 @@ impl TerminalView {
         cx.notify();
     }
 
-    // ------------------------------------------------------------ pictures (D363)
+    // ------------------------------------------------------------ pictures
 
     /// The pictures this screen names, as the shell was last told: what it
     /// asks the daemon for.
@@ -452,7 +452,7 @@ impl TerminalView {
     }
 
     /// A bell flashes the frame; the dot on a tab nobody is looking at is the
-    /// shell's to keep, as only it knows who looks (S10, T10).
+    /// shell's to keep, as only it knows who looks.
     pub fn apply_meta(&mut self, meta: &SessionMeta, cx: &mut Context<Self>) {
         if meta.incarnation != 0 && meta.incarnation != self.info.incarnation {
             return;
@@ -475,13 +475,13 @@ impl TerminalView {
         if revision != self.history_revision {
             self.history_revision = revision;
             // Rows shifted under the selection: copying now would copy other
-            // text, so the selection goes rather than lie (T5).
+            // text, so the selection goes rather than lie.
             self.selection = None;
         }
     }
 
     /// Folds one delta in. A gap in generations means the copy is thrown away
-    /// and a full screen is asked for — never patched by guesswork (T2).
+    /// and a full screen is asked for — never patched by guesswork.
     pub fn apply_delta(&mut self, delta: &ScreenDelta, cx: &mut Context<Self>) {
         if delta.incarnation != self.info.incarnation && delta.incarnation != 0 && !delta.full {
             return;
@@ -496,7 +496,7 @@ impl TerminalView {
             return;
         };
         self.history_changed(self.replica.screen.history_revision);
-        // The selection survives deltas until a row it covers changes (T5):
+        // The selection survives deltas until a row it covers changes:
         // rows that only moved keep their absolute number and their text.
         if let Some(selection) = &self.selection {
             let (first, last) = selection.rows();
@@ -540,7 +540,7 @@ impl TerminalView {
     }
 
     /// A session nobody prints into sends nothing at all, so the screen that
-    /// comes back from `Attach` is drawn as it is, not waited upon (T2). The
+    /// comes back from `Attach` is drawn as it is, not waited upon. The
     /// answer comes in order with the screens (`Shell::request`): a screen
     /// sent after it must not be overwritten by it.
     ///
@@ -613,8 +613,8 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Called by the element with what fits into the panel (T3), and what
-    /// one cell of it measures on this display (D363).
+    /// Called by the element with what fits into the panel, and what
+    /// one cell of it measures on this display.
     pub fn fit(&mut self, cols: u16, rows: u16, cell: CellPixels, cx: &mut Context<Self>) {
         if (cols, rows) == self.grid
             && Some(cell) == self.cell
@@ -630,8 +630,8 @@ impl TerminalView {
         // Once the size has settled, not on every step of a drag: each
         // change of width makes an agent's TUI redraw, and the frame it
         // drew at the old width stays behind in the history, and a dragged
-        // split edge would leave a stack of them (research/remote-ssh §4).
-        // Meanwhile the frame of the old size is drawn as it is (T3).
+        // split edge would leave a stack of them.
+        // Meanwhile the frame of the old size is drawn as it is.
         self.resize_later = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESIZE_SETTLES).await;
             let _ = this.update(cx, |view, cx| {
@@ -653,7 +653,7 @@ impl TerminalView {
         client.send(Call::Resize { session: self.session, cols, rows, overscan: overscan(rows), cell: self.cell });
     }
 
-    /// Whether its tab is on screen (T2a). Out of sight, the screens stop
+    /// Whether its tab is on screen. Out of sight, the screens stop
     /// after a while; back in sight before that, nothing happened at all.
     /// Back after it, the last picture is drawn at once and its first frame
     /// attaches: the answer replaces it a round trip later.
@@ -722,7 +722,7 @@ impl TerminalView {
             .collect()
     }
 
-    /// Stop taking screens: the tab is gone or out of sight (T2a). Its first
+    /// Stop taking screens: the tab is gone or out of sight. Its first
     /// frame after being shown again attaches anew.
     pub fn detach(&mut self, cx: &App) {
         if !self.attached {
@@ -753,12 +753,12 @@ impl TerminalView {
     }
 
     /// Typing goes somewhere: to the daemon, or held for the next one while
-    /// the daemon restarts (DM13–DM20).
+    /// the daemon restarts.
     fn takes_input(&self) -> bool {
         self.info.lifecycle.is_running() && (self.connected || self.client.holding())
     }
 
-    /// Whatever no binding claimed goes to the pty — molf-first (C8) in one
+    /// Whatever no binding claimed goes to the pty — molf-first in one
     /// line: GPUI matches bindings before this handler is reached.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         // While the IME is composing, keys are the IME's.
@@ -776,7 +776,7 @@ impl TerminalView {
         }
         let action = if event.is_held { KeyAction::Repeat } else { KeyAction::Press };
         self.send(InputEvent::Key(keys::key_input(&event.keystroke, action)), cx);
-        // A key into the terminal ends a selection (T5) and is "seen" (S10).
+        // A key into the terminal ends a selection and is "seen".
         self.selection = None;
         cx.emit(TerminalEvent::Typed);
         cx.stop_propagation();
@@ -791,7 +791,7 @@ impl TerminalView {
         }
     }
 
-    /// `terminal::SendKeystroke`: a key the keymap took, handed back (C8).
+    /// `terminal::SendKeystroke`: a key the keymap took, handed back.
     fn on_send_keystroke(&mut self, action: &SendKeystroke, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(key) = keys::parse(&action.0) {
             self.send(InputEvent::Key(key), cx);
@@ -806,8 +806,8 @@ impl TerminalView {
     }
 
     /// Whether the keyboard came or went: terminal focus reporting, for
-    /// programs that asked (T4). Not the same thing as "seen" — that is the
-    /// shell's call to make, from the layout (S10).
+    /// programs that asked. Not the same thing as "seen" — that is the
+    /// shell's call to make, from the layout.
     fn note_focus(&mut self, focused: bool, cx: &mut Context<Self>) -> bool {
         if focused == self.has_focus {
             return false;
@@ -838,7 +838,7 @@ impl TerminalView {
             return;
         };
         // The daemon reads the rows themselves, so a soft-wrapped line comes
-        // back as one line and rows above the viewport are included (T5).
+        // back as one line and rows above the viewport are included.
         let (start, end) = selection.range();
         let reply = client.request(Call::ReadSelection {
             session: self.session,
@@ -864,7 +864,7 @@ impl TerminalView {
     }
 
     /// Text as text; files copied in a file manager and a picture go to
-    /// the session's computer, and their paths in (D315).
+    /// the session's computer, and their paths in.
     fn on_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         if self.paste_entries(item.entries(), cx) {
@@ -875,10 +875,10 @@ impl TerminalView {
     }
 
     /// A paste with line breaks runs commands the moment it lands; with
-    /// `terminal.confirm_multiline_paste` it asks first (T5). The address is
+    /// `terminal.confirm_multiline_paste` it asks first. The address is
     /// taken now: switching tabs while the question is open does not
     /// redirect it, and a shell that was replaced meanwhile refuses it.
-    /// Dictated text comes in this way too (V4).
+    /// Dictated text comes in this way too.
     pub(in crate::gui) fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if text.is_empty() || !self.takes_input() {
             return;
@@ -913,7 +913,7 @@ impl TerminalView {
         cx.emit(TerminalEvent::Typed);
     }
 
-    /// `voice::Dictate` (V1). A stop is a stop from whichever terminal it is
+    /// `voice::Dictate`. A stop is a stop from whichever terminal it is
     /// pressed in; a start needs a process here to type into.
     fn on_dictate(&mut self, _: &voice_actions::Dictate, _: &mut Window, cx: &mut Context<Self>) {
         let target = self.running().then(|| voice::Target {
@@ -952,7 +952,7 @@ impl TerminalView {
             Cursor::Shown { at: cell, shape, .. } if self.running() && screen.scrollback.at_bottom() => {
                 // In rows of the picture, which starts at `at.top`.
                 let row = (screen.scrollback.offset + cell.row as u64).checked_sub(at.top);
-                // The program's DECSCUSR wins; without one, the setting (T11).
+                // The program's DECSCUSR wins; without one, the setting.
                 row.map(|row| (Cell { col: cell.col, row: row as u16 }, shape.unwrap_or(self.look.cursor)))
             }
             _ => None,
@@ -963,7 +963,7 @@ impl TerminalView {
         let rows = (0..=screen.rows.len() as u64)
             .map(|i| self.replica.line_at(at.top + i).cloned().unwrap_or_else(|| empty.clone()))
             .collect();
-        // This window's theme, whoever else watches (T11): the screen names
+        // This window's theme, whoever else watches: the screen names
         // its colours, and only the program's own defaults override it. An
         // empty copy before the first screen has none, so a new tab is the
         // theme's background from its first frame, not black.
@@ -1029,7 +1029,7 @@ impl Render for TerminalView {
         // pictures are on view may have changed with it.
         self.name_pictures(cx);
         self.wait_for_frames(cx);
-        // Where dictated text will go, while there is some (V5): the pill,
+        // Where dictated text will go, while there is some: the pill,
         // and the cursor in the recording colour.
         let (recording, pill) = {
             let me = cx.entity_id();
@@ -1059,7 +1059,7 @@ impl Render for TerminalView {
                 control(gpui_kit::Role::Terminal, t!("terminal-screen"))
                     // `dictating` while the microphone is open, in every
                     // terminal as `voice::Dictate` stops it from every one:
-                    // Escape discards then, and only then (V5).
+                    // Escape discards then, and only then.
                     .key_context(if recording { "Terminal dictating" } else { "Terminal" })
                     .track_focus(&self.focus)
                     .on_drop(cx.listener(Self::on_drop_paths))
@@ -1108,7 +1108,7 @@ impl Render for TerminalView {
                     .on_action(cx.listener(Self::on_send_file))
                     // Out of touch: the text dims, the way the session's row
                     // and tab do; the host's entry in Activity says why and
-                    // offers Try now (D342).
+                    // offers Try now.
                     .child(div().size_full().when(!self.connected, |this| this.opacity(0.45)).child(element))
                     .children(pill)
                     .children(target.map(|url| link_target(url, popover, popover_text, border)))
@@ -1123,7 +1123,7 @@ impl TerminalView {
     /// The line under a terminal whose program could not be started: a
     /// state of the session itself, not news. A terminal out of touch has
     /// no line — it dims, its tab says "offline", and the host's entry in
-    /// Activity says why (D342).
+    /// Activity says why.
     fn failed_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         if !self.connected || !matches!(self.info.lifecycle, Lifecycle::Failed { .. }) {
             return None;

@@ -1,6 +1,6 @@
 //! The display, as `xdotool` reaches it: windows, keys, the mouse.
 //!
-//! Two lessons from the archive's live runs are built in. There is no window
+//! Two lessons from earlier live runs are built in. There is no window
 //! manager under Xvfb, so nothing gives a window the keyboard on its own:
 //! every input first focuses its window. And a chord typed at xdotool's
 //! default speed arrives with its modifiers already released — GPUI then sees

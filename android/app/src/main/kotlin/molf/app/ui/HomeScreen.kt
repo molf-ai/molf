@@ -45,14 +45,14 @@ import molf.core.HostKind
 import molf.core.HostReason
 import molf.core.SessionRow
 
-/// Home (D149): the sessions of the current host, straight away —
+/// Home: the sessions of the current host, straight away —
 /// there is no screen of hosts to pass through. The bar names the
 /// host and, under it, one line: its link, else another host's
 /// agent waiting, else its address. The name is always the switch: it
 /// raises the list of hosts, which also holds Pair and Forget, so the
-/// bar keeps "+" and ⋮, which leads to the phone's settings (D150, D214).
+/// bar keeps "+" and ⋮, which leads to the phone's settings.
 /// A host that stays out of reach, or no longer lets this phone in, is
-/// the screen itself, an empty state in place of its rows (D342): its
+/// the screen itself, an empty state in place of its rows: its
 /// sessions are of no use then. With none paired, the first-launch
 /// screen.
 @Composable
@@ -71,9 +71,9 @@ fun HomeScreen(
     onSettings: () -> Unit = {},
     /// The list of hosts is up from the start: for the screenshots.
     sheetUp: Boolean = false,
-    /// Try again on a host out of reach (D250).
+    /// Try again on a host out of reach.
     onRetry: (String) -> Unit = {},
-    /// The Activity icon, in the bar before "+" (D342).
+    /// The Activity icon, in the bar before "+".
     activity: @Composable () -> Unit = {},
 ) {
     if (current == null) {
@@ -89,7 +89,7 @@ fun HomeScreen(
             Spacer(Modifier.width(4.dp))
             HostTitle(current, hosts, onClick = { sheet = true }, modifier = Modifier.weight(1f))
             activity()
-            // A shell in the host's home, right away (MB-4).
+            // A shell in the host's home, right away.
             IconButton(onClick = onNew, modifier = Modifier.testTag("new-session")) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
             }
@@ -172,7 +172,7 @@ private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> U
     val kind = kindWord(current.status)
     val (line, color) = when {
         // The first seconds of a lost link, as a messenger says it under
-        // the chat's name: a short drop is not worth more (D342).
+        // the chat's name: a short drop is not worth more.
         current.status.reason == HostReason.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.muted
         kind != null -> kind
         others.size == 1 -> stringResource(R.string.waiting_elsewhere, others[0].name) to Ayu.orange

@@ -1,4 +1,4 @@
-//! The server's own catalogue (D11): what it says on the command line. The
+//! The server's own catalogue: what it says on the command line. The
 //! same arrangement as the window's, smaller — no language switch at run
 //! time, the system's language once.
 

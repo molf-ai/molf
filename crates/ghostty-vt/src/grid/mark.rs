@@ -1,4 +1,4 @@
-//! A row of history the engine keeps track of (D330): a pin that scrolling,
+//! A row of history the engine keeps track of: a pin that scrolling,
 //! a reflow on resize and the pruning of history move along with its row,
 //! and that reports nothing once the row is gone. What the daemon hangs a
 //! mark on — "earlier output came back here" — so that the mark stays on

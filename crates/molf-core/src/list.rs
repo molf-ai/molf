@@ -1,7 +1,7 @@
-//! The daemon's list of sessions as a client holds it (S3): the rows in
+//! The daemon's list of sessions as a client holds it: the rows in
 //! the order they came — creation — kept by the updates that change them.
 //! Nothing here orders rows: the order a person sees is
-//! [`Order`](crate::order::Order)'s alone (D210, D233).
+//! [`Order`](crate::order::Order)'s alone.
 //!
 //! Like the replica of a screen, this is what every client does with the
 //! updates and none of it draws anything: a copy kept by each client would
@@ -113,7 +113,7 @@ mod tests {
         list.all().iter().map(|s| s.id.0).collect()
     }
 
-    /// The rows stay in the order they came: ordering is `Order`'s (D233).
+    /// The rows stay in the order they came: ordering is `Order`'s.
     #[test]
     fn a_new_row_goes_to_the_end_and_nothing_moves() {
         let mut list = list(vec![info(1), info(2)]);

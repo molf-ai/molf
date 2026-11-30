@@ -1,6 +1,6 @@
-//! Layer 3 (TS3): one test binary, one module per scenario. Linux drives the
-//! window under Xvfb; macOS (TS9) drives the daemon and watches the desktop;
-//! Windows (spec/windows.md, slice 3) runs on the stand's desktop.
+//! Layer 3: one test binary, one module per scenario. Linux drives the
+//! window under Xvfb; macOS drives the daemon and watches the desktop;
+//! Windows runs on the stand's desktop.
 
 #[cfg(target_os = "linux")]
 mod agent;

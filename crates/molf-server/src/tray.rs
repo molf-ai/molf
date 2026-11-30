@@ -1,14 +1,14 @@
-//! The tray icon's process (TR1, TR2): the daemon starts it and it leaves
+//! The tray icon's process: the daemon starts it and it leaves
 //! when the daemon's socket closes, so an icon on screen always means a daemon
 //! that runs.
 //!
 //! How to start it — which executable, which arguments — is the caller's: this
-//! crate knows no binary, the same as the client knows none (DM1). The helper
+//! crate knows no binary, the same as the client knows none. The helper
 //! is a separate process rather than a thread here so that the daemon loads
-//! neither D-Bus nor AppKit (A2).
+//! neither D-Bus nor AppKit.
 //!
 //! Told to leave while the daemon stays (`tray: false`), it is told the way
-//! a worker hears its master is gone: its standard input closes (D320). No
+//! a worker hears its master is gone: its standard input closes. No
 //! signal, no event, no pid — nothing that could reach another process.
 
 use std::{
@@ -47,7 +47,7 @@ impl Tray {
 
     /// Brings the helper in line with `tray` in daemon.json. Called on every
     /// change of the file: a helper that died on its own is not restarted by
-    /// the daemon (TR2), but the next save of the file does start it again.
+    /// the daemon, but the next save of the file does start it again.
     pub fn want(self: &Arc<Self>, on: bool) {
         let Some(start) = &self.start else { return };
         let mut running = self.running.lock().unwrap();

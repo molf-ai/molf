@@ -2,7 +2,7 @@
 //! comes back from the link is turned into events of the link's core
 //! (`molf_core::link`), and what the core answers is done here — a try
 //! started, a timer set, the seat or the list asked for, a window opened,
-//! molf quit. The calls answered in their place among the updates (A5) and
+//! molf quit. The calls answered in their place among the updates and
 //! what the daemon said of itself are kept here too; every decision about
 //! the link is the core's.
 
@@ -39,17 +39,17 @@ pub(in crate::gui) struct Link {
     /// What it decides: where it stands, when it is tried, and why not.
     pub(in crate::gui) core: molf_core::link::window::Link,
     pub(in crate::gui) driver: Driver,
-    /// Its daemon has voice input on (V8, `DaemonState::voice`).
+    /// Its daemon has voice input on (`DaemonState::voice`).
     pub(in crate::gui) voice: bool,
-    /// The daemon's machine, as its hello said (spec/remote.md RM7).
+    /// The daemon's machine, as its hello said.
     pub(in crate::gui) machine: Machine,
     /// Calls answered in order with the updates (`Link::request`).
     pub(in crate::gui) replies: HashMap<u64, Reply>,
     next_token: u64,
-    /// What is so with the daemon, as it last said (D330): the whole set
+    /// What is so with the daemon, as it last said: the whole set
     /// each time.
     pub(in crate::gui) conditions: Vec<Condition>,
-    /// `daemon.json` as the daemon last said it (C13). Asked for when the
+    /// `daemon.json` as the daemon last said it. Asked for when the
     /// settings window first opens on this connection, and kept up to date
     /// by the daemon from then on.
     pub(in crate::gui) daemon_settings: Option<DaemonView>,
@@ -79,7 +79,7 @@ impl Link {
     pub(in crate::gui) fn new(parts: Parts, batch: Duration, cx: &mut Context<Shell>) -> Self {
         let Parts { host, reach, trial, platform, backend, machine } = parts;
         let (driver, mut events) = Driver::new(backend);
-        // The one place a foreign thread's news enters GPUI (A5).
+        // The one place a foreign thread's news enters GPUI.
         cx.spawn(async move |this, cx| {
             while let Some(first) = events.next().await {
                 let mut gathered = vec![first];
@@ -141,7 +141,7 @@ pub(in crate::gui) fn calls(
 
 impl Shell {
     /// A call to `host`'s daemon whose answer is handled in its place
-    /// among that daemon's updates (A5). Without a connection the answer is
+    /// among that daemon's updates. Without a connection the answer is
     /// "not connected", at once. A host the window no longer has is not
     /// asked at all, and `on_reply` never runs.
     pub fn request(
@@ -158,7 +158,7 @@ impl Shell {
     }
 
     /// The text of a recording — a WAV — from `host`'s speech service.
-    /// The recording goes in pieces first, as a file does (D359); the call
+    /// The recording goes in pieces first, as a file does; the call
     /// for its text is answered like any other, and so is a recording
     /// that did not get there.
     pub fn transcribe(
@@ -199,7 +199,7 @@ impl Shell {
             // way: nothing of it is wanted any more.
             let Some(link) = self.links.get(&host) else { return };
             // A try given up on for a newer one still reports its end, and
-            // the updates of its connection are no news either (D240).
+            // the updates of its connection are no news either.
             if attempt.is_some_and(|attempt| !link.core.current(attempt)) {
                 tracing::debug!(host, "news of an earlier try, dropped");
                 continue;
@@ -209,7 +209,7 @@ impl Shell {
             match event {
                 DriverEvent::Connected(client, machine) => {
                     // Which start of the daemon this is, before the views
-                    // attach and name its pictures (D363).
+                    // attach and name its pictures.
                     let run = client.as_ref().map(|client| client.hello.run.clone());
                     self.pictures_connected(host, run, cx);
                     let link = self.link_mut(host);
@@ -256,7 +256,7 @@ impl Shell {
 
     /// What the link's core said, in its order.
     pub(in crate::gui) fn carry_out(&mut self, host: HostId, effects: Vec<Effect>, cx: &mut Context<Self>) {
-        // Whatever the link did, its entry follows it (D342).
+        // Whatever the link did, its entry follows it.
         self.carry_out_effects(host, effects, cx);
         self.sync_activity(cx);
     }
@@ -325,7 +325,7 @@ impl Shell {
         .detach();
     }
 
-    /// The seat first (A4): of two window processes started at the same
+    /// The seat first: of two window processes started at the same
     /// moment, one keeps the windows and the other hands its request over
     /// and leaves.
     fn take_seat(&mut self, attempt: molf_core::link::Attempt) {
@@ -371,7 +371,7 @@ impl Shell {
     }
 
     /// The daemon's state and what follows it. Answered in order with the
-    /// updates (D240): nothing that follows the snapshot is taken in before
+    /// updates: nothing that follows the snapshot is taken in before
     /// it.
     fn subscribe(&mut self, host: HostId, attempt: molf_core::link::Attempt) {
         self.request(host, Call::Subscribe, move |shell, result, cx| {
@@ -385,7 +385,7 @@ impl Shell {
             let effects = link.core.apply(common::Event::Synced(attempt, synced, std::time::SystemTime::now()));
             if current && let Some(state) = state {
                 // Ahead of whatever the snapshot sets off: a session spawned
-                // or attached from here answers in this window's theme (T11).
+                // or attached from here answers in this window's theme.
                 shell.send_theme(host, cx);
                 shell.on_snapshot(host, state, cx);
             }
@@ -415,7 +415,7 @@ impl Shell {
         // may be of a window that has lost the focus since.
         self.mark_seen_if_looked_at(cx);
         // Online before the list goes in: what the list says to tell its
-        // daemon ("seen") waits for the link (D244).
+        // daemon ("seen") waits for the link.
         let mut changes = self.table.set_online(host, true);
         changes.extend(self.table.replace(host, state));
         if self.settings_window.is_some() && host == self.settings_host {
@@ -440,7 +440,7 @@ impl Shell {
         self.carry_out_table(changes, cx);
         self.mark_seen_if_looked_at(cx);
         // The person showed up before the link did: a window raised at
-        // start, a laptop opened (D300).
+        // start, a laptop opened.
         self.presence.set_notifies(self.notifies());
         if self.presence.online(host, std::time::Instant::now()) {
             self.call(host, Call::Active, cx);

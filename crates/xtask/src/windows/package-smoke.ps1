@@ -1,4 +1,4 @@
-# The zip as a person gets it (spec/windows.md, slice 10): unpacked into a
+# The zip as a person gets it: unpacked into a
 # folder of their own, `molf` typed in cmd, which PATHEXT makes molf.com;
 # the daemon and molf's ConPTY found beside the programs, with no
 # MOLF_CONPTY to help. Run in the desktop session by `windows-package`.
@@ -23,7 +23,7 @@ $status = Molf '--status'
 if ($status.Code -ne 1 -or $status.Text -notmatch 'not running') { throw "before the start: $($status.Code) $($status.Text)" }
 
 # Git Bash looks for `.exe` only: `molf` there is molf.exe itself, which
-# speaks on the console it was started from (WIN2).
+# speaks on the console it was started from.
 $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
 if (Test-Path $bash) {
     $unix = $dir -replace '\\', '/'
@@ -48,7 +48,7 @@ if ($log -notmatch 'tray: icon added') { throw "no tray icon:`n$log" }
 "daemon: molf's own ConPTY, the tray's icon"
 
 # The window's first terminal lives in a holder run from a copy, not from
-# the unpacked folder, which stays free for an update (WIN9a).
+# the unpacked folder, which stays free for an update.
 $copies = "$root\state\hold\"
 $deadline = (Get-Date).AddSeconds(30)
 do {

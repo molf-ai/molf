@@ -1,6 +1,6 @@
-//! Sessions brought back from disk at the daemon's start (DM12d): after the
+//! Sessions brought back from disk at the daemon's start: after the
 //! holders are taken over and before the first client, so that a window
-//! finds every tab its layout names (W12).
+//! finds every tab its layout names.
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
@@ -82,7 +82,7 @@ impl Hub {
     /// accounts for (`Adoption`): a holder left running for a newer daemon,
     /// a program that ended by itself, a session already taken. Whatever is
     /// on disk counts as taken for new sessions from now on: ids stay
-    /// random (D216), and a new one never lands on a session waiting to
+    /// random, and a new one never lands on a session waiting to
     /// come back.
     pub fn restorable(&self, on_disk: Vec<OnDisk>, adoption: &super::holders::Adoption) -> Vec<OnDisk> {
         let mut registry = self.registry.lock().unwrap();

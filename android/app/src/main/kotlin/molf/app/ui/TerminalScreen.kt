@@ -64,11 +64,11 @@ interface TerminalActions {
     fun text(text: String)
     fun key(key: String, mods: Int, text: String?)
     /// A key of the rows that is not a modifier, or its popup, with the
-    /// modifiers the rows hold: what it means is the core's (MB6).
+    /// modifiers the rows hold: what it means is the core's.
     fun extraKey(name: String, mods: Int)
     fun paste(text: String)
     /// Rows — any fraction — negative for older, and the cell under the
-    /// finger; the answer is where the picture is now (T7).
+    /// finger; the answer is where the picture is now.
     fun scroll(rows: Float, col: Int, row: Int): ScrollPosition?
     /// The finger is off: the picture comes to rest on a whole row.
     fun settle(): ScrollPosition?
@@ -76,13 +76,13 @@ interface TerminalActions {
     /// the program's click — it has the mouse — and so not the keyboard.
     fun tap(col: Int, row: Int): Boolean
     /// The link at `col` cells — fractional — on the absolute row `row`,
-    /// for the phone to open (T8).
+    /// for the phone to open.
     fun linkAt(col: Float, row: ULong): String?
-    /// The picture there, for the phone to open in its viewer (MB16): a
+    /// The picture there, for the phone to open in its viewer: a
     /// picture is a link to itself.
     fun pictureAt(col: Float, row: ULong, down: Float): ULong?
     fun viewPicture(image: ULong)
-    // The selection (T5): the core holds it, answers where it is now.
+    // The selection: the core holds it, answers where it is now.
     fun selectWord(col: Float, row: ULong): SelectionSnapshot?
     fun selectExtend(col: Float, row: ULong): SelectionSnapshot?
     fun selectHold(end: Boolean): SelectionSnapshot?
@@ -108,19 +108,19 @@ fun TerminalScreen(
     /// The session's ⋮ in the bar: the same menu as its row's.
     menu: SessionMenu? = null,
     dictation: molf.app.Dictation? = null,
-    /// The host has voice input on (`voice.enabled` in its daemon.json,
-    /// V8): without it there is no microphone key at all.
+    /// The host has voice input on (`voice.enabled` in its daemon.json):
+    /// without it there is no microphone key at all.
     voice: Boolean = true,
     onMic: () -> Unit = {},
     onDiscard: () -> Unit = {},
-    /// Files the clipboard or the keyboard handed over (D315).
+    /// Files the clipboard or the keyboard handed over.
     onFiles: (List<android.net.Uri>) -> Unit = {},
     /// The session's host does not serve now: "Reconnecting…" in place of
-    /// the agent's line, and the terminal and its keys dimmed (D342).
+    /// the agent's line, and the terminal and its keys dimmed.
     linkLost: Boolean = false,
-    /// The Activity icon, in the bar before ⋮ (D342).
+    /// The Activity icon, in the bar before ⋮.
     activity: @Composable () -> Unit = {},
-    /// The phone's copy of a picture the screen names (MB15), by its
+    /// The phone's copy of a picture the screen names, by its
     /// number.
     pictures: (ULong) -> android.graphics.Bitmap? = { null },
 ) {
@@ -235,7 +235,7 @@ fun TerminalScreen(
             onMic = onMic,
             onKey = { key, popup ->
                 // A popup is a key by the same names: `HOME` under ← is
-                // the key, `|` under - is typed (MB6).
+                // the key, `|` under - is typed.
                 when (if (popup != null) key.popupRole ?: KeyRole.TEXT else key.role) {
                     KeyRole.CTRL -> sticky.value = sticky.value xor 2
                     KeyRole.ALT -> sticky.value = sticky.value xor 4
@@ -262,7 +262,7 @@ fun TerminalScreen(
 }
 
 /// The thin line with autocorrect and the keyboard's own voice; Enter
-/// sends it as one paste (MB6).
+/// sends it as one paste.
 @Composable
 private fun TextLine(value: String, onChange: (String) -> Unit, onSend: () -> Unit) {
     // Opened means typed in: the field takes the keyboard at once.
@@ -290,7 +290,7 @@ private fun TextLine(value: String, onChange: (String) -> Unit, onSend: () -> Un
     }
 }
 
-/// The strip above the keys while the microphone is open (V5): a red
+/// The strip above the keys while the microphone is open: a red
 /// dot, the time, the level by RMS, and a cross that throws the
 /// recording away; a spinner while the daemon listens.
 @Composable
@@ -331,7 +331,7 @@ private fun Level(level: Float, modifier: Modifier) {
 }
 
 /// Two rows of eight: seven keys from the host and, eighth, the
-/// microphone (MB12) — or nothing, on a host with voice off (V8) — and
+/// microphone — or nothing, on a host with voice off — and
 /// the text line.
 @Composable
 private fun ExtraKeys(
@@ -407,7 +407,7 @@ private fun ExtraKey(key: ExtraKeyInfo, active: Boolean, modifier: Modifier, onP
             .height(44.dp)
             .background(if (active) Ayu.accent else Ayu.bar)
             .pointerInput(key) {
-                // A tap is the key; a swipe up is its popup (MB6).
+                // A tap is the key; a swipe up is its popup.
                 var travelled = 0f
                 detectVerticalDragGestures(
                     onDragStart = { travelled = 0f },

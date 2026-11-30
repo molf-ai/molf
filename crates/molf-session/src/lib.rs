@@ -64,9 +64,9 @@ pub struct Snapshot {
     /// Rows right below it, when it is scrolled back; none at the bottom.
     pub below: Vec<Vec<Span>>,
     /// The marks on the rows above, on and below the viewport that come
-    /// along, by absolute row (D330).
+    /// along, by absolute row.
     pub marks: Vec<(u64, MarkKind)>,
-    /// The pictures standing on any of those rows (D363), lower layers
+    /// The pictures standing on any of those rows, lower layers
     /// first, and the cell their pixels are counted in — read under the
     /// lock the rows were, so a picture never comes with rows it is not on.
     pub images: Vec<ImagePlacement>,
@@ -91,7 +91,7 @@ pub enum Event {
     Output,
     Title(String),
     /// Decoded from OSC 7 / OSC 9;9 / OSC 1337; `None` when the shell cleared
-    /// it or reported a folder on another machine (T13).
+    /// it or reported a folder on another machine.
     Pwd(Option<PathBuf>),
     Bell,
     Notification {
@@ -111,8 +111,7 @@ pub enum Event {
     /// engine's, or the status query's. Said once per chunk of output,
     /// after the chunk is counted in [`Session::fed`]: a daemon after this
     /// one must hear at once how far it need not answer again, or a crash
-    /// within the second answers the program twice (docs/spec/daemon.md
-    /// DM18).
+    /// within the second answers the program twice.
     Answered,
     Exited(Exit),
 }
@@ -142,20 +141,20 @@ pub struct Launch {
     pub cols: u16,
     pub rows: u16,
     pub scrollback: usize,
-    /// Bytes of pictures each screen keeps (kitty graphics, D363); zero
+    /// Bytes of pictures each screen keeps (kitty graphics); zero
     /// turns the protocol off.
     pub image_storage: u64,
     /// Default foreground and background the program is told of, from a
-    /// watcher's theme (T11).
+    /// watcher's theme.
     pub colors: Option<(Rgb, Rgb)>,
-    /// The sixteen ANSI colours, likewise (T12).
+    /// The sixteen ANSI colours, likewise.
     pub palette: Option<[Rgb; 16]>,
-    /// Whether Option is Alt on macOS (T4); read by no other system.
+    /// Whether Option is Alt on macOS; read by no other system.
     pub option_as_alt: OptionAsAlt,
     /// Where the session's holder lives and what it is.
     pub hold: HoldPlace,
     /// What the engine shows before the program's first byte: output
-    /// brought back after a reboot (spec/daemon.md DM12d). Fed to the
+    /// brought back after a reboot. Fed to the
     /// engine only — the program never sees it and nothing in it is
     /// answered — and before the first checkpoint, so the holder keeps it
     /// from the start.
@@ -211,13 +210,13 @@ pub struct Adopted {
     pub session: Session,
     /// The snapshot the holder kept could not be read — another engine,
     /// garbage — or does not reach the tail, and the screen starts clean,
-    /// a `Restored` mark without a time on its first row saying so (D330).
+    /// a `Restored` mark without a time on its first row saying so.
     /// A full-screen program is to be made to draw itself again.
     pub history_lost: bool,
 }
 
 /// The login shell — `molf_platform::system::login_shell`, where the window
-/// reads it too (D231).
+/// reads it too.
 pub use molf_platform::system::login_shell;
 
 /// Hold while starting a process with `std::process::Command` in a process
@@ -231,7 +230,7 @@ pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
 
 /// Chooses the ConPTY now, from the environment this process was started
 /// with (`MOLF_CONPTY`). The daemon calls it before its environment becomes
-/// the person's from the registry (D266), which knows nothing of molf's own
+/// the person's from the registry, which knows nothing of molf's own
 /// knobs: chosen later, at the first session, it found none and took the
 /// system's (seen in the live layer on the stand). Nothing to choose on Unix.
 pub fn choose_conpty() {
@@ -240,14 +239,14 @@ pub fn choose_conpty() {
 
 /// The folder of molf's own ConPTY that [`choose_conpty`] chose; `None` for
 /// the system's, and always on Unix. The daemon copies what is in it for
-/// its holders (spec/windows.md WIN9a).
+/// its holders.
 pub fn conpty_dir() -> Option<PathBuf> {
     pty::chosen_conpty()
 }
 
 /// The environment a session starts from, before molf adds its own: the
-/// daemon's on Unix — which is the login shell's (D208) — and on Windows the
-/// person's as the registry has it at this moment (D266), so a program
+/// daemon's on Unix — which is the login shell's — and on Windows the
+/// person's as the registry has it at this moment, so a program
 /// installed after the daemon started is found by the next session.
 pub fn base_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     pty::base_environment()
@@ -264,7 +263,7 @@ pub struct Meta {
 }
 
 /// Columns and rows of a terminal, and the pixels of one cell of whoever
-/// shows it (D363). Never smaller than two by one: the engine refuses a
+/// shows it. Never smaller than two by one: the engine refuses a
 /// zero, and one column leaves no room for a wide character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Size {
@@ -312,7 +311,7 @@ struct Shared {
     id: PtyId,
     listener: Listener,
     /// Before the engine, so that they are dropped first: a tracked row
-    /// freed while its terminal lives unregisters itself (D330).
+    /// freed while its terminal lives unregisters itself.
     marks: Mutex<marks::Marks>,
     term: Mutex<Term>,
     /// Everything bound for the pty goes through here; see `input`.
@@ -338,8 +337,8 @@ struct Shared {
     /// as [`Event::Answered`] once the chunk is counted.
     answered: AtomicBool,
     /// Output fed now is one the daemon before already acted on: no answer
-    /// goes to the program and no event is told (DM13–DM20
-    /// adoption).
+    /// goes to the program and no event is told
+    /// (adoption).
     quiet: AtomicBool,
     /// Set by `kill`: whoever kills a session no longer wants to hear from
     /// it, and the reader thread must not wake anyone on its way out. GPUI's
@@ -364,7 +363,7 @@ impl Shared {
     /// unsupported. For the same reason of order, a chunk's status reports
     /// and prompt marks go out before its titles and folders: a title that
     /// names the conversation then finds the agent it belongs to already
-    /// known (S4).
+    /// known.
     fn feed(&self, bytes: &[u8]) {
         let mut found = Vec::new();
         self.status.lock().unwrap().scan(bytes, &mut found);
@@ -532,8 +531,8 @@ impl Session {
         Ok(session)
     }
 
-    /// Connects to the holder of a session a daemon before this one ran
-    /// (DM18), waiting at most `within` for each part of its greeting.
+    /// Connects to the holder of a session a daemon before this one ran,
+    /// waiting at most `within` for each part of its greeting.
     /// Nothing is taken yet: the caller looks at what it says first, and
     /// decides what becomes of a holder that refused.
     pub fn connect(socket: &std::path::Path, within: std::time::Duration) -> Result<Pending, Refused> {
@@ -619,7 +618,7 @@ impl Session {
         // What was lost is said where it was lost, as restoring from disk
         // says it: a mark the viewer words, on a blank row above whatever
         // the program prints next — never text in the output, which a
-        // search would find and the program never wrote (D330).
+        // search would find and the program never wrote.
         if history_lost {
             placed.at_cursor(&term, MarkKind::Restored { written: None });
             term.feed(b"\r\n");
@@ -680,7 +679,7 @@ impl Session {
     /// the bytes may be none at all — a release, for a program that never
     /// asked for releases — and that is not an error.
     ///
-    /// A press takes the viewport back to the bottom (DM12): whoever types
+    /// A press takes the viewport back to the bottom: whoever types
     /// wants to see what they type into.
     pub fn input_key(&self, key: &Key) -> Result<(), InputError> {
         let event = KeyEvent { key: &key.key, mods: key.mods, text: key.text.as_deref(), action: key.action };
@@ -696,14 +695,14 @@ impl Session {
 
     /// A paste, bracketed by the engine if the program enabled that. It is one
     /// item in the queue: the program gets all of it in one piece, or, when
-    /// this returns an error, none of it (PR12).
+    /// this returns an error, none of it.
     pub fn paste(&self, data: &[u8]) -> Result<(), InputError> {
         self.send(true, |term| term.encode_paste(data))
     }
 
     /// The mouse, for a program that turned a mouse mode on; for any other
     /// the engine encodes nothing and nothing is sent. Whether to call this
-    /// at all is [`mouse_reporting`](Self::mouse_reporting)'s answer (T5).
+    /// at all is [`mouse_reporting`](Self::mouse_reporting)'s answer.
     pub fn input_mouse(&self, mouse: &Mouse) -> Result<(), InputError> {
         self.send(false, |term| term.encode_mouse(&mouse.event()))
     }
@@ -800,7 +799,7 @@ impl Session {
         Snapshot { frame: renderer.frame(), scrollbar, revision, above, below, marks, images, cell, pictures }
     }
 
-    /// Both halves of a resize: the grid reflows, the program is told (W2).
+    /// Both halves of a resize: the grid reflows, the program is told.
     /// The cell is part of the size: a program that sizes a picture reads
     /// it from the pty or asks the engine, and both say the same.
     pub fn resize(&self, cols: u16, rows: u16, cell: CellPixels) {
@@ -910,7 +909,7 @@ impl Session {
 
     /// Text between two cells, both inclusive, by absolute row — the row
     /// space of [`Scrollbar`]. Soft-wrapped rows come back as one line and
-    /// trailing blanks are dropped (T6). `None` when the range is outside
+    /// trailing blanks are dropped. `None` when the range is outside
     /// what the terminal holds.
     ///
     /// Row numbers age; [`read_text_at`](Self::read_text_at) is the form that
@@ -952,7 +951,7 @@ impl Session {
     }
 
     /// Changes when the history grew or a compressed page was read back:
-    /// what restarts the wait before compressing (DM11).
+    /// what restarts the wait before compressing.
     pub fn compression_activity(&self) -> u64 {
         self.shared.term.lock().unwrap().compression_activity()
     }
@@ -968,13 +967,13 @@ impl Session {
         self.shared.term.lock().unwrap().scrollbar()
     }
 
-    /// The colours the program is told it has when it asks (T11): one
+    /// The colours the program is told it has when it asks: one
     /// watcher's, while each draws the screen in its own.
     pub fn set_colors(&self, fg: Rgb, bg: Rgb) {
         self.shared.term.lock().unwrap().set_default_colors(fg, bg);
     }
 
-    /// The sixteen ANSI colours the program is told of when it asks (T12).
+    /// The sixteen ANSI colours the program is told of when it asks.
     pub fn set_palette(&self, palette: [Rgb; 16]) {
         self.shared.term.lock().unwrap().set_palette(palette);
     }
@@ -989,7 +988,7 @@ impl Session {
         self.shared.term.lock().unwrap().image(key, read)
     }
 
-    /// Bytes of pictures each screen keeps from now on (D363). Zero turns
+    /// Bytes of pictures each screen keeps from now on. Zero turns
     /// the protocol off and drops the pictures there are; the caller asks
     /// for a new frame, as after a scroll.
     pub fn set_image_storage(&self, bytes: u64) {
@@ -1050,7 +1049,7 @@ impl Session {
     ///
     /// Background jobs hear of it only from their shell, and whatever left
     /// the session — `setsid`, `nohup`, `disown` — does not hear at all. That
-    /// is the promise DM5 does not make, and SIGKILL is never sent: a program
+    /// is a promise the daemon does not make, and SIGKILL is never sent: a program
     /// that handles SIGHUP is given the time it takes.
     pub fn kill(&self) {
         self.shared.silenced.store(true, Ordering::SeqCst);

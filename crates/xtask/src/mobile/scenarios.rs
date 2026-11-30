@@ -1,6 +1,6 @@
-//! The scenarios of `mobile-live`, one file each (spec/mobile.md, MB-1 to
-//! MB-6, T5 on the phone, and its pictures, MB-15), and what several of
-//! them share: a fresh app paired with a daemon.
+//! The scenarios of `mobile-live`, one file each (pairing, the
+//! terminal, managing sessions, selection on the phone and pictures), and
+//! what several of them share: a fresh app paired with a daemon.
 
 mod background;
 mod manage;

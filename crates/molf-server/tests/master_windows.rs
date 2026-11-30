@@ -1,4 +1,4 @@
-//! The daemon as a master and its worker on Windows (DM15, WIN9a), run as
+//! The daemon as a master and its worker on Windows, run as
 //! the program a person runs: the worker ended outright, the program in the
 //! session lives on in its holder, and the worker the master starts again
 //! types into it and resizes its console — which only the holder can.
@@ -188,7 +188,7 @@ fn next_daemon(dirs: &Dirs, not: &[u32]) -> Option<u32> {
     found.then(|| next.unwrap())
 }
 
-/// DM15 on Windows: the master ended on its own, its worker hears its stdin
+/// On Windows: the master ended on its own, its worker hears its stdin
 /// close, leaves the sessions to a daemon it starts through `spawn_daemon`,
 /// and the same session, the same program, comes back under a new master.
 #[test]
@@ -223,7 +223,7 @@ fn a_worker_without_its_master_hands_the_sessions_over() {
     assert_eq!(held_programs(&dirs).first().map(|p| p.0), Some(programs[0].0), "the same program");
 }
 
-/// D312 on Windows: a worker whose build is not its master's starts a daemon
+/// On Windows: a worker whose build is not its master's starts a daemon
 /// of its own build through `spawn_daemon`, serving nothing itself, and that
 /// daemon takes the sessions over.
 #[test]

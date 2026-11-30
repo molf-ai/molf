@@ -15,8 +15,8 @@ use crate::hub::Hub;
 /// as a client from the moment it is accepted (see `serve`), and a client
 /// keeps the daemon from leaving when idle: a stray connection that never
 /// says anything must not keep it alive for ever. Generous next to what a
-/// handshake over a local socket takes, which is well under a millisecond
-/// (A7: nothing waits without a bound).
+/// handshake over a local socket takes, which is well under a millisecond:
+/// nothing waits without a bound.
 const SOCKET_HANDSHAKE: Duration = Duration::from_secs(2);
 
 /// How long `serve` waits after a failed `accept` before the next one.
@@ -38,8 +38,7 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
         };
         // Counted here, before the handshake and before the thread: the idle
         // check counts clients under the same lock, and a connection it did
-        // not count could be talking to a daemon that has decided to leave
-        // (DM3).
+        // not count could be talking to a daemon that has decided to leave.
         let opened = match open(&hub, None) {
             Ok(Some(opened)) => opened,
             Ok(None) => continue,
@@ -59,7 +58,7 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
                 Ok(()) => serve_opened(stream, hub, opened, None, || {}).ended,
                 Err(error) => {
                     // Counted in `open`: a client left counted keeps an
-                    // idle daemon from leaving (DM3).
+                    // idle daemon from leaving.
                     hub.remove_client(opened.client);
                     Err(error.into())
                 }
@@ -67,14 +66,14 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
             if let Err(error) = ended
                 && !matches!(error, ProtocolError::Closed)
             {
-                // The kind of failure, never what was in the frames (DM3).
+                // The kind of failure, never what was in the frames.
                 tracing::warn!("connection ended: {error}");
             }
         });
         // Out of threads is this connection's failure, not the daemon's: a
         // panic here is an abort (`abort_on_panic`) and takes every terminal
         // with it. The stream is dropped with the closure, which the client
-        // reads as a refusal; the count goes with it (DM3).
+        // reads as a refusal; the count goes with it.
         if let Err(error) = spawned {
             tracing::error!("no thread for the connection: {error}");
             hub.remove_client(client);
@@ -82,7 +81,7 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
     }
 }
 
-/// Picks the encoding out of the WebSocket handshake (PR2). A peer speaking a
+/// Picks the encoding out of the WebSocket handshake. A peer speaking a
 /// protocol this build cannot read is refused by the handshake itself, before
 /// it has sent a message anybody might half-understand.
 pub(super) fn handshake<S: Transport>(stream: S) -> Result<Framed<S>, ProtocolError> {

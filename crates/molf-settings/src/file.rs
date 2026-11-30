@@ -1,7 +1,7 @@
 //! A file a person edits, seen as content with a name for that content.
 //!
 //! The revision is what makes "the interface and an editor change one file at
-//! the same moment" safe (S9, PR17): an edit names the content it was made
+//! the same moment" safe: an edit names the content it was made
 //! against, and is applied only if the file still holds exactly that.
 
 use std::{fs, io, path::Path};
@@ -33,7 +33,7 @@ impl Revision {
 /// What is on disk at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
-    /// No file. Not an error: the layer is simply empty (S2).
+    /// No file. Not an error: the layer is simply empty.
     Absent,
     Text(String),
     /// The file is there and could not be read (permissions, not UTF-8). The
@@ -80,7 +80,7 @@ pub enum ReplaceError<E> {
     Io(io::Error),
 }
 
-/// The write ritual (S9, S10): re-read the file, check it is still the
+/// The write ritual: re-read the file, check it is still the
 /// revision the edit was made against, transform the text, write atomically.
 ///
 /// `transform` gets `None` for an absent file and returns the whole new text.

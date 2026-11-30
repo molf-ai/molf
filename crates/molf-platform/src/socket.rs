@@ -2,7 +2,7 @@
 //! ssh proxy's. AF_UNIX on every system — on Windows through
 //! `uds_windows`, since std has none there — so a connection has the same
 //! readiness, the same half-close and the same path in the runtime
-//! directory everywhere (spec/windows.md, slice 2). Named pipes were the
+//! directory everywhere. Named pipes were the
 //! alternative and fell: a DACL to get right, a name anybody can squat,
 //! reachable over SMB, instances made by hand, and no half-close.
 
@@ -173,7 +173,7 @@ mod tests {
         let (mut ours, theirs) = super::pair().unwrap();
         #[cfg(unix)]
         let cat = std::process::Command::new("cat");
-        // Git for Windows' `cat`; the stand has it (TS11).
+        // Git for Windows' `cat`; the stand has it.
         #[cfg(windows)]
         let cat = std::process::Command::new(r"C:\Program Files\Git\usr\bin\cat.exe");
         let mut child = super::spawn_joined(cat, theirs).unwrap();
@@ -206,8 +206,7 @@ mod tests {
 /// machine before the connection is given up, and what an idle one is
 /// probed with ([`notice_a_dead_link`]). A quarter of a minute: a tunnel
 /// or a lift is shorter, and what a person typed into a link that died is
-/// worth sending again for a minute and a half (`molf-client`'s typist,
-/// D361).
+/// worth sending again for a minute and a half (`molf-client`'s typist).
 pub const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// An idle connection is probed after this long, and the probe looked
@@ -229,7 +228,7 @@ const PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// This is where a dead link is visible. TCP knows whether the other
 /// machine acknowledged its bytes; nothing above it does — a WebSocket
 /// ping waits behind whatever is being sent, and silence while megabytes
-/// cross a slow link looks the same as silence from a dead one (D362).
+/// cross a slow link looks the same as silence from a dead one.
 /// `TCP_USER_TIMEOUT` is "bytes sent and not acknowledged for this long"
 /// (RFC 5482, tcp(7)); keepalive probes give an idle connection bytes to
 /// have acknowledged, and with the user timeout set it is that timeout,

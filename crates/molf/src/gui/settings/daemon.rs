@@ -1,5 +1,5 @@
 //! The daemon's pages that are its own configuration: Sessions, Agents,
-//! Background (C13). Values come from the daemon and edits go
+//! Background. Values come from the daemon and edits go
 //! to it; nothing here reads `daemon.json` itself.
 
 use gpui_kit::component::{
@@ -126,7 +126,7 @@ impl SettingsView {
         show(&self.daemon.scrollback, terminal.scrollback.to_string(), window, cx);
         show(&self.daemon.kept_lines, kept.keep_output_lines.to_string(), window, cx);
 
-        // The daemon's machine's, not this one's (spec/remote.md RM7).
+        // The daemon's machine's, not this one's.
         let machine = shell.read(cx).machine_of(self.about(cx)).clone();
         let login = shell_name(&machine.login_shell);
         let current = terminal.shell.as_ref().map(|program| program.as_str().to_string());
@@ -221,8 +221,8 @@ impl SettingsView {
         let count = sessions.len();
         let working =
             sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Working)).count();
-        // The one Shut down daemon of the tray and the palette (D302,
-        // D336): this machine's — another host's daemon is not this
+        // The one Shut down daemon of the tray and the palette:
+        // this machine's — another host's daemon is not this
         // window's to stop, so its page has none. What it says comes back
         // is what the question will promise (`Shell::returns`): the
         // settings above, each case its own sentence.
@@ -265,8 +265,8 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// The group "After a restart" (D329): what comes back, each row keyed
-    /// so that what the daemon says of it stands under its own row (D330).
+    /// The group "After a restart": what comes back, each row keyed
+    /// so that what the daemon says of it stands under its own row.
     fn after_restart(
         &self,
         colors: Colors,
@@ -372,7 +372,7 @@ impl SettingsView {
         let font = mono(cx);
         let about = if remote { t!("settings-idle-net") } else { t!("settings-idle-about") };
         // The tray is this machine's: another host's daemon has no
-        // desktop to put an icon on (spec/remote.md RM13).
+        // desktop to put an icon on.
         let here = shell.read(cx).settings_host() == crate::gui::table::LOCAL;
         let tray_row = here.then(|| {
             self.keyed(

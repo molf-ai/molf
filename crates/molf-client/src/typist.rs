@@ -1,4 +1,4 @@
-//! What a person typed and the daemon has not said it took (D361).
+//! What a person typed and the daemon has not said it took.
 //!
 //! A connection that breaks takes with it whatever was written to it and
 //! not delivered — and for the seconds before anybody notices the break,
@@ -40,7 +40,7 @@ use parking_lot::Mutex;
 /// rescue. No shorter, because a link that died has to be found out
 /// first: TCP does that in a quarter of a minute
 /// (`molf_platform::socket::notice_a_dead_link`), but `ssh` may take a
-/// whole one (`reach::Ssh`), and then the connection is made again (D362).
+/// whole one (`reach::Ssh`), and then the connection is made again.
 pub const KEEP: Duration = Duration::from_secs(90);
 
 /// The most that is kept for one session, in events. A person does not

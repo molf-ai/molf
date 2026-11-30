@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Acceptance 10 of terminal.md: a bell in a tab that is not looked at puts
+/// A bell in a tab that is not looked at puts
 /// a dot on it until the tab is activated.
 #[gpui_kit::test]
 fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
@@ -31,7 +31,7 @@ fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     assert!(!bell(1, cx), "looked at, the dot goes");
 }
 
-/// T5: what a program copies (OSC 52) lands in the clipboard, unless
+/// What a program copies (OSC 52) lands in the clipboard, unless
 /// `clipboard_write` is off.
 #[gpui_kit::test]
 fn a_program_copies_to_the_clipboard(cx: &mut TestAppContext) {
@@ -79,7 +79,7 @@ fn a_file_link_is_judged_by_the_sessions_host(cx: &mut TestAppContext) {
     assert!(!opens(cx, SessionId::new(devbox, 1)), "nor with the settings here");
 }
 
-/// T8, T9: with the modifier, a click on a link opens it even while the
+/// With the modifier, a click on a link opens it even while the
 /// program has the mouse — as agents that take it for the whole session do —
 /// and the program hears neither the press nor its release. Anywhere else the
 /// same click is the program's.
@@ -138,7 +138,7 @@ fn a_link_opens_while_the_program_has_the_mouse(cx: &mut TestAppContext) {
 }
 
 /// Whether a session's view takes screens, and how often it let go of them
-/// for being out of sight (T2a).
+/// for being out of sight.
 fn on_view(cx: &mut TestAppContext, session: u64) -> (bool, u32) {
     cx.update(|cx| {
         let view = shell::shell(cx).read(cx).view(SessionId::new(0, session)).expect("a view").clone();
@@ -152,7 +152,7 @@ fn wait(cx: &mut TestAppContext, seconds: u64) {
     cx.run_until_parked();
 }
 
-/// T2a: a tab behind another lets go of its screens after a while; a quick
+/// A tab behind another lets go of its screens after a while; a quick
 /// look away and back costs nothing, and shown again it takes them anew.
 #[gpui_kit::test]
 fn a_tab_out_of_sight_lets_go_of_its_screens(cx: &mut TestAppContext) {
@@ -179,7 +179,7 @@ fn a_tab_out_of_sight_lets_go_of_its_screens(cx: &mut TestAppContext) {
     assert_eq!(on_view(cx, 1), (true, 1), "shown again, it takes them");
 }
 
-/// T2a: a window nobody can see — minimized, covered — lets go of the
+/// A window nobody can see — minimized, covered — lets go of the
 /// screens of the tab on view in it too, and takes them again once seen.
 #[gpui_kit::test]
 fn a_window_out_of_sight_lets_go_of_its_screens(cx: &mut TestAppContext) {

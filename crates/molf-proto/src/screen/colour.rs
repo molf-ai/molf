@@ -1,7 +1,7 @@
-//! Colours of a screen as they travel (T11): what the program asked for,
+//! Colours of a screen as they travel: what the program asked for,
 //! turned into RGB by whoever draws it, with its own theme. Not RGB made
 //! with the one palette the daemon's engine holds: two desktops watching a
-//! session would repaint each other's tabs (D283).
+//! session would repaint each other's tabs.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
@@ -65,7 +65,7 @@ impl<'de> Deserialize<'de> for Colour {
 }
 
 /// What a client paints a screen with: the text colour, the background
-/// and the sixteen ANSI colours of its theme, `0xRRGGBB` (T11). A window
+/// and the sixteen ANSI colours of its theme, `0xRRGGBB`. A window
 /// has the one of the theme it shows; the phone has one for good.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Theme {

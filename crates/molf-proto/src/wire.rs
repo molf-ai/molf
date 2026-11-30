@@ -23,11 +23,11 @@ pub type RawSocket = std::os::windows::io::RawSocket;
 
 #[cfg(feature = "framing")]
 /// What a connection runs over: a unix socket for the window, TCP under TLS
-/// for the phone (MB5). The loop on either side needs three things of it
+/// for the phone. The loop on either side needs three things of it
 /// besides bytes — a socket to `poll` on, a switch to non-blocking, which
 /// is how it runs once the hellos are said (`send`), and timeouts for the
 /// handshake before that, in both directions: nothing waits without a
-/// bound (A7) — and nothing else, so the same loop serves both.
+/// bound — and nothing else, so the same loop serves both.
 pub trait Transport: io::Read + io::Write + Send + 'static {
     fn raw_socket(&self) -> RawSocket;
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
@@ -150,13 +150,13 @@ pub enum ProtocolError {
     /// The peer speaks a version or an encoding this build does not.
     Handshake(String),
     /// The peer answered and would not let this client in: it refused the
-    /// client's certificate (D250). Not the same as not getting through.
+    /// client's certificate. Not the same as not getting through.
     NotLetIn(String),
     Closed,
     /// The peer stopped taking what is sent to it: nothing got through for
     /// as long as a connection waits, or more queued up for it than a
     /// connection keeps (`send`). The connection ends; a thread waiting on
-    /// it for ever would be worse (A7).
+    /// it for ever would be worse.
     Stalled(&'static str),
     /// The socket itself failed. Kept whole: its kind says what happened,
     /// which a string would only describe.
@@ -209,7 +209,7 @@ pub enum Recv<T> {
 /// that size has to get there to be refused in the session's own words;
 /// what does not fit here is refused before it is sent, to whoever said
 /// it — a frame the other end will not read ends the connection, and sent
-/// again by a client that keeps its input (D361) it would end the next
+/// again by a client that keeps its input it would end the next
 /// one too.
 pub const MAX_MESSAGE: usize = 40 * 1024 * 1024;
 
@@ -359,8 +359,8 @@ impl<S: Transport> Framed<S> {
     /// `flush` later. What a connection's loop runs on. Not a short read
     /// timeout instead: the kernel counts `SO_RCVTIMEO` in jiffies, so a
     /// timeout of 1 ms — or of 1 µs — blocks for one to three, and a screen
-    /// or a keystroke that is ready meanwhile waits for it (measured in
-    /// research/perf: a third of every echo went there).
+    /// or a keystroke that is ready meanwhile waits for it (measured:
+    /// a third of every echo went there).
     pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
         self.socket.get_ref().set_nonblocking(nonblocking)
     }

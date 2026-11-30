@@ -1,4 +1,4 @@
-//! `settings.json` and `keymap.json` (C1–C4): watched, applied, and edited
+//! `settings.json` and `keymap.json`: watched, applied, and edited
 //! off the GPUI thread one write at a time; the theme, the zoom, and a
 //! configuration file opened by the desktop or, on another machine, in its
 //! editor.
@@ -24,7 +24,7 @@ use crate::{
     t,
 };
 
-/// Which way a zoom key moves `appearance.zoom` (D159).
+/// Which way a zoom key moves `appearance.zoom`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zoom {
     In,
@@ -32,7 +32,7 @@ pub enum Zoom {
     Reset,
 }
 
-/// The two files the window watches (C1).
+/// The two files the window watches.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConfigFile {
     Settings,
@@ -44,22 +44,22 @@ enum ConfigFile {
 pub type KeymapChange =
     Arc<dyn Fn(Option<&str>, &molf_keymap::Loaded) -> Result<String, molf_keymap::edit::EditError> + Send + Sync>;
 
-/// `settings.json`, `keymap.json` and what is wrong with them (C1–C4).
+/// `settings.json`, `keymap.json` and what is wrong with them.
 pub(in crate::gui) struct Config {
     pub(in crate::gui) settings: Store<GuiSettings>,
     pub(in crate::gui) keymap: molf_keymap::Keymap,
-    /// What is wrong in the two files right now, with its place (C3).
+    /// What is wrong in the two files right now, with its place.
     /// Replaced on every read, not accumulated; put into words when shown,
     /// so a change of language reaches them too.
     pub(in crate::gui) problems: Vec<Problem>,
     pub(in crate::gui) _watch: Option<molf_settings::Watch>,
-    /// Edits of `settings.json` being written off this thread (A5), and the
+    /// Edits of `settings.json` being written off this thread, and the
     /// ones that wait for them: one write at a time, in order.
     pub(in crate::gui) writing: Option<Vec<Edit>>,
     pub(in crate::gui) queued: Vec<Edit>,
     /// The zoom last asked for while its write is still out: a held key
     /// repeats faster than the file comes back, and each press must step
-    /// from the one before it, not from what the store still says (D159).
+    /// from the one before it, not from what the store still says.
     pub(in crate::gui) zoom_asked: Option<f32>,
 }
 
@@ -118,7 +118,7 @@ impl Shell {
     }
 
     /// Keys, theme, fonts and language from what the files say now. A broken
-    /// file keeps its last good values (C3); the problem is shown with its
+    /// file keeps its last good values; the problem is shown with its
     /// place.
     pub(in crate::gui) fn apply_config(&mut self, appearance_changed: bool, cx: &mut Context<Self>) {
         let config = &mut self.config;
@@ -143,7 +143,7 @@ impl Shell {
     }
 
     /// The theme for the mode the desktop is in now, and its colours into
-    /// every terminal (T11): each screen is painted here, in this window's
+    /// every terminal: each screen is painted here, in this window's
     /// theme, whatever another window watching it shows.
     pub fn apply_appearance(&mut self, cx: &mut Context<Self>) {
         let appearance = cx.window_appearance();
@@ -159,7 +159,7 @@ impl Shell {
         cx.refresh_windows();
     }
 
-    /// This window's theme to a daemon (T11): what a program in a session
+    /// This window's theme to a daemon: what a program in a session
     /// typed into from here is told its colours are when it asks. Nothing
     /// there is drawn with it.
     pub(in crate::gui) fn send_theme(&mut self, host: HostId, cx: &App) {
@@ -167,7 +167,7 @@ impl Shell {
         self.request(host, Call::SetTheme(theme), |_, _, _| {});
     }
 
-    /// Choosing a theme is an edit of `settings.json` like any other (C12):
+    /// Choosing a theme is an edit of `settings.json` like any other:
     /// written through the syntax tree, so the person's comments stay; the
     /// mode follows, so the chosen theme is the one shown.
     pub fn select_theme(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -182,9 +182,9 @@ impl Shell {
         self.edit_settings(vec![Edit::set(&["appearance", "mode"], mode)], cx);
     }
 
-    /// An edit of `settings.json` like the theme (C12), not a state of the
+    /// An edit of `settings.json` like the theme, not a state of the
     /// window: the value survives a restart, reaches every window through
-    /// the watch, and the settings window shows it (D159). Reset removes the
+    /// the watch, and the settings window shows it. Reset removes the
     /// key, so the file says nothing about a zoom nobody chose.
     pub fn zoom(&mut self, step: Zoom, cx: &mut Context<Self>) {
         let current = self.config.zoom_asked.unwrap_or_else(|| self.settings().appearance.zoom.get());
@@ -203,7 +203,7 @@ impl Shell {
         self.edit_settings(vec![edit], cx);
     }
 
-    /// Written off this thread (A5), one write at a time: edits made while
+    /// Written off this thread, one write at a time: edits made while
     /// one is out go into the next, against what that one left.
     pub fn edit_settings(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
         self.config.queued.extend(edits);
@@ -253,9 +253,9 @@ impl Shell {
         .detach();
     }
 
-    /// A change of `keymap.json` from the settings window (C13): `change`
+    /// A change of `keymap.json` from the settings window: `change`
     /// makes the new text from the file as it is and the layers as loaded.
-    /// Off this thread (A5), against the revision the keymap was read at; a
+    /// Off this thread, against the revision the keymap was read at; a
     /// save the watch has not delivered yet is taken in and the change made
     /// again over it, once.
     pub fn edit_keymap(&mut self, change: KeymapChange, cx: &mut Context<Self>) {
@@ -303,7 +303,7 @@ impl Shell {
         .detach();
     }
 
-    /// `settings::OpenFile` and the two others (C5). A file on this machine
+    /// `settings::OpenFile` and the two others. A file on this machine
     /// goes to the desktop's handler — `xdg-open`, `open`, `ShellExecute` —
     /// on every system alike, so which program edits JSON is the person's
     /// choice made once, for every app. A file on another machine is out of
@@ -330,14 +330,14 @@ impl Shell {
             return;
         }
         let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| self.home_or_root(host));
-        // Another host is Unix: Windows is not one yet (spec/windows.md).
+        // Another host is Unix: Windows is not one yet.
         let command = format!("${{VISUAL:-${{EDITOR:-vi}}}} {}", shell_quote(&path.display().to_string()));
         let program = (Some("/bin/sh".into()), vec!["-c".into(), command]);
         self.spawn(host, folder, program, Place::Window(window), cx);
     }
 }
 
-/// A configuration file the person may open (C5).
+/// A configuration file the person may open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileToOpen {
     Settings,

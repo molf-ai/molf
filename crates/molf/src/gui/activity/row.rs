@@ -28,7 +28,7 @@ pub enum Size {
     Large,
 }
 
-/// One colour for one meaning, everywhere (D342): grey a fact, the accent
+/// One colour for one meaning, everywhere: grey a fact, the accent
 /// work under way, the warning colour what only the person can settle,
 /// danger a try that did not work.
 pub fn color(kind: Kind, cx: &App) -> Hsla {

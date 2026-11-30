@@ -1,7 +1,7 @@
 //! The holder on Windows with real processes: a pseudoconsole, `cmd.exe` in
 //! it, and a daemon played by the test through the library's client. Input
 //! and size go as frames — only the holder can write to and resize the
-//! console (WIN9a).
+//! console.
 #![cfg(windows)]
 
 use std::path::{Path, PathBuf};
@@ -187,7 +187,7 @@ fn an_exit_while_nobody_listens_waits_for_the_next_daemon() {
 }
 
 /// A hang-up ends the program — and the `ping` it runs, which the console's
-/// close alone does not always reach (WIN9) — and the holder.
+/// close alone does not always reach — and the holder.
 #[test]
 fn a_hangup_ends_the_program_what_it_runs_and_the_holder() {
     let dir = temp();

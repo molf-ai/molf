@@ -1,7 +1,7 @@
-//! A host's own page (D219): how it stands, what it is called, how this
+//! A host's own page: how it stands, what it is called, how this
 //! app reaches it, and — last, being rare and destructive — taking it out.
 //!
-//! The name is the host's, in its `daemon.json` (D218): a rename here
+//! The name is the host's, in its `daemon.json`: a rename here
 //! reaches every window and phone. How it is reached is this app's, the
 //! entry in `hosts` of `settings.json`.
 
@@ -51,7 +51,7 @@ impl State {
 }
 
 /// The colour of a host's dot on its page, by what the person has to do
-/// — one colour for one meaning, as everywhere (D260, D342).
+/// — one colour for one meaning, as everywhere.
 fn color(need: Option<Kind>, colors: Colors) -> Hsla {
     match need {
         None => colors.success,

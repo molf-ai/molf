@@ -1,6 +1,6 @@
 //! A session's name, and where it comes from.
 //!
-//! The ladder is `user > agent > default` (D21, D106): a name the person
+//! The ladder is `user > agent > default`: a name the person
 //! typed is never overwritten; an agent names a session that has no better
 //! name by the name it gave the conversation, as often as that changes; the
 //! folder is what is left. The terminal's live title is deliberately not on
@@ -20,11 +20,11 @@ const CLAUDE_PLACEHOLDER: &str = "Claude Code";
 /// The conversation's name in a title the reporting program set, as written
 /// — uncleaned. `None` for a program whose title is not a name: Codex's
 /// default title is a spinner and the folder, with no conversation name in
-/// it (research/codex-terminal-title).
+/// it.
 pub fn agent_title<'a>(app: &str, title: &'a str) -> Option<&'a str> {
     match app {
         // With the protocol Claude Code drops the status glyph it otherwise
-        // leads its title with (D297), so the title is the name as it is.
+        // leads its title with, so the title is the name as it is.
         "claude-code" => {
             let name = title.trim();
             (!name.is_empty() && name != CLAUDE_PLACEHOLDER).then_some(name)

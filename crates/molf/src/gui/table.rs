@@ -2,14 +2,14 @@
 //! person's order over it, and what agents ask of the person —
 //! both held together by `molf_core::lists`, as the phone holds them — and
 //! what is the window's alone beside them: when a session was last looked
-//! at (S6) and the bell dot of its tab (T10).
+//! at and the bell dot of its tab.
 //!
 //! No GPUI here: what the core automata answer comes back as [`Change`]s,
 //! which the shell carries out.
 //!
 //! A session is named by its [`Key`]: the host and that host's
 //! daemon's id. Two daemons number their sessions independently, so the id
-//! alone names nothing in a window that shows several (spec/remote.md RM9).
+//! alone names nothing in a window that shows several.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -93,8 +93,7 @@ impl SessionTable {
         self.sessions().contains(&key)
     }
 
-    /// Every session, as the list shows them, in the person's order
-    /// (D210).
+    /// Every session, as the list shows them, in the person's order.
     pub fn all(&self) -> Vec<(Key, &SessionInfo)> {
         self.sessions().arranged().iter().filter_map(|k| Some((*k, self.get(*k)?))).collect()
     }
@@ -109,7 +108,7 @@ impl SessionTable {
         self.sessions().order()
     }
 
-    /// Whether the link to `host` serves: "seen" waits for it (D244).
+    /// Whether the link to `host` serves: "seen" waits for it.
     #[must_use]
     pub fn set_online(&mut self, host: HostId, online: bool) -> Vec<Change> {
         self.lists.apply(lists::Event::Online(host, online))
@@ -130,7 +129,7 @@ impl SessionTable {
         self.lists.apply(lists::Event::Attention(attention::Event::Looked(key)))
     }
 
-    /// A request's second is up (D301).
+    /// A request's second is up.
     #[must_use]
     pub fn due(&mut self, key: Key, wait: u64) -> Vec<Change> {
         self.lists.apply(lists::Event::Attention(attention::Event::Due(key, wait)))

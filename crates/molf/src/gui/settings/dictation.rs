@@ -1,4 +1,4 @@
-//! Daemon · Dictation (C13, V6–V8): the switch, the speech model and the
+//! Daemon · Dictation: the switch, the speech model and the
 //! options that model has, the person's vocabulary, and a try. The model's
 //! options are the model's own — a Gemini key is not an OpenAI key — so
 //! they come from the model, not from a list shared by every provider; the
@@ -87,7 +87,7 @@ impl State {
 }
 
 impl SettingsView {
-    /// The key as typed; empty gives the environment's back (V7).
+    /// The key as typed; empty gives the environment's back.
     fn commit_key(&mut self, cx: &mut Context<Self>) {
         let typed = self.dictation.key.read(cx).value().trim().to_string();
         let shell = shell::shell(cx);
@@ -136,11 +136,11 @@ impl SettingsView {
         });
     }
 
-    /// Which host recognises (D214): a setting of this window's,
+    /// Which host recognises: a setting of this window's,
     /// `voice.host` in `settings.json` — so it lives with the app's own
     /// voice settings, on Microphone, and not among a daemon's pages — and
     /// under it, in words, what that means now. `None` while there is
-    /// nothing to choose from (D255): the core says when, and which words.
+    /// nothing to choose from: the core says when, and which words.
     pub(super) fn runs_on(&self, colors: Colors, cx: &Context<Self>) -> Option<AnyElement> {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
@@ -195,7 +195,7 @@ impl SettingsView {
         ))
     }
 
-    /// The switch of dictation for the whole host (V8).
+    /// The switch of dictation for the whole host.
     fn enabled_row(&self, enabled: bool, colors: Colors, cx: &App) -> AnyElement {
         let row = row(
             colors,
@@ -209,7 +209,7 @@ impl SettingsView {
     }
 
     pub(super) fn dictation_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // None while there is nothing to choose (D255).
+        // None while there is nothing to choose.
         let choosing = shell::shell(cx).read(cx).voice_choice().is_some();
         let runs_on = choosing.then(|| runs_on_elsewhere(colors, cx));
         let shell = shell::shell(cx);
@@ -561,7 +561,7 @@ impl SettingsView {
         let generation = self.dictation.trials;
         let device = shell::shell(cx).read(cx).settings().microphone.device.clone();
         self.dictation.trial = Trial::Recording { started: Instant::now(), recorder: None, generation };
-        // Opened off this thread, as a dictation's is (V3).
+        // Opened off this thread, as a dictation's is.
         let opening = recorder::open(recorder::open_named, device, Box::new(|| {}));
         cx.spawn(async move |view, cx| {
             let opened = opening.await;

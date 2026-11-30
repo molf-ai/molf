@@ -1,4 +1,4 @@
-//! "Add a host" (D221): a destination, a name if the person wants one, and
+//! "Add a host": a destination, a name if the person wants one, and
 //! Connect. The destination joins `hosts` only once it has answered: a typo is
 //! said in the dialog with `ssh`'s own words and leaves nothing behind.
 //!
@@ -35,7 +35,7 @@ use crate::t;
 enum Phase {
     Idle,
     /// Connect was pressed; the shell has not yet said which link tries
-    /// it — it says so from outside this view's update (W6).
+    /// it — it says so from outside this view's update.
     Asking,
     /// The destination is being tried, as this link.
     Trying(HostId),
@@ -194,8 +194,8 @@ impl AddHost {
     }
 
     /// The dialog closed other than by its Cancel. The copy of the server
-    /// goes on: `ssh` let molf in, so the destination has answered (D221),
-    /// and minutes of copying should not hold a dialog open (D345). The
+    /// goes on: `ssh` let molf in, so the destination has answered,
+    /// and minutes of copying should not hold a dialog open. The
     /// host's Activity entry has it from here, with Stop.
     fn leave(&mut self, cx: &mut Context<Self>) {
         match self.phase {
@@ -349,7 +349,7 @@ impl Render for AddHost {
                     .into_any_element(),
             ),
             Phase::Trying(_) => self.step(cx).map(|step| {
-                // The copy of the server as the bar every task has (D342).
+                // The copy of the server as the bar every task has.
                 let share = self.installing(cx);
                 v_flex()
                     .gap_2()

@@ -1,4 +1,4 @@
-//! Agents that wait or have finished (S10, S11): notifications and "seen".
+//! Agents that wait or have finished: notifications and "seen".
 
 use super::*;
 
@@ -28,7 +28,7 @@ fn agent_said(
     told(cx, info);
 }
 
-/// The shell hears `info` changed, and the second a note waits (D301)
+/// The shell hears `info` changed, and the second a note waits
 /// passes.
 fn told(cx: &mut TestAppContext, info: SessionInfo) {
     cx.update(|cx| {
@@ -54,7 +54,7 @@ fn start_focused(cx: &mut TestAppContext, daemon: &Daemon) -> AnyWindowHandle {
     window
 }
 
-/// S11: one system notification per transition into "waiting" and into
+/// One system notification per transition into "waiting" and into
 /// "finished" of a session out of sight, naming it; none for "working",
 /// none for a report that repeats the state, none for the session in front of
 /// the focused window.
@@ -87,7 +87,7 @@ fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
     assert_eq!(titles(cx).len(), 2, "the person is looking at it: {:?}", titles(cx));
 }
 
-/// D305: the note tells the event, not the agent's words or the kind of
+/// The note tells the event, not the agent's words or the kind of
 /// request it reports.
 #[gpui_kit::test]
 fn a_note_tells_the_event_not_the_agents_words(cx: &mut TestAppContext) {
@@ -102,7 +102,7 @@ fn a_note_tells_the_event_not_the_agents_words(cx: &mut TestAppContext) {
     assert_eq!(bodies(cx), ["Waiting for you", "Stopped with an error"]);
 }
 
-/// D301: by default a request and an error sound, a finished turn is
+/// By default a request and an error sound, a finished turn is
 /// quiet.
 #[gpui_kit::test]
 fn a_finished_turn_is_quiet_and_a_request_sounds(cx: &mut TestAppContext) {
@@ -117,7 +117,7 @@ fn a_finished_turn_is_quiet_and_a_request_sounds(cx: &mut TestAppContext) {
     assert_eq!(sounds, [true, false, true]);
 }
 
-/// S10: a finished turn out of sight is seen when its tab comes to the front
+/// A finished turn out of sight is seen when its tab comes to the front
 /// of the focused window — said to the daemon once, not on every return.
 #[gpui_kit::test]
 fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
@@ -168,7 +168,7 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
     assert_eq!(marked(&daemon), 1, "{:?}", daemon.0.calls.borrow());
 }
 
-/// D300: a program's notification out of sight is a note in its own words,
+/// A program's notification out of sight is a note in its own words,
 /// its title first when it gave one.
 #[gpui_kit::test]
 fn a_programs_notice_is_a_note_in_its_own_words(cx: &mut TestAppContext) {
@@ -185,7 +185,7 @@ fn a_programs_notice_is_a_note_in_its_own_words(cx: &mut TestAppContext) {
     assert_eq!(bodies, ["cargo\ntests passed"]);
 }
 
-/// D301: a request the agent took back within its second — a permission
+/// A request the agent took back within its second — a permission
 /// it granted itself, a question answered elsewhere — is no note.
 #[gpui_kit::test]
 fn a_request_gone_within_its_second_is_no_note(cx: &mut TestAppContext) {

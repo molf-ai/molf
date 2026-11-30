@@ -1,4 +1,4 @@
-//! What survives what (DM13–DM20, W12). A crashed window leaves the
+//! What survives what. A crashed window leaves the
 //! daemon and its processes untouched, and a new window puts back exactly
 //! the layout that was written. A crashed daemon leaves them too: each
 //! session lives in its holder, and the next daemon — started by the master
@@ -62,7 +62,7 @@ fn restore() {
     // comes back where it was, with them.
     let daemons = app.daemons();
     // The worker first: one that outlives its master by a moment hands
-    // the sessions to a daemon of its own (D312), which is not a crash.
+    // the sessions to a daemon of its own, which is not a crash.
     for pid in app.workers().iter().chain(daemons.iter()) {
         procs::kill(*pid);
     }

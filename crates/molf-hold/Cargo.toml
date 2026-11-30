@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# The holder of one session (docs/spec/daemon.md DM16): the terminal, the
+# The holder of one session: the terminal, the
 # program on it, its exit and what the daemon left to keep — and nothing
 # else. A holder runs the code it was started with for as long as its
 # session lives, so every function here is a bug no update can fix: it
@@ -17,7 +17,7 @@ publish.workspace = true
 libc.workspace = true
 
 # The pseudoconsole, the named pipe to the daemon and its DACL, the job of
-# the session's processes (spec/windows.md WIN9a).
+# the session's processes.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",

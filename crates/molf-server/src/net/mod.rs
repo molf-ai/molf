@@ -1,4 +1,4 @@
-//! The daemon on the network (spec/mobile.md, MB4, MB5; D122, D126): its
+//! The daemon on the network: its
 //! own identity, the paired devices, the listeners on the named
 //! interfaces, and the pairing window.
 //!
@@ -20,8 +20,8 @@
 //! server's from there on.
 //!
 //! Called `net` and not `remote`: "remote" means another host reached by
-//! `ssh` (D201, D206), which has nothing to do with this. The name is one
-//! everywhere (D250): daemon.json's `net` section, `net/` in the state
+//! `ssh`, which has nothing to do with this. The name is one
+//! everywhere: daemon.json's `net` section, `net/` in the state
 //! folder, `NetStatus` and the `Net*` conditions in the protocol.
 
 pub mod accept;
@@ -48,7 +48,7 @@ use listen::{AddressSource, ListenSpec, Listener};
 
 /// How often the addresses of the named interfaces are looked at.
 const POLL: Duration = Duration::from_secs(5);
-/// How long a pairing secret lives (MB4).
+/// How long a pairing secret lives.
 pub const PAIRING_LIFETIME: Duration = Duration::from_secs(300);
 /// Unknown certificates admitted at once while the window is open.
 const GUEST_SLOTS: u32 = 4;
@@ -115,7 +115,7 @@ pub struct Net {
 
 impl Net {
     pub fn new(hub: Weak<Hub>, dirs: &Dirs, addresses: Box<dyn AddressSource>) -> Self {
-        // The key and the devices (D250).
+        // The key and the devices.
         let dir = dirs.state.join("net");
         Self {
             handshakes: Arc::default(),
@@ -189,7 +189,7 @@ impl Net {
     }
 
     /// Each `net.listen` entry and what it is bound to now, with the
-    /// interfaces there are to choose from (C13). Read from the listeners
+    /// interfaces there are to choose from. Read from the listeners
     /// the thread keeps, not worked out again: a port that is taken shows
     /// as bound to nothing, which is the truth.
     pub fn status(&self, connected: u32) -> molf_proto::NetStatus {
@@ -267,7 +267,7 @@ impl Net {
         }
     }
 
-    /// Loads or makes the daemon's key and certificate (MB-1). A file that
+    /// Loads or makes the daemon's key and certificate. A file that
     /// is there and unreadable is reported and left alone.
     fn ensure_identity(&self, state: &mut State) {
         if state.identity.is_some() {
@@ -311,7 +311,7 @@ impl Net {
     fn reconcile_listeners(self: &Arc<Self>, state: &mut State, to_close: &mut Vec<Listener>) {
         // Each address with the entry that asked for it: a port taken is
         // said about the entry, which is what the Devices page has a row
-        // for (D330), while the address stays what was tried.
+        // for, while the address stays what was tried.
         let mut wanted: Vec<(SocketAddr, &String)> = Vec::new();
         let mut conditions = Vec::new();
         for entry in &state.listen {
@@ -353,7 +353,7 @@ impl Net {
 
     // ------------------------------------------------------------ admission
 
-    /// The whole admission at the TLS handshake (MB4): a paired device, or
+    /// The whole admission at the TLS handshake: a paired device, or
     /// anybody while the pairing window is open.
     pub fn admits(&self, fingerprint: &Fingerprint) -> bool {
         if self.devices.lock().unwrap().find(fingerprint).is_some() {
@@ -400,7 +400,7 @@ impl Net {
 
     // ------------------------------------------------------------ pairing
 
-    /// `OpenPairing` from a local client (MB4).
+    /// `OpenPairing` from a local client.
     pub fn open_pairing(self: &Arc<Self>, opener: u64) -> Result<CallResult, CallError> {
         let mut state = self.state.lock().unwrap();
         if !state.enabled {
@@ -432,7 +432,7 @@ impl Net {
             });
         }
         // The phone keeps the name it was paired under until a hello says
-        // another (D218).
+        // another.
         let name =
             self.hub.upgrade().map(|hub| hub.name()).unwrap_or_else(|| molf_platform::system::hostname().to_string());
         let link = PairingLink { addrs: addrs.clone(), fingerprint: identity.fingerprint, secret, name: name.clone() };
@@ -458,7 +458,7 @@ impl Net {
     }
 
     /// `Pair` from a guest, or from a paired phone that has forgotten this
-    /// host (D130). Right: the device is written down — anew, for a
+    /// host. Right: the device is written down — anew, for a
     /// known one — and told to the window. Wrong: the window closes — one
     /// attempt is all a code gets — and a guest's connection ends too, which
     /// the caller does. A guest's slot is the caller's to free: a known
@@ -509,7 +509,7 @@ impl Net {
         self.devices.lock().unwrap().records.iter().map(DeviceRecord::info).collect()
     }
 
-    /// Forgets the device and ends its connections at once (MB4).
+    /// Forgets the device and ends its connections at once.
     pub fn revoke(&self, fingerprint: &str) -> Result<(), CallError> {
         let Some(fingerprint) = Fingerprint::parse(fingerprint) else {
             return Err(CallError::new(ErrorCode::Unsupported).with_message("a fingerprint is 64 hex digits"));
@@ -532,7 +532,7 @@ impl Net {
 }
 
 /// An entry of `net.listen` not listened on: about its row on the Devices
-/// page, which is where it is turned off or changed (D330).
+/// page, which is where it is turned off or changed.
 fn listen_condition(listen: String, entry: &str, detail: String) -> Condition {
     Condition {
         kind: molf_proto::ConditionKind::NetListen { listen, detail },

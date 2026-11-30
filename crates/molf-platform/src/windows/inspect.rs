@@ -1,11 +1,11 @@
 //! Processes as Windows tells of them: who is whose child, which program it
 //! runs, its command line and its folder. There is no process group and no
-//! foreground group to ask the kernel for (spec/windows.md): the daemon finds
+//! foreground group to ask the kernel for: the daemon finds
 //! what runs in a session by walking the tree under its shell.
 //!
 //! The command line and the folder live in the process's own memory (its
 //! PEB), the way WezTerm's `procinfo` and herdr read them. The offsets are
-//! x86_64's — the only Windows molf builds for (D269).
+//! x86_64's — the only Windows molf builds for.
 
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
 

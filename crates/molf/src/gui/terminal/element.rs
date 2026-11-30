@@ -1,4 +1,4 @@
-//! The terminal grid as a GPUI `Element` of its own (T1).
+//! The terminal grid as a GPUI `Element` of its own.
 //!
 //! What it draws is the screen copy: runs of same-coloured cells as text runs,
 //! backgrounds as rectangles, the cursor from the delta. There is no parser
@@ -42,7 +42,7 @@ use super::{
 };
 
 /// Line height as a multiple of the font size. The engine thinks in rows, so
-/// this is what turns a panel's height into a row count (T3).
+/// this is what turns a panel's height into a row count.
 const LINE_HEIGHT: f32 = 1.3;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,25 +85,25 @@ impl Geometry {
         if x - cell.col as f32 >= 0.5 { Side::Right } else { Side::Left }
     }
 
-    /// Pixels inside the grid, for mouse reporting (T9).
+    /// Pixels inside the grid, for mouse reporting.
     pub fn local(&self, position: Point<Pixels>) -> (f32, f32) {
         (f32::from(position.x - self.origin.x).max(0.0), f32::from(position.y - self.origin.y).max(0.0))
     }
 }
 
 /// Everything a frame needs, taken out of the view before painting so that
-/// paint touches no entity (A5). Cheap to build: rows are shared, matches are
+/// paint touches no entity. Cheap to build: rows are shared, matches are
 /// the view's cached list.
 pub struct Snapshot {
     /// From the row at the top edge on, one more than fits.
     pub rows: Vec<Line>,
-    /// The part of the top row scrolled past, `0.0..1.0` (T6): everything
+    /// The part of the top row scrolled past, `0.0..1.0`: everything
     /// is drawn that much higher.
     pub shift: f32,
     /// Where to draw the cursor and how; `None` when there is none to draw.
     pub cursor: Option<(Cell, CursorShape)>,
     /// What the screen's colours are painted as: this window's theme under
-    /// the program's own defaults (T11).
+    /// the program's own defaults.
     pub colours: Theme,
     /// Absolute row of the first row drawn: selection, matches and the
     /// hovered link are held in absolute rows.
@@ -112,17 +112,17 @@ pub struct Snapshot {
     /// The size the view last asked the daemon for, and whether it has asked
     /// at all: the element tells the view only when the panel says otherwise.
     pub grid: (u16, u16),
-    /// The cell in device pixels the view last had (D363): `None` before
+    /// The cell in device pixels the view last had: `None` before
     /// its first frame.
     pub cell: Option<CellPixels>,
     pub fitted: bool,
     pub selection: Option<Selection>,
     pub matches: Rc<[Match]>,
     pub current_match: Option<Match>,
-    /// The link under the pointer while the modifier is held (T8), by
+    /// The link under the pointer while the modifier is held, by
     /// absolute row.
     pub hovered_link: Option<(u64, Link)>,
-    /// The picture under the pointer while the modifier is held (D365): a
+    /// The picture under the pointer while the modifier is held: a
     /// thin outline around what is drawn of it, as a link has its
     /// underline.
     pub hovered_picture: Option<Placement>,
@@ -136,11 +136,11 @@ pub struct Snapshot {
     pub selection_color: Hsla,
     pub match_color: Hsla,
     pub current_match_color: Hsla,
-    /// The marks on the rows held, by absolute row, already in words
-    /// (D330): a grey caption on its blank row, in the terminal's face.
+    /// The marks on the rows held, by absolute row, already in words:
+    /// a grey caption on its blank row, in the terminal's face.
     pub marks: Vec<(u64, SharedString)>,
     pub mark_color: Hsla,
-    /// The pictures standing on the rows held (T16), in the order to draw
+    /// The pictures standing on the rows held, in the order to draw
     /// them, by absolute row like everything else here.
     pub pictures: Vec<Painted>,
     /// What stands where a picture is still on its way: a frame, a pale
@@ -277,7 +277,7 @@ fn shape(batch: Batch, metrics: Metrics, font_size: Pixels, window: &Window) -> 
     (batch.col, shaped)
 }
 
-/// A cell in the pixels of the display the window is on (D363): what a
+/// A cell in the pixels of the display the window is on: what a
 /// program is told a cell measures, and what the daemon sizes a picture by.
 /// Whole pixels, as every terminal reports them; the grid itself is laid
 /// out in the fractions the font gives.
@@ -493,7 +493,7 @@ impl Element for TerminalElement {
         let metrics = cache.metrics.expect("set above");
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
 
-        // The size of the panel decides the size of the grid (T3). Told to the
+        // The size of the panel decides the size of the grid. Told to the
         // view after this frame, and only when it differs: nothing is updated
         // from inside a paint pass, and a frame that changes nothing must not
         // schedule another.
@@ -511,7 +511,7 @@ impl Element for TerminalElement {
 
         // A frame that arrived with another geometry than the panel has is
         // drawn as it came: what does not fit is clipped, what is missing is
-        // background (T3).
+        // background.
         let base = gpui_kit::font(snapshot.font_family.clone());
         let font_size = px(snapshot.font_size);
         let mut kept: HashMap<usize, Rc<RowLayout>> = HashMap::with_capacity(snapshot.rows.len());
@@ -553,7 +553,7 @@ impl Element for TerminalElement {
             .filter(|(at, _)| at.row < drawn)
             .map(|(at, shape)| cursor(snapshot, grid, at, shape, &base, window));
         // On the row itself, which the daemon left blank for it: no band,
-        // no frame — a terminal's own grey line (D330).
+        // no frame — a terminal's own grey line.
         let captions = snapshot
             .marks
             .iter()
@@ -602,7 +602,7 @@ impl Element for TerminalElement {
             &layout.hitbox,
         );
 
-        // Committed IME text arrives through this handler (T4), and only
+        // Committed IME text arrives through this handler, and only
         // while this terminal has the keyboard.
         window.handle_input(&self.focus, ElementInputHandler::new(bounds, self.view.clone()), cx);
 
@@ -722,7 +722,7 @@ impl Element for TerminalElement {
             let Some(cursor) = &layout.cursor else { return };
             let paint = self.snapshot.cursor_color.unwrap_or(fg);
             if !self.snapshot.focused {
-                // Without the keyboard the cursor is hollow (T11).
+                // Without the keyboard the cursor is hollow.
                 window.paint_quad(outline(cursor.bounds, paint, gpui_kit::BorderStyle::Solid));
                 return;
             }
@@ -775,8 +775,8 @@ mod tests {
         assert_eq!(placed, vec![(0, "ab", Some(1)), (4, "日本", Some(2))], "a run of wide text is one line to shape");
     }
 
-    /// A row names its colours; this window's theme says what they are
-    /// (T11), and the same row is painted otherwise under another.
+    /// A row names its colours; this window's theme says what they are,
+    /// and the same row is painted otherwise under another.
     #[test]
     fn named_colours_are_painted_in_the_windows_theme() {
         let base = gpui_kit::font("Lilex");
@@ -809,7 +809,7 @@ mod tests {
         assert_eq!(placed, vec![(0, "ab", 2), (2, "e\u{301}", 1), (3, "c", 1)]);
     }
 
-    /// A6 asks for a 120×40 frame in 2 ms on the GPUI thread. Shaping needs a
+    /// The budget is a 120×40 frame in 2 ms on the GPUI thread. Shaping needs a
     /// window and is not measured here; this is everything else a frame of
     /// changed rows costs, and a frame of kept rows costs nothing of it.
     /// `cargo test -p molf --release -- --ignored --nocapture bench_layout`

@@ -1,4 +1,4 @@
-//! Where a session is (T14): what the shell reported, what the kernel says,
+//! Where a session is: what the shell reported, what the kernel says,
 //! and which of the two is believed. Pure: the reading of `/proc`, the timer
 //! and the canonicalising are the hub's, the rules are here.
 

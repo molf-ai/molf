@@ -2,7 +2,7 @@
 //!
 //! A path is bytes, not text: a folder name need not be UTF-8, and a cwd that
 //! round-trips through a lossy string names a folder that does not exist
-//! (A11). So a path travels as a plain string when it is valid UTF-8
+//!. So a path travels as a plain string when it is valid UTF-8
 //! — which keeps captures readable and costs nothing — and as raw bytes only
 //! when it is not.
 //!

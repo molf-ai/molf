@@ -1,4 +1,4 @@
-//! The build's identifier, as `MOLF_BUILD` (D204, `tools/build-id.rs`), and
+//! The build's identifier, as `MOLF_BUILD` (`tools/build-id.rs`), and
 //! on Windows the program's icon.
 include!("../../tools/build-id.rs");
 

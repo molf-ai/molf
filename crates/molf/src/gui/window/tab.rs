@@ -57,11 +57,11 @@ impl WindowView {
             Content::SessionList => t!("sessions-title").into(),
             Content::Session(_) => session.map(|s| s.name.clone()).unwrap_or_default().into(),
         };
-        // The agent's dot on the tab as in the list (W4, S8).
+        // The agent's dot on the tab as in the list.
         let dot = session.and_then(|s| crate::gui::sessions::agent_dot(s, theme));
         let bell = key.is_some_and(|k| shell.bell(k));
         // A tab whose close only hides it whatever runs there — the
-        // list's, one on a host out of reach (D289) — says so: a dash, not
+        // list's, one on a host out of reach — says so: a dash, not
         // a cross. A session's tab hiding because a program runs in it
         // keeps the cross: what runs changes under it, and a sign that
         // flickers with every command says nothing.
@@ -91,15 +91,15 @@ impl WindowView {
             .when(bell, |d| d.child(div().size(rems_from_px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             // Another host's session says whose it is, after its name:
-            // two sessions of one name on two machines are told apart
-            // (D211). This machine's carry nothing.
+            // two sessions of one name on two machines are told apart.
+            // This machine's carry nothing.
             .children(key.filter(|k| k.host != LOCAL).map(|k| {
                 div()
                     .flex_none()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     // Out of touch, the tab says so after the name of its
-                    // host; the host's entry in Activity says why (D342).
+                    // host; the host's entry in Activity says why.
                     .child(SharedString::from(if shell.connected_to(k.host) {
                         shell.host_name(k.host)
                     } else {
@@ -123,7 +123,7 @@ impl WindowView {
             .on_drag(Dragged::Tab(tab_id), move |drag, _, _, cx| {
                 // Kept where a release outside every window can find
                 // it; this window is mid-update here, so the view
-                // itself hears of the drag from its root (W6).
+                // itself hears of the drag from its root.
                 let drag = *drag;
                 shell::shell(cx).update(cx, |shell, _| shell.begin_drag(drag));
                 let ghost = ghost.clone();

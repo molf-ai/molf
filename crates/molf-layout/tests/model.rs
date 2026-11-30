@@ -1,6 +1,6 @@
-//! The layout model without a window (TS1): named scenarios from the plan's
-//! acceptance lists and from the archive's defects, then random sequences of
-//! operations against the invariants of W2.
+//! The layout model without a window: named scenarios, the
+//! defects of an earlier version, then random sequences of
+//! operations against the layout's invariants.
 
 use molf_layout::{
     Axis, Content, Error, ListEdge, Node, Place, SessionId, Side, SplitId, TabId, WindowId, Workspace, Zone, drop_zone,
@@ -40,7 +40,7 @@ fn a_session_is_shown_by_one_tab_at_most() {
     ws.check().unwrap();
 }
 
-/// Acceptance 1 of windowing.md: a tab dropped on the right edge of its
+/// A tab dropped on the right edge of its
 /// group makes a second group; the same tab, not a new one.
 #[test]
 fn a_tab_dropped_on_the_edge_makes_a_second_group() {
@@ -56,7 +56,7 @@ fn a_tab_dropped_on_the_edge_makes_a_second_group() {
     assert_ne!(w.active_group(), group);
 }
 
-/// D123: a strip follows the order it is given — the list's tab first, the
+/// A strip follows the order it is given — the list's tab first, the
 /// ranked sessions by rank, the unranked ones after them as they were — and
 /// the selected tab stays selected; a strip already in order is no change.
 #[test]
@@ -136,7 +136,7 @@ fn closing_the_active_group_focuses_the_one_that_grew_into_its_place() {
     assert!(matches!(ws.windows()[0].root(), Node::Group(_)));
 }
 
-/// Acceptance 2–3: out of the window and back; the second window closes.
+/// Out of the window and back; the second window closes.
 #[test]
 fn a_tab_torn_off_and_brought_back() {
     let (mut ws, tabs) = with_tabs(2);
@@ -146,7 +146,7 @@ fn a_tab_torn_off_and_brought_back() {
     assert_eq!(ws.windows().len(), 2);
     assert_eq!(ws.windows()[1].number, 2);
     assert_eq!(ws.active_window(), ws.windows()[1].id);
-    assert!(ws.windows()[1].list_tab().is_none(), "a torn-off window starts without the list (W8)");
+    assert!(ws.windows()[1].list_tab().is_none(), "a torn-off window starts without the list");
 
     ws.move_tab(tabs[1], Place::Group { group: home, index: None }).unwrap();
     ws.check().unwrap();
@@ -155,7 +155,7 @@ fn a_tab_torn_off_and_brought_back() {
 }
 
 /// The last tab of the only window carried into a new window: the old window
-/// must not survive as "the last one" — it is the window that moved (W4).
+/// must not survive as "the last one" — it is the window that moved.
 #[test]
 fn the_last_tab_of_the_only_window_moves_the_window() {
     let (mut ws, tabs) = with_tabs(1);
@@ -166,7 +166,7 @@ fn the_last_tab_of_the_only_window_moves_the_window() {
     assert_eq!(ws.windows()[0].number, 1, "the smallest free number");
 }
 
-/// W8: numbers are the smallest free ones, not a counter (F5 in the archive).
+/// Numbers are the smallest free ones, not a counter.
 #[test]
 fn window_numbers_fill_the_smallest_gap() {
     let (mut ws, tabs) = with_tabs(4);
@@ -193,7 +193,7 @@ fn the_last_window_is_not_closed_by_the_model() {
     assert_eq!(ws.close_window(first_window(&ws)), Err(Error::LastWindow));
 }
 
-/// Acceptance 8: the last tab of the only window closes — the window stays,
+/// The last tab of the only window closes — the window stays,
 /// empty; closing a window with others alive only hides its tabs.
 #[test]
 fn hiding_the_last_tab_leaves_an_empty_window() {
@@ -218,8 +218,8 @@ fn closing_a_window_hides_its_tabs() {
     assert_eq!(ws.active_window(), first_window(&ws));
 }
 
-/// Acceptance 6: next/previous round the group; moving the tab is the list's
-/// business (D123), tested with the window. Tabs have no numbers (D354).
+/// Next/previous round the group; moving the tab is the list's
+/// business, tested with the window. Tabs have no numbers.
 #[test]
 fn keyboard_walks_and_moves_tabs() {
     let (mut ws, tabs) = with_tabs(4);
@@ -251,7 +251,7 @@ fn opening_and_hiding_keep_the_selection_where_the_eye_is() {
     ws.check().unwrap();
 }
 
-/// Activation does not reorder (archive: activating moved the tab to the end).
+/// Activation does not reorder (an earlier version moved an activated tab to the end).
 #[test]
 fn selecting_keeps_the_order() {
     let (mut ws, tabs) = with_tabs(3);
@@ -278,7 +278,7 @@ fn reordering_by_drop_index() {
     ws.check().unwrap();
 }
 
-/// Acceptance 7: three groups `[[a / b] | c]`; right from the bottom-left
+/// Three groups `[[a / b] | c]`; right from the bottom-left
 /// goes to `c`, which tree order alone would not say.
 #[test]
 fn focus_follows_geometry() {
@@ -304,7 +304,7 @@ fn focus_follows_geometry() {
     assert_eq!(ws.windows()[0].active_group(), a, "nothing above: stays");
 }
 
-/// Acceptance 5, first half: `MoveTabToPane` with no neighbour splits.
+/// `MoveTabToPane` with no neighbour splits.
 #[test]
 fn moving_to_a_pane_that_is_not_there_splits() {
     let (mut ws, tabs) = with_tabs(2);
@@ -319,7 +319,7 @@ fn moving_to_a_pane_that_is_not_there_splits() {
     assert_eq!(ws.windows()[0].groups().count(), 1);
 }
 
-/// `DetachTab` in a window of one tab takes it back where it came from (W11).
+/// `DetachTab` in a window of one tab takes it back where it came from.
 #[test]
 fn detach_twice_is_a_round_trip() {
     let (mut ws, tabs) = with_tabs(2);
@@ -403,7 +403,7 @@ fn moving_to_another_window_lands_in_its_active_group() {
     assert_eq!(ws.windows()[1].tabs().count(), 2);
 }
 
-/// The archive lost a tab to a move whose source removal failed: here a move
+/// An earlier version lost a tab to a move whose source removal failed: here a move
 /// to a place that does not exist changes nothing.
 #[test]
 fn a_move_to_nowhere_changes_nothing() {
@@ -455,7 +455,7 @@ fn drop_zones_are_the_outer_quarters() {
     assert_eq!(drop_zone(0.0, 0.0, 0.0, 0.0), Zone::Center);
 }
 
-/// W12: sessions the daemon no longer has fall out of the restored layout,
+/// Sessions the daemon no longer has fall out of the restored layout,
 /// and ids stay unique after it.
 #[test]
 fn restore_drops_the_dead_and_keeps_ids_unique() {
@@ -857,7 +857,7 @@ fn random_sequences_keep_the_invariants() {
     }
 }
 
-// ── The session list as a tab (D84) ───────────────────────────────────
+// ── The session list as a tab ───────────────────────────────────
 
 #[test]
 fn the_list_takes_an_edge_as_wide_as_it_was_and_a_window_has_one() {
@@ -912,8 +912,8 @@ fn the_list_goes_where_a_tab_goes_and_a_window_goes_with_its_last_terminal() {
     // Another list cannot join it there: one per window.
     let second = ws.show_list(w, ListEdge::Left).unwrap();
     assert_eq!(ws.move_tab(second, Place::Window(list_window)), Err(Error::AlreadyShown(list)));
-    // The first window loses its last terminal: it closes, list and all
-    // (W25 in the archive); the window made for the list alone stays.
+    // The first window loses its last terminal: it closes, list and all;
+    // the window made for the list alone stays.
     for tab in tabs {
         ws.move_tab(tab, Place::Window(list_window)).unwrap();
     }
@@ -979,7 +979,7 @@ fn a_window_carried_away_by_its_only_terminal_takes_its_list() {
 
 /// A layout written by a run that numbered the hosts otherwise comes
 /// back under this run's numbers; a host this run does not have loses
-/// its tabs (spec/remote.md RM9).
+/// its tabs.
 #[test]
 fn sessions_are_renumbered_by_host() {
     let (mut ws, _) = with_tabs(2);
@@ -997,7 +997,7 @@ fn sessions_are_renumbered_by_host() {
     assert_eq!(sessions, vec![s(1), s(2), SessionId::new(2, 1)]);
 }
 
-/// What the window keeps taking screens for (T2a): the selected tab of each
+/// What the window keeps taking screens for: the selected tab of each
 /// group, in every window — not a tab behind another.
 #[test]
 fn shown_is_the_selected_tab_of_every_group() {

@@ -1,4 +1,4 @@
-//! What a holder decides, apart from how it reads and writes (D314): the
+//! What a holder decides, apart from how it reads and writes: the
 //! output it keeps, what it queues for a daemon, when the program counts as
 //! finished, what a hangup sets off and when the holder may leave.
 //!
@@ -21,7 +21,7 @@ pub struct Config {
     /// Output kept for the next daemon. Without a daemon, reading stops
     /// here and the program waits — nothing is lost. With one, its
     /// checkpoints trim the tail; a daemon that falls behind them loses the
-    /// oldest output for its successor, never the program its pace (D314).
+    /// oldest output for its successor, never the program its pace.
     pub tail_cap: usize,
     /// Output queued to a connected daemon; past it reading waits for the
     /// daemon to catch up.
@@ -483,7 +483,7 @@ impl Core {
     }
 
     /// Whether the session is being ended: from then on the holder owns
-    /// the stop (D312), and no daemon is to take the session on — the
+    /// the stop, and no daemon is to take the session on — the
     /// shells unlist the name and turn new connections away. On Windows a
     /// hung-up session lives on through its grace, long enough for the
     /// next daemon to adopt what it was asked to end.

@@ -1,4 +1,4 @@
-//! Turning engines into pictures (DM7).
+//! Turning engines into pictures.
 //!
 //! A screen is computed once per session per frame no matter how many clients
 //! watch it: walking the cells is the expensive part, and doing it per viewer
@@ -18,11 +18,11 @@ use crate::hub::Hub;
 /// client can draw them is paying for pictures nobody sees. This is the only
 /// pace a screen has on its way to a window: the window asks for no interval
 /// of its own, since a second throttle behind this one adds up to a frame of
-/// latency and saves nothing (PR3).
+/// latency and saves nothing.
 ///
 /// Per session, not one beat for the daemon: with a single beat, an agent
 /// printing in one tab held the echo of typing in another for up to a frame
-/// — p50 8 ms, p95 16 ms against 0.4 and 0.6 ms without it (research/perf).
+/// — p50 8 ms, p95 16 ms against 0.4 and 0.6 ms without it.
 pub const FRAME: Duration = Duration::from_millis(16);
 
 pub fn run(hub: Arc<Hub>) {

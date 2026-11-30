@@ -1,4 +1,4 @@
-//! From two layers of text to one validated configuration (S3–S5, S7).
+//! From two layers of text to one validated configuration.
 //!
 //! Merging happens on JSON values, typing happens after the merge. That order
 //! is what lets one bad key lose only itself: the merged tree can be repaired
@@ -18,14 +18,14 @@ use crate::{
     tree,
 };
 
-/// Which layer a value came from (S4). There is no project layer.
+/// Which layer a value came from. There is no project layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Default,
     User,
 }
 
-/// What a client of the settings sees (PR17): values, where they came from,
+/// What a client of the settings sees: values, where they came from,
 /// what is wrong, and the revision an edit has to name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
@@ -87,8 +87,8 @@ pub(crate) struct Settled<T> {
 /// Merge `user` over the defaults and repair the result until `T` accepts it.
 ///
 /// A rejected key takes its value from `last_valid` — the effective tree of
-/// the previous successful load — and on the first load from the defaults
-/// (S5). It is never reset to a section-wide default, and the keys around it
+/// the previous successful load — and on the first load from the defaults.
+/// It is never reset to a section-wide default, and the keys around it
 /// still apply.
 pub(crate) fn settle<T: Document>(
     defaults: &Defaults,
@@ -153,7 +153,7 @@ pub(crate) fn settle<T: Document>(
         rejected.push(key);
     }
 
-    // The emergency line of S2.
+    // The emergency line: the file could not be repaired at all.
     problems.push(Problem { file: T::FILE_NAME, place: None, kind: ProblemKind::Unrepairable });
     let typed =
         T::deserialize(defaults_tree).expect("the embedded defaults fit the type; a test loads them on every platform");
@@ -182,7 +182,7 @@ fn known_prefix(defaults: &Value, path: &serde_path_to_error::Path) -> String {
 ///
 /// Top-level names are left alone unless they look like a typo: a section this
 /// build does not know may belong to a plugin that is not installed or to a
-/// newer molf, and S5 promises to keep it without complaint.
+/// newer molf, and such a section is kept without complaint.
 fn unknown_keys(
     file: &'static str,
     known: &Value,

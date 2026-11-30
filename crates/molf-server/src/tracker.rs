@@ -18,9 +18,9 @@ pub struct ScreenTracker {
     overscan: u16,
     /// The rows around the viewport the peer holds, by absolute row.
     known_around: HashMap<u64, Line>,
-    /// The marks on those rows the peer was told (D330).
+    /// The marks on those rows the peer was told.
     known_marks: Vec<Mark>,
-    /// And the pictures (D363).
+    /// And the pictures.
     known_images: Vec<Placement>,
     /// The peer is told its pictures with the next delta whether or not
     /// they differ from what it was told (`owe_images`).
@@ -270,7 +270,7 @@ mod tests {
         tracker.delta(SessionId(1), 1, &Arc::new(screen(lines)))
     }
 
-    /// D330: a mark goes to a client once, with the rows it holds; a mark
+    /// A mark goes to a client once, with the rows it holds; a mark
     /// off those rows stays home, and one that goes is told by a set
     /// without it.
     #[test]
@@ -295,7 +295,7 @@ mod tests {
         assert!(replica.screen.marks.is_empty());
     }
 
-    /// D363: the pictures go to a client as the marks do — the whole set,
+    /// The pictures go to a client as the marks do — the whole set,
     /// once, and only those any of whose rows it holds. Output that
     /// scrolls a picture up changes no absolute row and is not news; a
     /// picture that leaves the rows held is told by a set without it.
@@ -467,7 +467,7 @@ mod tests {
         assert!(Arc::ptr_eq(&sent.rows[0].1, &picture.rows[0]), "nothing to strip, nothing copied");
     }
 
-    /// Timing, not a check (A6, item 9 of the review): run with
+    /// Timing, not a check: run with
     /// `cargo test -p molf-server --lib --release -- --ignored --nocapture bench`.
     #[test]
     #[ignore]

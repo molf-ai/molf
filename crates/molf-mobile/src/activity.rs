@@ -1,4 +1,4 @@
-//! What the phone tells a person beside a terminal (D342): the core's one
+//! What the phone tells a person beside a terminal: the core's one
 //! list of entries (`molf_core::activity`), fed here from each host's link,
 //! the files the phone sends, the calls a daemon refused and the end of a
 //! dictation — and handed to Kotlin as records it words from its own
@@ -30,8 +30,7 @@ use crate::{
 pub(crate) type Entry = activity::Entry<Key>;
 
 /// How long a batch goes before it is an entry: a screenshot over a good
-/// link is there sooner, and an icon that flashes by is only noise
-/// (files-look.md, scene 3).
+/// link is there sooner, and an icon that flashes by is only noise.
 pub(crate) const SHOWN_AFTER: Duration = Duration::from_millis(500);
 
 /// What the person has to do about an entry: the colour and the icon.
@@ -58,7 +57,7 @@ pub enum ActivityWhat {
     NotSent { name: String, unreadable: bool },
     /// How a dictation ended, when there is something to say.
     Voice { trouble: VoiceTrouble },
-    /// A call the daemon refused, by what was asked (D91).
+    /// A call the daemon refused, by what was asked.
     Refused { call: RefusedCall },
 }
 
@@ -86,7 +85,7 @@ pub enum RefusedCall {
     /// The session is gone: whatever was asked of it.
     NoSuchSession,
     /// The rows moved before the selection was read: nothing was copied
-    /// rather than other text (T5).
+    /// rather than other text.
     SelectionMoved,
     Copy,
     Rename,
@@ -335,7 +334,7 @@ pub(crate) fn refused(error: &molf_proto::CallError, asked: Refused) -> Refused 
 }
 
 /// A refusal is a try that did not work, whichever: a selection that moved
-/// copied nothing, and the person thinks otherwise until told (D345).
+/// copied nothing, and the person thinks otherwise until told.
 pub(crate) fn refusal(what: Refused) -> Entry {
     Entry::brief(Scope::App, Kind::Failure, What::Refused(what))
 }

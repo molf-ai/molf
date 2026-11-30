@@ -1,5 +1,5 @@
-//! The one place that changes the sessions and tells every client it changed
-//! (DM6, S3): where the daemon's parts meet the ptys, the clock and the locks.
+//! The one place that changes the sessions and tells every client it changed:
+//! where the daemon's parts meet the ptys, the clock and the locks.
 //!
 //! The pieces that can stand alone do, and are mostly pure: the list and its
 //! clients in `registry`, the seat in `seat`, where a session is in `cwd`,
@@ -29,7 +29,7 @@
 //! and most also take an entry's `meta`, and one type is what keeps one lock
 //! order in one place. Lock order is `registry` then an entry's `meta`, never
 //! the other way round; and `registry` then `config`, which is written under
-//! it so that a subscriber's snapshot and every change after it agree (D259).
+//! it so that a subscriber's snapshot and every change after it agree.
 
 mod agents;
 mod clients;
@@ -74,7 +74,7 @@ const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
 pub struct Hub {
     pub dirs: Dirs,
-    /// Names this start of the daemon (PR2).
+    /// Names this start of the daemon.
     pub run: String,
     pub started: Instant,
     /// The waits a test shortens (`timing`).
@@ -89,7 +89,7 @@ pub struct Hub {
     compress: Signal,
 
     // sessions
-    /// How sessions are started: what a window's hello tells it (D208).
+    /// How sessions are started: what a window's hello tells it.
     launcher: Launcher,
 
     // events
@@ -97,32 +97,32 @@ pub struct Hub {
     proc_poll_armed: AtomicBool,
 
     // presence
-    /// Which client is the one to notify (D300).
+    /// Which client is the one to notify.
     presence: Mutex<crate::presence::Presence>,
 
     // settings
-    /// What every hello says of this machine (spec/remote.md RM7).
+    /// What every hello says of this machine.
     machine: molf_proto::Machine,
     /// `daemon.json` as last read: what the daemon reads it as is the
-    /// settings crate's type itself (D227).
+    /// settings crate's type itself.
     config: RwLock<DaemonSettings>,
     /// `daemon.json`, which the settings window reads and edits through
-    /// the daemon (C13).
+    /// the daemon.
     settings: Arc<SettingsFile>,
     tray: Arc<Tray>,
 
     // net
-    /// The phone's network (MB5): listeners, devices, pairing.
+    /// The phone's network: listeners, devices, pairing.
     net: Arc<Net>,
 
     // files
-    /// Where files sent into sessions land (D315).
+    /// Where files sent into sessions land.
     files: crate::files::Folder,
     /// The threads pictures are made into PNG on, for every session.
     encoders: crate::pictures::Encoders,
 
     // input
-    /// The last input taken from each typist (D361, `clients.rs`).
+    /// The last input taken from each typist (`clients.rs`).
     typists: Mutex<HashMap<u64, Arc<clients::Taken>>>,
 
     // restore
@@ -179,7 +179,7 @@ impl Hub {
         })
     }
 
-    /// The few threads the daemon encodes pictures on (D363).
+    /// The few threads the daemon encodes pictures on.
     pub fn encoders(&self) -> &crate::pictures::Encoders {
         &self.encoders
     }
@@ -192,13 +192,13 @@ impl Hub {
         &self.keeping
     }
 
-    /// Every condition the daemon says now (D330).
+    /// Every condition the daemon says now.
     pub fn conditions(&self) -> Vec<molf_proto::Condition> {
         self.registry.lock().unwrap().conditions()
     }
 
     /// What output history's state means now, to every subscriber when it
-    /// changed (D330).
+    /// changed.
     pub fn publish_history(&self) {
         let conditions = self.keeping.conditions();
         let mut registry = self.registry.lock().unwrap();
@@ -242,7 +242,7 @@ impl Hub {
     }
 
     /// The session printed: its history may have grown, worth compressing
-    /// once it holds still (DM11). Cheap on the output path: one atomic, and
+    /// once it holds still. Cheap on the output path: one atomic, and
     /// the compressor is woken only if it did not already know.
     pub fn touch_history(&self, entry: &Entry) {
         if entry.touch_history() {
@@ -264,8 +264,8 @@ impl Hub {
     // ------------------------------------------------------------ the end
 
     /// Leaves when there is nothing to keep alive: no living pty and no
-    /// client (DM3). Naturally exited sessions are already gone (DM10).
-    /// Not while the network is on (MB11): a phone may come at any time,
+    /// client. Naturally exited sessions are already gone.
+    /// Not while the network is on: a phone may come at any time,
     /// and there is no window to bring the daemon back for it.
     pub fn consider_idle_exit(self: &Arc<Self>) {
         let hub = Arc::downgrade(self);
@@ -289,16 +289,16 @@ impl Hub {
         });
     }
 
-    /// The stop (DM4), as the master hands it on (`S`, D319): every holder
+    /// The stop, as the master hands it on (`S`): every holder
     /// is told to hang its program up, and the process ends once the
     /// programs are gone, or after a short wait.
     ///
     /// From the moment a holder has `HANGUP` the stop is its own — it ends
-    /// the program whether or not this daemon waits (DM16). So `stopping`
+    /// the program whether or not this daemon waits. So `stopping`
     /// covers only the writing of the hang-ups: a daemon that dies before
     /// they are all out leaves it, and the next one hangs up whatever it
-    /// finds (DM18); once they are written it goes, before any wait. The
-    /// next daemon then starts with none (DM13). Whether it did: a daemon
+    /// finds; once they are written it goes, before any wait. The
+    /// next daemon then starts with none. Whether it did: a daemon
     /// already on its way out goes its own way.
     pub fn shutdown(self: &Arc<Self>) -> bool {
         let entries = {
@@ -308,12 +308,12 @@ impl Hub {
             }
             registry.shutting_down = true;
             // To everyone, subscribed or not: a client that sees this must
-            // not start a new daemon (PR7).
+            // not start a new daemon.
             registry.tell_everyone(Update::ShuttingDown);
             registry.all().cloned().collect::<Vec<Arc<Entry>>>()
         };
         // Before any program is hung up: their ends are the stop's, not
-        // the person's, and their records stay (DM12c).
+        // the person's, and their records stay.
         self.keeping.stopping();
         if let Err(error) = std::fs::write(self.dirs.stopping(), b"") {
             tracing::warn!("stopping not written: {error}");
@@ -332,7 +332,7 @@ impl Hub {
         std::thread::spawn(move || {
             // A process that ignores SIGHUP must not keep the daemon — and the
             // lock, and the socket — for ever. Past the wait the daemon leaves;
-            // it does not claim such a process ended (DM4, X3 in the archive).
+            // it does not claim such a process ended.
             let deadline = Instant::now() + SHUTDOWN_WAIT;
             while Instant::now() < deadline && entries.iter().any(|e| e.live().is_some_and(|s| s.is_alive())) {
                 std::thread::sleep(Duration::from_millis(20));
@@ -349,7 +349,7 @@ impl Hub {
 
     /// Gives every connection the chance to write what is queued for it —
     /// above all `ShuttingDown`, without which a window takes the end for a
-    /// crash and starts a new daemon (PR7). Bounded: a client that stopped
+    /// crash and starts a new daemon. Bounded: a client that stopped
     /// reading must not keep the daemon.
     pub fn drain_outboxes(&self) {
         let deadline = Instant::now() + DRAIN_WAIT;

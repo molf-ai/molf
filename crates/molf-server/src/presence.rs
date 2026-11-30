@@ -1,4 +1,4 @@
-//! Which client is the one to notify (D300): the one where the person was
+//! Which client is the one to notify: the one where the person was
 //! last active, or every client once they have been away everywhere for a
 //! while — as Google Chat does. Pure: the hub hands in the clock and sends
 //! what this decides.

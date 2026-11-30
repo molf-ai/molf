@@ -1,8 +1,8 @@
-// Defaults that are the same on every operating system (C7).
+// Defaults that are the same on every operating system.
 //
 // Short on purpose: the policy is molf-first — whatever is declared here
 // belongs to the application, terminal or not — so the length of these files is
-// the whole safety mechanism (C8). Every key below is inside a context that has
+// the whole safety mechanism. Every key below is inside a context that has
 // the focus to itself; nothing here can take a key from a program in a pty
 // except the lines that exist to give keys back to it.
 {
@@ -82,7 +82,7 @@
     },
     {
       // The session switcher: Enter shows the session where it is, this
-      // brings it into this window (S6).
+      // brings it into this window.
       "context": "SessionSwitcher",
       "bindings": {
         "secondary-enter": "switcher::ShowHere"

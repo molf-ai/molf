@@ -1,7 +1,7 @@
 //! `molf` where there is no display — over ssh, on a TTY, in a tmux pane
-//! that still has the environment it was started in (D317, D323).
+//! that still has the environment it was started in.
 //!
-//! A window here would be one nobody sees, and it would take the seat (A4).
+//! A window here would be one nobody sees, and it would take the seat.
 //! So this process never becomes a window: it hands its request to the
 //! window that holds the seat, as every second `molf` does, and says where
 //! it went; with no such window, it says so and starts nothing — not a
@@ -58,7 +58,7 @@ pub fn run(dirs: &Dirs, cwd: Option<PathBuf>, stop_all: bool) -> i32 {
 }
 
 /// The running daemon as a watcher: one that asks for no seat, keeps
-/// nothing alive (DM3) and says no desktop — it has none. Never started.
+/// nothing alive and says no desktop — it has none. Never started.
 fn reach(dirs: &Dirs) -> Option<std::sync::Arc<Client>> {
     let wait = Wait { give_up: Some(REACHED), ..Default::default() };
     let stream = daemon::ensure(dirs, molf_proto::WIRE, None, None, false, &wait)

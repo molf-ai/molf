@@ -112,8 +112,8 @@ fn smoke() {
 }
 
 /// Two `molf` started at the same moment with no daemon running: the lock
-/// lets one daemon serve (DM2), and the seat lets one process keep the
-/// windows (A4); the other hands its window over and leaves with 0.
+/// lets one daemon serve, and the seat lets one process keep the
+/// windows; the other hands its window over and leaves with 0.
 #[test]
 fn two_at_once() {
     let app = App::bare(Options::default());
@@ -127,7 +127,7 @@ fn two_at_once() {
     });
     assert!(left.success(), "the second window process leaves with {left:?}");
     // The master that lost the lock tries it for a moment before it leaves
-    // (`master::LOCK_WAIT`, DM2), and the window it came from is gone by
+    // (`master::LOCK_WAIT`), and the window it came from is gone by
     // then.
     wait_until("one daemon", STARTUP, || (app.daemons().len() == 1).then_some(()));
     live::holds("one window process", Duration::from_secs(1), || app.windows_processes() == vec![stayed]);
@@ -138,7 +138,7 @@ fn two_at_once() {
 
 /// A window started by the Dock, Finder, a desktop launcher or the tray —
 /// in `/`, with no terminal behind it — opens its first terminal at home,
-/// not in the launcher's folder (S5, D357). It was `/` on macOS, where
+/// not in the launcher's folder. It was `/` on macOS, where
 /// LaunchServices starts every app there.
 #[test]
 fn a_launcher_opens_at_home() {

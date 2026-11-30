@@ -1,4 +1,4 @@
-//! Files into a session from the phone (D315, D343): a screenshot shared
+//! Files into a session from the phone: a screenshot shared
 //! to molf, a file picked in ⋮ → Send a file, a picture pasted or offered
 //! by the keyboard. The files go to the session's computer one after
 //! another, and the paths go into the terminal once the whole batch is

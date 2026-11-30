@@ -22,9 +22,8 @@ use crate::{
 
 /// The smallest pty a showing may give a session. A window folded to a
 /// strip, or one caught mid-resize, asks for one row, and an agent's TUI
-/// then redraws a single line for ever (Claude Code under tmux at 145×1,
-/// research/remote-ssh §4). Below this the showing draws a corner of a
-/// larger screen instead (T3).
+/// then redraws a single line for ever (Claude Code under tmux at 145×1).
+/// Below this the showing draws a corner of a larger screen instead.
 const LEAST_COLS: u16 = 20;
 const LEAST_ROWS: u16 = 4;
 
@@ -46,14 +45,14 @@ pub(super) struct Showing {
     cols: u16,
     rows: u16,
     /// `None` from a client that has not measured its cell yet — a view
-    /// before its first layout (D364) — and for a zero, which is no cell.
+    /// before its first layout — and for a zero, which is no cell.
     cell: Option<molf_session::CellPixels>,
 }
 
 impl Showing {
     /// The size the session takes when this showing takes it, the session
     /// having `has` now: the showing's grid, and its cell if it named one.
-    /// A showing that named none leaves the session the cell it has (D363)
+    /// A showing that named none leaves the session the cell it has
     /// — whoever draws pictures drew them in that cell, and a client that
     /// has not measured its own must not make them another size.
     /// The nominal cell is left only to a session nobody ever named one to.
@@ -83,7 +82,7 @@ impl Connection {
     pub(super) fn detach(&mut self, session: SessionId) -> CallResult {
         if let Some(attachment) = self.attachments.remove(&session) {
             attachment.entry.remove_watcher(self.client);
-            // A phone that goes to the background detaches (MB7); the live
+            // A phone that goes to the background detaches; the live
             // layer reads it here.
             if self.peer.is_some() {
                 tracing::info!(session = session.0, "phone detached");
@@ -176,7 +175,7 @@ impl Connection {
         };
         // The revision is checked and the rows are read under one lock of the
         // engine: if rows have shifted since the person selected, copying
-        // would copy other text, and an eviction cannot slip in between (T6).
+        // would copy other text, and an eviction cannot slip in between.
         match live.read_text_at(history_revision, start, end) {
             Ok(text) => {
                 self.hub.read_history(&entry);
@@ -200,8 +199,8 @@ impl Connection {
         // How many of them go is settled when a screen is sent, by the
         // screen as it is then (`tracker::fitting_overscan`).
         let overscan = overscan.min(MOST_ROWS);
-        // One interactive showing per session, and it belongs to the GUI
-        // (DM8). Anyone else looking while a GUI is there looks and does not
+        // One interactive showing per session, and it belongs to the GUI.
+        // Anyone else looking while a GUI is there looks and does not
         // touch: no resize, no scroll, no typing.
         let observer = observer || self.hub.is_observer(self.client);
         let was = entry.size();
@@ -209,7 +208,7 @@ impl Connection {
             self.hub.resize(&entry, showing.over(was));
         }
         // A session nobody has answered for yet — one a new daemon restored
-        // (DM13) — answers in the theme of whoever looks at it first.
+        // — answers in the theme of whoever looks at it first.
         if let Some(theme) = self.theme
             && entry.theme_owner() == 0
         {

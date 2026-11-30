@@ -3,7 +3,7 @@ use std::{path::Path, time::Duration};
 use super::pair_fresh;
 use crate::mobile::{daemon::Daemon, emulator::Emulator};
 
-/// MB-6: the recording from a file in place of the microphone, the
+/// The recording from a file in place of the microphone, the
 /// daemon's real speech service, and the sentence in the terminal. Without
 /// `GEMINI_API_KEY` in the environment the scenario says so and passes, as
 /// the desktop's live voice test does: a request spends the owner's quota.
@@ -13,7 +13,7 @@ pub(crate) fn voice(emulator: &Emulator, out: &Path, workspace: &Path) -> Result
         return Ok(());
     };
     let daemon = Daemon::start_with(workspace, out, vec![("GEMINI_API_KEY".to_string(), key)])?;
-    // On after the start (V8): the phone hears of it live, below.
+    // On after the start: the phone hears of it live, below.
     daemon.set_voice(true)?;
     let desk = pair_fresh(emulator, &daemon)?;
     // The fixture where the debug recorder looks, through the app's own user.

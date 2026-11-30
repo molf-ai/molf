@@ -1,4 +1,4 @@
-//! One row of the list (S1): a session's name and folder, its agent's dot,
+//! One row of the list: a session's name and folder, its agent's dot,
 //! where it is open, and what a click, a drag and a right click do to it.
 
 use gpui_kit::component::{
@@ -89,7 +89,7 @@ impl SessionList {
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
         // Away: the rows stay where they were, faded, and say so; the
-        // host's Activity entry says why, with what to do (D211, D342).
+        // host's Activity entry says why, with what to do.
         let away = !shell.connected_to(id.host);
         let cwd = info.cwd.display_from(shell.home_of(id.host));
         // The folder is on the row itself; the tooltip adds the terminal's
@@ -114,8 +114,8 @@ impl SessionList {
             .text_sm()
             .hover(move |s| s.bg(hover))
             .when(active, |s| s.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
-            // Open elsewhere or nowhere: dimmed, not gone (S1, W3, P15 in
-            // the archive). Every window has the same list; its own
+            // Open elsewhere or nowhere: dimmed, not gone.
+            // Every window has the same list; its own
             // sessions stand out in it.
             .when(foreign && !away, |s| s.opacity(0.6))
             .when(away, |s| s.opacity(0.45))
@@ -141,7 +141,7 @@ impl SessionList {
                 }
             }))
             // One gesture, two destinations: another row moves it within the
-            // list; the layout takes it like a tab (S2).
+            // list; the layout takes it like a tab.
             .on_drag(Dragged::Session(id), {
                 let ghost = label.clone();
                 move |drag, _, _, cx| {
@@ -177,7 +177,7 @@ impl SessionList {
     }
 
     /// Two lines: the name — or the field renaming it — and under it the
-    /// folder (S1), after the host's name when it is another one (D211).
+    /// folder, after the host's name when it is another one.
     fn row_text(
         &self,
         id: Key,
@@ -222,7 +222,7 @@ impl SessionList {
             (None, true) => Some(t!("session-not-open").into()),
             _ => None,
         };
-        // Pulled from the window that wants it (P16 in the archive): the
+        // Pulled from the window that wants it: the
         // session in another window comes here, into the active group.
         let here = self.window;
         let bring = away.other.map(|_| {

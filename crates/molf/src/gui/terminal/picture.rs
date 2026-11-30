@@ -1,4 +1,4 @@
-//! Pictures on the grid (T16, D363), as this window draws them: what a
+//! Pictures on the grid, as this window draws them: what a
 //! frame is handed for each placement, and the edge a texture carries.
 //!
 //! Where a placement lands in a client's own cells and which pass of a

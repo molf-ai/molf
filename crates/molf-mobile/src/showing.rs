@@ -1,6 +1,6 @@
-//! A session the phone shows (MB-3): the copy of its screen, the picture
-//! under the finger ahead of the daemon's viewport (T7), and the selection
-//! (T5). The phone's alone — the window draws its own — and pure: the host's
+//! A session the phone shows: the copy of its screen, the picture
+//! under the finger ahead of the daemon's viewport, and the selection.
+//! The phone's alone — the window draws its own — and pure: the host's
 //! thread feeds it the daemon's screens, the interface its gestures.
 
 use molf_client::{
@@ -19,14 +19,14 @@ use crate::{
 /// phone asked for.
 pub struct Showing {
     pub replica: ScreenReplica,
-    /// The picture under the finger, ahead of the daemon's viewport (T7).
+    /// The picture under the finger, ahead of the daemon's viewport.
     pub(crate) scroller: Scroller,
     /// Fractions of a row a swipe moved while the program had the mouse,
     /// until they make a whole wheel press.
     pub(crate) wheel_debt: f32,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
-    /// What a cell of the view measures (D364): told to the daemon with
+    /// What a cell of the view measures: told to the daemon with
     /// the size, and what the screen's pictures are placed by. `None`
     /// until the view has said — and until then no picture is asked for:
     /// there is nowhere to draw it.
@@ -38,10 +38,10 @@ pub struct Showing {
     /// An `Attach` is out; a delta that arrives meanwhile is for the copy
     /// the answer replaces, and is dropped.
     pub(crate) attaching: bool,
-    /// `Detach` was sent for the background (MB7); the copy is kept for
+    /// `Detach` was sent for the background; the copy is kept for
     /// the return, which attaches again.
     pub(crate) detached: bool,
-    /// What the person selected (T5), by absolute row: it stays on its
+    /// What the person selected, by absolute row: it stays on its
     /// text while the picture scrolls, and goes when that text changes.
     pub selection: Option<Selection>,
 }
@@ -97,7 +97,7 @@ impl Showing {
         self.picture_sets += u64::from(delta.images.is_some());
     }
 
-    /// The pictures on the rows held (D363), each once: the sooner wanted
+    /// The pictures on the rows held, each once: the sooner wanted
     /// those a row of which is in the picture now, and how closely each is
     /// drawn. None while the showing is let go for the background, and
     /// none before the view has said its cell.
@@ -155,7 +155,7 @@ impl Showing {
         });
     }
 
-    /// The address of the link under `at`, if the phone may open it (T8):
+    /// The address of the link under `at`, if the phone may open it:
     /// an OSC 8 address or a URL in the text, by the window's rules. A
     /// `file://` address never is: it names a file on the daemon's disk,
     /// and the phone is never that machine.
@@ -184,7 +184,7 @@ impl Showing {
     }
 
     /// After the copy changed: a selection whose rows were renumbered or
-    /// rewritten goes rather than copy other text than it shows (T6).
+    /// rewritten goes rather than copy other text than it shows.
     pub(crate) fn keep_selection(&mut self, revision: u64, touched: impl FnOnce(u64, u64) -> bool) {
         let Some(selection) = &self.selection else { return };
         let (first, last) = selection.rows();
@@ -199,11 +199,11 @@ impl Showing {
     }
 
     /// A swipe of `rows`, any fraction of one. While the program has the
-    /// mouse (D107) the history it is looking at is its own — the
+    /// mouse the history it is looking at is its own — the
     /// alternate screen has none to scroll — so the swipe reaches it as
     /// wheel presses, one a row, as the window's trackpad does. Otherwise
     /// the picture moves ahead of the daemon's viewport over the rows the
-    /// phone holds around it (T7).
+    /// phone holds around it.
     pub(crate) fn swipe(&mut self, rows: f32) -> Swipe {
         if self.replica.screen.mouse {
             self.wheel_debt += rows;

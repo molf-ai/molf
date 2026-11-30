@@ -40,22 +40,22 @@ pub fn kill(pid: u32) -> io::Result<()> {
 }
 
 /// Asks `pid`, a daemon's master, to stop: `SIGTERM` on Unix, its leave
-/// event on Windows (`Asks`). The one way any client stops a daemon
-/// (D319). Its children — the worker, the tray — are told through their
-/// standard input instead (D312, D320), never by their pid.
+/// event on Windows (`Asks`). The one way any client stops a daemon.
+/// Its children — the worker, the tray — are told through their
+/// standard input instead, never by their pid.
 pub fn leave(pid: u32) -> io::Result<()> {
     imp::leave(pid)
 }
 
 /// Asks `pid`, a daemon's master, to leave and keep its sessions for the
-/// next one (DM19): `SIGUSR1` on Unix, its restart event on Windows. A
+/// next one: `SIGUSR1` on Unix, its restart event on Windows. A
 /// signal and not a call: it means the same to every build, whichever
 /// protocol it speaks.
 pub fn restart(pid: u32) -> io::Result<()> {
     imp::restart(pid)
 }
 
-/// What a supervising process — the daemon's master (D312) — was asked
+/// What a supervising process — the daemon's master — was asked
 /// since it last looked.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Asked {
@@ -92,7 +92,7 @@ impl Asks {
 /// the signal, as it would have without this: whoever reads its status
 /// sees the same end. For the daemon's worker, which a logout or a shutdown
 /// ends this way together with everything else in its cgroup — the moment
-/// to put the sessions' last output on disk (spec/daemon.md DM12c).
+/// to put the sessions' last output on disk.
 /// Once per process. Nothing on Windows.
 pub fn before_dying_of_sigterm(last: impl FnOnce() + Send + 'static) -> io::Result<()> {
     imp::before_dying_of_sigterm(last)
@@ -112,7 +112,7 @@ pub fn raise_file_limit() {
 /// alone, never read: what comes in stays for its reader. On Windows only a
 /// pipe can say so, peeked five times a second. The proxy's — it reads its input
 /// itself, for the daemon, and a second reader would take its bytes — and
-/// the tray's, which the daemon tells to leave by closing it (D320).
+/// the tray's, which the daemon tells to leave by closing it.
 pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
     imp::on_input_closed(closed)
 }
@@ -231,7 +231,7 @@ mod tests {
         assert!(!alive(u32::MAX), "a negative group is no process");
     }
 
-    /// The master's one wait (D312): what it is asked comes out of it, and
+    /// The master's one wait: what it is asked comes out of it, and
     /// a second set of asks in one process is refused. Signals of other
     /// tests' children wake it too, and say nothing.
     #[test]

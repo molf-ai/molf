@@ -1,4 +1,4 @@
-//! Layer 3 on macOS (TS9): the built application on the real desktop of the
+//! Layer 3 on macOS: the built application on the real desktop of the
 //! console user, driven over the daemon's protocol and observed through it,
 //! its files and the WindowServer's list of windows.
 //!
@@ -11,7 +11,7 @@
 //! WindowServer listing it on screen for the window's pid; the tray by the
 //! menu bar's layer gaining a window while the helper lives (macOS 26 draws
 //! third-party items in Control Center's name, so the item's own process
-//! is not what to look for — `research/macos-tray`).
+//! is not what to look for).
 //!
 //! Every test has its own root under `/tmp/molf-live-<pid>-<n>` with the
 //! three directories, and its processes are found by that root in their
@@ -79,7 +79,7 @@ pub struct App {
     spawned: Cell<u32>,
     observer: RefCell<Observer>,
     /// A client of its own for typing: an observer attach must not be the
-    /// one that types, or the daemon would take its size (DM8).
+    /// one that types, or the daemon would take its size.
     typist: RefCell<Option<Arc<Client>>>,
 }
 
@@ -143,7 +143,7 @@ impl App {
 
     /// The environment every `molf` of this test runs with. What the test
     /// adds goes where a person's own goes, into the login shell's
-    /// environment, which is the one the daemon gives its sessions (D208) —
+    /// environment, which is the one the daemon gives its sessions —
     /// as on Linux (`app.rs`). Given to the window alone it would never
     /// reach a session, and a Mac with the real Claude Code on its `PATH`
     /// would run that one instead of the stand-in.
@@ -236,7 +236,7 @@ impl App {
     }
 
     /// Another `molf` with this test's directories and environment, run to
-    /// its end: the second start of A1, or `--status` and `--stop`.
+    /// its end: the second start of `molf`, or `--status` and `--stop`.
     pub fn run_molf(&self, args: &[&str]) -> Finished {
         let mut command = Command::new(&self.binary);
         command.args(self.dirs.as_args()).args(args);
@@ -269,7 +269,7 @@ impl App {
         procs::with_cmdline(|line| line.contains("molf-server daemon") && procs::mentions(line, &self.root))
     }
 
-    /// The workers under those daemons (D308).
+    /// The workers under those daemons.
     pub fn workers(&self) -> Vec<u32> {
         procs::with_cmdline(|line| line.contains("molf-server worker") && procs::mentions(line, &self.root))
     }
@@ -279,7 +279,7 @@ impl App {
         procs::with_cmdline(|line| line.contains("molf-hold ") && procs::mentions(line, &self.root))
     }
 
-    /// The tray's processes (TR2), found the same way.
+    /// The tray's processes, found the same way.
     pub fn trays(&self) -> Vec<u32> {
         procs::with_cmdline(|line| line.contains("--tray") && procs::mentions(line, &self.root))
     }
@@ -333,7 +333,7 @@ impl App {
     }
 
     /// Types `line` and Enter into `session`, over the protocol — what the
-    /// window sends when a key is pressed in it (T4), from a client of the
+    /// window sends when a key is pressed in it, from a client of the
     /// test's own.
     pub fn type_line(&self, session: SessionId, line: &str) {
         let info = wait_until("the session to type into", SOON, || self.observer().session(session));
@@ -428,7 +428,7 @@ impl Drop for App {
         }
         procs::sweep(&self.root);
         // A failed test keeps its root: the stderr files and the daemon's
-        // log are the evidence (TS4).
+        // log are the evidence.
         if !std::thread::panicking() {
             let _ = std::fs::remove_dir_all(&self.root);
         }

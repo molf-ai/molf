@@ -1,4 +1,4 @@
-//! The window's commands (W11): each one a model call through
+//! The window's commands: each one a model call through
 //! [`shell::later`], on the window it was given in.
 
 use gpui_kit::{Context, Window, prelude::*};
@@ -115,7 +115,7 @@ impl WindowView {
             })
         }))
         // Out into a window of its own, or — from a window whose only
-        // terminal it is — back to where it came from (W11, W8).
+        // terminal it is — back to where it came from.
         .on_action(cx.listener(|this, _: &ws_actions::DetachTab, window, cx| {
             // A window of its own beside this one; X11 honours the spot.
             let b = window.bounds();
@@ -184,7 +184,7 @@ impl WindowView {
             })
         }))
         .on_action(cx.listener(|this, _: &ws_actions::FocusSidebar, _, cx| {
-            // Into the list, showing it if it is hidden (W10, S2): its group
+            // Into the list, showing it if it is hidden: its group
             // becomes the active one, and the keyboard follows the model there.
             this.act(cx, |shell, id, cx| {
                 let edge = shell.list_edge();
@@ -223,7 +223,7 @@ impl WindowView {
             let open = !this.activity_open;
             this.set_activity_open(open, cx);
         }))
-        // On the host of the tab in front (spec/remote.md RM13).
+        // On the host of the tab in front.
         .on_action(cx.listener(|this, _: &settings_actions::Open, _, cx| {
             let host = shell::shell(cx).read(cx).host_for(this.id);
             crate::gui::settings::open_on(None, Some(host), cx)
@@ -238,7 +238,7 @@ impl WindowView {
             // The daemon of the tab in front: its machine's file.
             this.act(cx, |shell, id, cx| shell.open_config_file(FileToOpen::Daemon(shell.host_for(id)), id, cx))
         }))
-        // The phones live on the settings window's Devices page (C13):
+        // The phones live on the settings window's Devices page:
         // the list there, and the pairing dialog over it.
         .on_action(cx.listener(|_, _: &daemon_actions::PairPhone, _, cx| crate::gui::pairing::pair_phone(cx)))
         .on_action(cx.listener(|_, _: &daemon_actions::PairedDevices, _, cx| {

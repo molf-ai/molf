@@ -1,4 +1,4 @@
-//! One name per interactive element (TS7).
+//! One name per interactive element.
 //!
 //! The label is the element's identity everywhere it can be looked for: the id
 //! inside GPUI, the debug selector that tests without a window use, and the

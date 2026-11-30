@@ -1,6 +1,6 @@
 //! The one home of everything molf says beside the terminals: a button in
-//! the window's top bar, right before the settings, and the list it opens
-//! (D342). Nothing to say — no button. One entry — the button says it in
+//! the window's top bar, right before the settings, and the list it opens.
+//! Nothing to say — no button. One entry — the button says it in
 //! its words; more — it counts them by kind, as VS Code's status bar counts
 //! problems. The list goes most urgent first, each row with where it is and
 //! its buttons.
@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// The entries a window's button shows: all of them but a dictation whose
-/// terminal this window has on screen — its pill says it there (V5).
+/// terminal this window has on screen — its pill says it there.
 pub fn shown(shell: &Shell, window: WindowId) -> Vec<&Entry> {
     shell
         .activity()
@@ -186,7 +186,7 @@ fn place(shell: &Shell, entry: &Entry) -> Option<String> {
 
 /// The entry of this machine's link, large, in place of a window's
 /// terminals when it has none to show: a daemon that did not come up, one
-/// of another build (D342).
+/// of another build.
 pub fn large(shell: &Shell, cx: &App) -> Option<AnyElement> {
     let entry = shell.activity().get(&Source::Link(crate::gui::table::LOCAL))?;
     let words = words::of(shell, entry);

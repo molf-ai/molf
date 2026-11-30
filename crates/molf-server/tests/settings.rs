@@ -1,4 +1,4 @@
-//! `daemon.json` through the daemon (C13): the settings window reads the
+//! `daemon.json` through the daemon: the settings window reads the
 //! values from it and hands it edits; the daemon writes the file, keeps the
 //! person's comments, and tells every settings window what changed — its own
 //! edit and an editor's save alike.
@@ -82,7 +82,7 @@ fn the_network_is_told() {
     assert_eq!(status.connected, 0);
 }
 
-/// D218: a host's name is its daemon.json's, in every hello and in the
+/// A host's name is its daemon.json's, in every hello and in the
 /// state, and told to every subscriber when it changes; without it, the
 /// hostname.
 #[test]
@@ -108,7 +108,7 @@ fn the_name_is_in_the_hello_and_told_when_it_changes() {
     assert_eq!(hello(&daemon).machine.name, "studio");
 }
 
-/// D330: what `daemon.json` cannot apply reaches every window as a
+/// What `daemon.json` cannot apply reaches every window as a
 /// condition about its key, with Open file, and goes once the file is
 /// fixed.
 #[test]

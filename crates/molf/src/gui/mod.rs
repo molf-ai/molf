@@ -1,4 +1,4 @@
-//! The window role (A3): windows, layout, terminal copies, focus, themes — and
+//! The window role: windows, layout, terminal copies, focus, themes — and
 //! no pty, no engine.
 
 mod activity;
@@ -63,10 +63,10 @@ fn toast_icon(identifier: &str) {
 
 pub fn run(dirs: Dirs, cwd: Option<PathBuf>, stop_all: bool, json: bool) -> i32 {
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
-        // Who posts the notifications (S11): on Windows an unpackaged program
+        // Who posts the notifications: on Windows an unpackaged program
         // without a Start menu shortcut shows no toast at all without an
-        // AppUserModelID, which GPUI registers from this (spec/windows.md).
-        // The phone's identifier, one name for the product everywhere (A10b).
+        // AppUserModelID, which GPUI registers from this.
+        // The phone's identifier, one name for the product everywhere.
         // Elsewhere the desktop knows the program by its bundle or its
         // `.desktop` file, and Linux's notes do not go through GPUI.
         #[cfg(windows)]
@@ -75,10 +75,10 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, stop_all: bool, json: bool) -> i32 
             toast_icon("molf.app");
         }
         // Before any window: a font that is always there costs nothing to
-        // resolve, and a font that is missing costs a great deal (D2).
+        // resolve, and a font that is missing costs a great deal.
         fonts::register(cx);
         // The widget library first: it installs its own bindings and globals,
-        // and ours go on top (C8).
+        // and ours go on top.
         gpui_kit::init(cx);
         themes::init(cx);
 
@@ -87,8 +87,8 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, stop_all: bool, json: bool) -> i32 
         i18n::select(&settings.settings().appearance.language);
         themes::apply(&settings.settings().appearance, cx.window_appearance(), cx);
         // Written only when they differ; they are what makes the files
-        // checkable in an editor (C2). Off this thread: nothing on screen
-        // waits for them (A5).
+        // checkable in an editor. Off this thread: nothing on screen
+        // waits for them.
         let schemas = dirs.schemas_dir();
         cx.background_executor()
             .spawn(async move {
@@ -97,7 +97,7 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, stop_all: bool, json: bool) -> i32 
             })
             .detach();
 
-        // Installed by the shell, which also watches it (C4).
+        // Installed by the shell, which also watches it.
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
 
         shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), stop_all, json, cx);

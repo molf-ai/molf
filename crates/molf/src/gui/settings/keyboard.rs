@@ -1,8 +1,8 @@
-//! This app · Keyboard (C13, C6–C10): every command a key can run, the keys
+//! This app · Keyboard: every command a key can run, the keys
 //! that run it now, where it works, a pencil to record new keys and — for a
 //! command the person changed — a way back to the shipped ones.
 //!
-//! The list is the registry's (C10): the commands the palette offers, one
+//! The list is the registry's: the commands the palette offers, one
 //! row per way to run them. The keys are what the layers say after the
 //! person's file, worked out the way GPUI resolves them (`molf_keymap::edit`).
 //! A change is a change of `keymap.json` through its syntax tree.

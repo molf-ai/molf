@@ -1,12 +1,12 @@
-//! Where the desktop is reaches new sessions from this machine's window
-//! (D208): the values of its hello, the ones it left out taken out, and
+//! Where the desktop is reaches new sessions from this machine's window:
+//! the values of its hello, the ones it left out taken out, and
 //! nothing from a window elsewhere.
 mod common;
 use common::*;
 use molf_proto::*;
 
 /// This machine's window with `desktop`, or — `afar` — a window elsewhere,
-/// whose role has no desktop to say (D234).
+/// whose role has no desktop to say.
 fn hello(desktop: &[(&str, &str)], afar: bool) -> ClientHello {
     let desktop = Some(desktop.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect());
     ClientHello::new("test-window", if afar { Role::WindowAfar } else { Role::Window { desktop } })
@@ -82,7 +82,7 @@ fn the_desk_agent_and_runtime_dir_reach_a_session_and_the_proxy_link_stands_in_f
     );
 }
 
-/// D321: the tray asks where a window it starts should draw — the desktop
+/// The tray asks where a window it starts should draw — the desktop
 /// sessions start on. A daemon in a test has no session manager, so before
 /// a window there is none.
 #[test]

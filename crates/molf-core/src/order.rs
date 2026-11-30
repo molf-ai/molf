@@ -1,10 +1,10 @@
-//! A client's own order of sessions (D210): the window keeps one in
+//! A client's own order of sessions: the window keeps one in
 //! `windows.json`, the phone one in its store. One list shows the sessions
 //! of several hosts, and no daemon sees the others' sessions, so where a
 //! row of one host stands among another's rows can only be the client's.
 //!
 //! The daemons list their sessions in creation order; every rule of the
-//! order is here, and only here (D233).
+//! order is here, and only here.
 
 use std::{collections::HashMap, hash::Hash};
 
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 /// The sessions the person has placed, in their order. A session never
 /// placed goes after the placed ones, in the order it came in: a new
-/// session lands at the end (S3).
+/// session lands at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Order<K> {

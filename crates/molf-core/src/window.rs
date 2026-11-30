@@ -1,5 +1,5 @@
-//! The rules of the window that stand between its layout and its list
-//! (D259): what closing a tab does, where a new terminal opens, and what a
+//! The rules of the window that stand between its layout and its list:
+//! what closing a tab does, where a new terminal opens, and what a
 //! row dropped in a strip does to both. Neither automaton holds them alone
 //! — a tab is the layout's, the session is the list's, the link to the
 //! host is the host's — so they are here, read over both, and the window
@@ -19,7 +19,7 @@ use crate::{
     sessions::{self, Sessions},
 };
 
-/// What closing a tab does (D289).
+/// What closing a tab does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Close {
     /// The tab goes; the session, if any, lives on out of sight: the list's
@@ -33,7 +33,7 @@ pub enum Close {
     Kill { session: Key, incarnation: u32 },
 }
 
-/// What a refused close is (D289).
+/// What a refused close is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseRefused {
     /// A program runs there: the tab hides and the program goes on.
@@ -65,17 +65,17 @@ pub fn home_or_root(home: Option<&Path>) -> PathBuf {
     home.map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
 }
 
-/// The host of `window`'s tab in front (D201); this machine from an
+/// The host of `window`'s tab in front; this machine from an
 /// empty window.
 pub fn front_host(layout: &Layout, window: WindowId) -> u16 {
     layout.model().selected_session(window).map_or(LOCAL, |session| session.host)
 }
 
-/// Where a new terminal of `window` opens (S5, D201): on `on`, or on the
+/// Where a new terminal of `window` opens: on `on`, or on the
 /// host of the tab in front; in that tab's live folder when it is on
 /// that host, otherwise in the host's home — `home` says each
 /// daemon's, as its hello did. The folder is not checked: it is on the
-/// daemon's machine, and the daemon refuses one that is gone (DM9).
+/// daemon's machine, and the daemon refuses one that is gone.
 pub fn new_terminal(
     layout: &Layout,
     sessions: &Sessions<Key>,
@@ -94,7 +94,7 @@ pub fn new_terminal(
     (host, cwd)
 }
 
-/// A row or a tab let go in a gap of a strip (D123).
+/// A row or a tab let go in a gap of a strip.
 #[derive(Debug, Clone)]
 pub struct StripDrop {
     /// Where the tab goes: into the group, at the gap.
@@ -169,7 +169,7 @@ mod tests {
         (host == 4).then(|| PathBuf::from("/home/far"))
     }
 
-    /// D289, D244: a tab ends its session — asking the daemon to, only if
+    /// A tab ends its session — asking the daemon to, only if
     /// idle — unless its host is out of reach; the list's tab only closes.
     #[test]
     fn a_closed_tab_ends_its_session_unless_it_lives_on() {
@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(close_tab(&layout, &sessions, list), Close::Hide, "the list's tab");
     }
 
-    /// D289: a program running hides the tab; any other refusal is said.
+    /// A program running hides the tab; any other refusal is said.
     #[test]
     fn a_program_running_hides_the_tab() {
         let busy = CallError::refused(RefusedReason::ProgramRunning);
@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(close_refused(&gone), CloseRefused::Say);
     }
 
-    /// S5, D201: a new terminal opens where the person is — the host
+    /// A new terminal opens where the person is — the host
     /// and the live folder of the tab in front; on another host, in its
     /// home; with no home known, at the root; from an empty window, this
     /// machine.
@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(new_terminal(&empty, &sessions, window, None, homes), (LOCAL, PathBuf::from("/")));
     }
 
-    /// D123: a tab let go in a gap goes into the group there, and its row
+    /// A tab let go in a gap goes into the group there, and its row
     /// to the place in the list the gap stands for; a tab dropped on itself
     /// moves no row.
     #[test]

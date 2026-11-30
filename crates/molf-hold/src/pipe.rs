@@ -1,5 +1,5 @@
-//! The named pipe between a holder and its daemon on Windows
-//! (spec/windows.md WIN9a): `\\.\pipe\molf-<user's SID>-<name>`,
+//! The named pipe between a holder and its daemon on Windows:
+//! `\\.\pipe\molf-<user's SID>-<name>`,
 //! whose DACL lets in this user and nobody else — whoever connects gets the
 //! terminal — and no client from another machine.
 //!

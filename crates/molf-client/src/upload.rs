@@ -1,6 +1,6 @@
-//! A file sent to a daemon (D315): the window's and the phone's one way of
+//! A file sent to a daemon: the window's and the phone's one way of
 //! doing it — and a recording on its way to the speech service, which goes
-//! the same way (D359). The daemon answers every piece. How many pieces are
+//! the same way. The daemon answers every piece. How many pieces are
 //! on the wire unanswered is the connection's to decide (`pace`): here they
 //! are only cut, handed over, and counted as they are answered.
 

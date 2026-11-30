@@ -1,9 +1,9 @@
 //! The running daemon as its files say, for those who cannot ask it: a
-//! client of another build cannot read its hello (D204). Whether one runs is
-//! its lock, held for its whole life (DM2); who it is, the record inside the
+//! client of another build cannot read its hello. Whether one runs is
+//! its lock, held for its whole life; who it is, the record inside the
 //! lock — its pid, how it is asked to leave, its build, the fingerprint of
-//! the protocol it speaks (D286) and its own program, written whole in one
-//! line as it takes the lock (D242).
+//! the protocol it speaks and its own program, written whole in one
+//! line as it takes the lock.
 
 use std::{
     fs::File,
@@ -39,7 +39,7 @@ pub fn lock_held(dirs: &Dirs) -> io::Result<bool> {
 ///
 /// `flock` on Unix. On Windows `LockFileEx` on one byte far past the end:
 /// its locks are mandatory, and a lock over the record would keep every
-/// reader from it (D242). `File::try_lock` would lock the whole file.
+/// reader from it. `File::try_lock` would lock the whole file.
 #[cfg(unix)]
 pub fn try_lock(file: &File, exclusive: bool) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
@@ -107,7 +107,7 @@ pub enum Daemon {
     Changing,
     /// The lock's holder: its pid, its build, its protocol's fingerprint
     /// and its own program, `molf-server` — the window of the same build
-    /// lies beside it, for a window of another build to reopen as (DM20).
+    /// lies beside it, for a window of another build to reopen as.
     /// `exe` is `None` when the daemon could not name its program.
     Running { pid: u32, build: String, wire: String, exe: Option<PathBuf> },
 }
@@ -117,7 +117,7 @@ pub enum Daemon {
 /// reader tells a whole record from one being written. The program is last,
 /// since a path may hold spaces. The holders' protocol is not in it: a
 /// daemon never ends a holder over a version, so nobody outside would read
-/// it (D313).
+/// it.
 pub fn record(pid: u32, build: &str, wire: &str, exe: &Path) -> String {
     format!("{pid} {build} {wire} {}\n", exe.display())
 }
@@ -145,7 +145,7 @@ pub fn build(dirs: &Dirs) -> Option<String> {
 
 /// A whole record: a line with the pid and, after spaces, the build, the
 /// fingerprint and the program. A line without the build or the
-/// fingerprint is refused, whichever build wrote it (D209).
+/// fingerprint is refused, whichever build wrote it.
 fn parse(text: &str) -> Option<(u32, String, String, Option<PathBuf>)> {
     let line = text.strip_suffix('\n')?;
     let mut fields = line.splitn(4, ' ');
@@ -157,7 +157,7 @@ fn parse(text: &str) -> Option<(u32, String, String, Option<PathBuf>)> {
 }
 
 /// The master of the daemon of `dirs` — the one process a client asks to
-/// stop or restart it (D319) — as its record names it: `None` when no
+/// stop or restart it — as its record names it: `None` when no
 /// daemon runs. A record that is not whole is a daemon coming or going, and
 /// is waited for (`LEAVE` at most): coming, it is the master that writes
 /// it; going, the lock comes free. The pid is read under the master's own
@@ -177,9 +177,9 @@ fn master(dirs: &Dirs) -> io::Result<Option<u32>> {
 }
 
 /// Asks the daemon of `dirs` to stop, and returns at once: its master hands
-/// the stop to its worker, which ends every session (DM4) — and ends a
-/// worker that does not carry it out in time (D318). The one way any client
-/// stops the daemon, whatever its build (D319). Whether one was asked: no
+/// the stop to its worker, which ends every session — and ends a
+/// worker that does not carry it out in time. The one way any client
+/// stops the daemon, whatever its build. Whether one was asked: no
 /// daemon is nothing to stop.
 pub fn ask_stop(dirs: &Dirs) -> io::Result<bool> {
     let Some(pid) = master(dirs)? else { return Ok(false) };
@@ -237,7 +237,7 @@ mod tests {
 
     /// A record is `pid build wire exe`, whole only with its newline; the
     /// program's path is read whole, spaces and all, and nothing else
-    /// follows it — no holder protocol (D313). A daemon that could not
+    /// follows it — no holder protocol. A daemon that could not
     /// name its program writes an empty one.
     #[test]
     fn a_record_is_read_only_whole() {

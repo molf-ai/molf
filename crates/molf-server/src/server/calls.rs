@@ -77,16 +77,16 @@ impl Connection {
                 hub.window_opened(&request_id);
                 CallResult::Ok
             }
-            // A question, never the stop: that is asked of the master
-            // (DM4, D319), and a yes is then the person's, with the program
-            // named (D302).
+            // A question, never the stop: that is asked of the master,
+            // and a yes is then the person's, with the program
+            // named.
             Call::RunningPrograms => match hub.programs_running() {
                 Some((count, program)) => CallResult::RunningPrograms { count, program: Some(program) },
                 None => CallResult::RunningPrograms { count: 0, program: None },
             },
             Call::Desktop => CallResult::Desktop { desktop: hub.launcher().desktop() },
 
-            // The settings window (C13).
+            // The settings window.
             Call::SubscribeDaemonSettings => {
                 hub.subscribe_settings(self.client, id);
                 return None;
@@ -94,15 +94,15 @@ impl Connection {
             Call::EditDaemonSettings { edits } => ok(hub.settings().edit(edits)),
             Call::NetStatus => CallResult::NetStatus(hub.net_status()),
 
-            // The phones (MB4).
+            // The phones.
             Call::OpenPairing => match hub.net().open_pairing(self.client) {
                 Ok(result) => result,
                 Err(error) => CallResult::Error(error),
             },
             // A paired phone that has forgotten this host pairs again
             // through the window like anyone else: the code is the proof, and
-            // the daemon remembering the phone is no reason to strand it
-            // (D130). The window itself has nothing to pair.
+            // the daemon remembering the phone is no reason to strand it.
+            // The window itself has nothing to pair.
             Call::Pair { secret, name } => match self.peer {
                 Some(Peer::Device(fingerprint)) => ok(hub.net().pair(fingerprint, &secret, name).map(drop)),
                 _ => CallResult::Error(CallError::refused(RefusedReason::PairingClosed)),
@@ -132,7 +132,7 @@ impl Connection {
         })
     }
 
-    /// A new theme answers wherever this client answered already (T11).
+    /// A new theme answers wherever this client answered already.
     /// Sessions others typed into last keep theirs.
     fn set_theme(&mut self, theme: Theme) {
         self.theme = Some(theme);

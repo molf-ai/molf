@@ -1,4 +1,4 @@
-//! Layer 2 (TS2): the real window on GPUI's test platform, with the shipped
+//! Layer 2: the real window on GPUI's test platform, with the shipped
 //! keymap and a stand-in daemon. This file is the harness — the start, and
 //! the helpers every subsystem's tests share; the tests themselves are in
 //! the files beside it, one per subsystem.
@@ -52,7 +52,7 @@ impl Others {
 }
 
 /// A window process against the stand-in, with `sessions` terminals in its
-/// one window: the first opened by the start itself (W12), the rest as
+/// one window: the first opened by the start itself, the rest as
 /// `NewTerminal` opens them.
 fn start(cx: &mut TestAppContext, sessions: u64) -> AnyWindowHandle {
     start_with(cx, sessions, Daemon::default())
@@ -112,8 +112,8 @@ fn launch_full(
     cx.update(|cx| {
         cx.set_global(TestDirs { _dir: temp });
         gpui_kit::init(cx);
-        // Animations run on the clock of the real world, not the test's
-        // (TS2): a dialog still sliding in takes a click where it was a frame
+        // Animations run on the clock of the real world, not the test's:
+        // a dialog still sliding in takes a click where it was a frame
         // ago. Reduced motion lands them on their last frame at once.
         cx.set_reduce_motion(true);
         crate::gui::themes::init(cx);
@@ -161,7 +161,7 @@ fn change(cx: &mut TestAppContext, session: u64, edit: impl FnOnce(&mut SessionI
 }
 
 /// Out of sight: its tab closed and the session alive, as a close leaves a
-/// session a program runs in (D289).
+/// session a program runs in.
 fn hide(cx: &mut TestAppContext, session: u64) {
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {

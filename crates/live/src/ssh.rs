@@ -1,4 +1,4 @@
-//! Another host for the window, on this one (spec/remote.md RM4):
+//! Another host for the window, on this one:
 //! an `sshd` of the test's own on a free port of 127.0.0.1, its own keys,
 //! and a client configuration that names it `molftest`. The window's `ssh`
 //! is a wrapper first on its `PATH` that reads that configuration — `ssh`
@@ -6,7 +6,7 @@
 //! cannot put it there.
 //!
 //! The far side has a home of its own under the test's root, where the
-//! window expects `molf-server` (D202), and the directories of its daemon
+//! window expects `molf-server`, and the directories of its daemon
 //! are the test's too: `sshd` runs every command through a script that adds
 //! them to `proxy`, so the test never meets the person's own daemon in
 //! `/tmp/molf-UID`.
@@ -97,7 +97,7 @@ impl Sshd {
         let place = home.join(".molf/server").join(build.trim());
         std::fs::create_dir_all(&place).unwrap();
         std::fs::copy(server, place.join("molf-server")).unwrap();
-        // The holder its sessions run under, beside it (DM13–DM20).
+        // The holder its sessions run under, beside it.
         std::fs::copy(server.with_file_name("molf-hold"), place.join("molf-hold")).unwrap();
 
         // Every command over there: this home, and `proxy` on the test's

@@ -1,4 +1,4 @@
-//! The mouse and the wheel on a terminal (T5, T6, T8, T9): selecting, links,
+//! The mouse and the wheel on a terminal: selecting, links,
 //! reports to a program that asked for the mouse, scrolling and the thumb.
 
 use super::*;
@@ -63,7 +63,7 @@ impl TerminalView {
         self.opens_here(&link.url, cx).then_some((at.row, link))
     }
 
-    /// The picture under a window position that a click would open (D365):
+    /// The picture under a window position that a click would open:
     /// the one drawn last there, and only while its pixels are here — a
     /// frame still waiting for them opens nothing. Where a picture lies and
     /// which is on top is every client's arithmetic (`images::place`).
@@ -102,7 +102,7 @@ impl TerminalView {
     /// address is a file of the session's machine: opened here only when
     /// that machine is this one, since a daemon elsewhere writes paths of
     /// its own disk, and whatever lies at the same path here is something
-    /// else (T8, spec/remote.md RM7). The session's own host, never
+    /// else. The session's own host, never
     /// the one the settings window happens to be about.
     pub fn opens_here(&self, url: &str, cx: &App) -> bool {
         let file = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"));
@@ -111,7 +111,7 @@ impl TerminalView {
     }
 
     /// Whether this click belongs to the program: it asked for the mouse, and
-    /// the person is not holding shift to keep it (T9).
+    /// the person is not holding shift to keep it.
     pub(super) fn for_program(&self, shift: bool) -> bool {
         self.replica.screen.mouse && !shift && self.running()
     }
@@ -143,7 +143,7 @@ impl TerminalView {
     pub(super) fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let Some(button) = wire_button(event.button) else { return };
-        // With the modifier, a click on a link opens it (T8) — before the
+        // With the modifier, a click on a link opens it — before the
         // program is asked, as in Ghostty: agents such as Claude Code take
         // the mouse for the whole session, and a link that only opens with
         // shift held as well is a link nobody finds. Only what `links`
@@ -158,7 +158,7 @@ impl TerminalView {
                 cx.open_url(&link.url);
                 return;
             }
-            // A picture opens by the same rule (D365), and under a link the
+            // A picture opens by the same rule, and under a link the
             // link wins: it is the smaller of the two, and was put there on
             // purpose.
             if let Some(placement) = self.picture_at(event.position, cx) {
@@ -273,7 +273,7 @@ impl TerminalView {
         }
     }
 
-    /// The wheel moves the picture (T6), or, while a program has the mouse,
+    /// The wheel moves the picture, or, while a program has the mouse,
     /// goes to it as wheel buttons. The picture moves by what the trackpad
     /// reports, fractions of a row included, over the rows held around the
     /// viewport, and the daemon's viewport follows it a whole row at a
@@ -371,7 +371,7 @@ impl TerminalView {
 
     /// The scroll bar, its thumb at `start` for `length`, both fractions of
     /// the height. Its position and length come from the delta; dragging it
-    /// is a call, like every other scroll (T6).
+    /// is a call, like every other scroll.
     pub(super) fn scrollbar(
         &self,
         start: f32,

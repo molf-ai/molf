@@ -1,4 +1,4 @@
-//! Files sent into sessions (D315): a client hands the daemon a file in
+//! Files sent into sessions: a client hands the daemon a file in
 //! pieces, the daemon keeps it in its files folder, and the path it
 //! answered with is the file once the end is answered.
 

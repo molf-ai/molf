@@ -1,14 +1,13 @@
-//! The daemon's side of sessions on disk (D327–D336, spec/daemon.md
-//! DM12–DM12e): the writer every session is handed to, and what its state
-//! means for the person — the `HistoryNotWritten` condition (D330).
+//! The daemon's side of sessions on disk: the writer every session is
+//! handed to, and what its state means for the person — the `HistoryNotWritten` condition.
 //!
 //! `molf-restore` knows how to write, read and seal; this decides when. A
 //! session is handed to the writer when it appears (started, taken over,
 //! brought back), and the hub marks it on output and on every change of
 //! what it comes back with. What deletes a record is the person closing the
 //! session (`Kill`) and its program ending by itself; nothing else — a
-//! holder hung up during adoption (DM18 items 5 and 6) or a tab hidden while
-//! its program runs (S3a) leaves it as it is.
+//! holder hung up during adoption or a tab hidden while
+//! its program runs leaves it as it is.
 
 use std::{
     path::Path,
@@ -113,7 +112,7 @@ impl Keeping {
     /// The key to open what is on disk with, read or made by the writer;
     /// `None` while output is not kept, when the key file does not read,
     /// or when nothing on disk is sealed — a start with nothing to open
-    /// makes no key (DM12b). Asked only by a start that brings sessions
+    /// makes no key. Asked only by a start that brings sessions
     /// back: a daemon started only to stop makes none either.
     pub fn start(&self, on_disk: &[OnDisk]) -> Option<Key> {
         if !on_disk.iter().any(OnDisk::has_output) {
@@ -147,7 +146,7 @@ impl Keeping {
                 entry.set_keeper(None);
             }
         } else if !was.restore && now.restore {
-            // Every live session, written whole from now on (DM12e).
+            // Every live session, written whole from now on.
             for entry in entries() {
                 self.add_kept(&entry);
             }
@@ -212,7 +211,7 @@ impl Keeping {
 
     /// A `SIGTERM` is about to end the worker — a logout, a shutdown: the
     /// programs end by the same signal, so their records stay, and what is
-    /// marked is written while there is time (DM12c).
+    /// marked is written while there is time.
     pub fn before_dying(&self) {
         self.stopping();
         self.flush();
@@ -226,14 +225,14 @@ impl Keeping {
         }
     }
 
-    /// What the person is told of output history now (D330).
+    /// What the person is told of output history now.
     pub fn conditions(&self) -> Vec<Condition> {
         let state = self.state.lock().unwrap();
         conditions(state.wanted, state.failing.as_deref())
     }
 }
 
-/// The one mapping from what is so to what the person is told (D330): a
+/// The one mapping from what is so to what the person is told: a
 /// write that fails — a full disk, no permission, a key file that does not
 /// read — is "attention" until one passes; with restore off nothing is.
 pub fn conditions(wanted: Wanted, failing: Option<&str>) -> Vec<Condition> {
@@ -297,7 +296,7 @@ impl molf_restore::Session for Kept {
 /// What the engine is shown before a restored session's shell: the history
 /// with the marks earlier restores left on their lines, a full-screen
 /// program's last frame, then three blank lines with `Restored` on the
-/// middle one (DM12d).
+/// middle one.
 pub fn prelude(saved: &Saved) -> Vec<molf_session::Prelude> {
     use molf_restore::OutputState;
     use molf_session::Prelude;

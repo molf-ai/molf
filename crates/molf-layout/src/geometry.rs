@@ -123,7 +123,7 @@ impl Point {
     }
 }
 
-/// Where a tab dropped on a group lands (W5).
+/// Where a tab dropped on a group lands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Zone {
     /// Into the group's strip.
@@ -152,7 +152,7 @@ pub fn drop_zone(width: f32, height: f32, x: f32, y: f32) -> Zone {
 /// Rects share a border when their edges are this close in the unit square.
 const TOUCH: f32 = 1e-4;
 
-/// The group beside `from` on `side` (W11). Candidates lie entirely on that
+/// The group beside `from` on `side`. Candidates lie entirely on that
 /// side; among them the ones that share a stretch of border with `from` come
 /// first, then the nearest, then the one whose centre is closest across the
 /// axis. Paneflow scores by centres alone, which lets a tall pane step to a

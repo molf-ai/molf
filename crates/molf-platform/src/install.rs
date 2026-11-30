@@ -104,8 +104,8 @@ fn sibling(path: &Path) -> std::path::PathBuf {
 
 /// `files` copied into `root/<hash of their contents>/`, unless they are
 /// there already, and that folder. Windows will not replace a program file
-/// a process runs, and a session's holder runs for weeks (spec/windows.md
-/// WIN9a): run from a copy, it leaves the files of the installation free to
+/// a process runs, and a session's holder runs for weeks:
+/// run from a copy, it leaves the files of the installation free to
 /// be replaced by an update. Every build's files get a folder of their own,
 /// so a holder of an older build keeps its own.
 ///

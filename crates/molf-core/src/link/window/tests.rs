@@ -1,5 +1,5 @@
 //! The window's link by sequences of events: the window's own machine and
-//! another host over `ssh`, stale news and "seen" included (D240, D244).
+//! another host over `ssh`, stale news and "seen" included.
 
 use std::time::Duration;
 
@@ -99,7 +99,7 @@ fn waits(effects: &[Effect]) -> Vec<Duration> {
         .collect()
 }
 
-/// D222: three quick tries, then once a minute; what `ssh` said and since
+/// Three quick tries, then once a minute; what `ssh` said and since
 /// when are kept until the host answers.
 #[test]
 fn an_unreachable_host_is_tried_quickly_then_once_a_minute() {
@@ -125,7 +125,7 @@ fn an_unreachable_host_is_tried_quickly_then_once_a_minute() {
     assert_eq!((link.tries(), link.away_since(), link.last_said()), (0, None, None));
 }
 
-/// D240: a try given up on for a newer one still reports its end; it is not
+/// A try given up on for a newer one still reports its end; it is not
 /// the end of the try now running — no question closed, no retry on top.
 #[test]
 fn the_end_of_an_earlier_try_is_not_the_current_ones() {
@@ -143,7 +143,7 @@ fn the_end_of_an_earlier_try_is_not_the_current_ones() {
     assert_eq!(link.apply(L::Fired(Timer::Retry(old), T0)), []);
 }
 
-/// D213, D247: a question lives as long as its try; a no is the try's
+/// A question lives as long as its try; a no is the try's
 /// answer and is read once; a question of no try is declined; a new try
 /// closes the questions of the one it replaces, before it starts.
 #[test]
@@ -183,8 +183,8 @@ fn a_question_goes_with_its_try() {
     assert_eq!(waits(&effects), [QUICK], "the no was the replaced try's");
 }
 
-/// D213: a refused sign-in or a no to `ssh` is not tried again; nor is a
-/// host being tried from "Add a host" (D221).
+/// A refused sign-in or a no to `ssh` is not tried again; nor is a
+/// host being tried from "Add a host".
 #[test]
 fn a_refused_sign_in_and_a_trial_wait_for_the_person() {
     let denied = Failure::Said("user@devbox: Permission denied (publickey).".into());
@@ -211,7 +211,7 @@ fn this_machines_failure_opens_the_window() {
     assert_eq!(link.state(), &LinkState::Failed(failure));
 }
 
-/// DM13–DM20: after `Restarting` the end is not molf's, and the next
+/// After `Restarting` the end is not molf's, and the next
 /// daemon is tried for, every second, while the old one steps aside.
 #[test]
 fn a_restart_tries_for_the_next_daemon() {
@@ -233,7 +233,7 @@ fn a_restart_tries_for_the_next_daemon() {
     assert!(link.apply(L::Failed(a, Failure::Here("busy".into()), T0)).contains(&Effect::ShowWindow));
 }
 
-/// D313: for `RESTART_HOLD` after a restart the window starts no daemon —
+/// For `RESTART_HOLD` after a restart the window starts no daemon —
 /// whoever restarted it starts the next one, of the build they meant — and
 /// a try that finds none spends nothing; after it, the window starts its
 /// own as after any loss. A daemon reached ends the hold at once.
@@ -278,7 +278,7 @@ fn a_restart_holds_the_start_for_whoever_restarted() {
     assert_eq!(starts(&link.apply(L::Fired(Timer::Retry(a), T0))), [true]);
 }
 
-/// DM13–DM20: for its first two seconds a restart reads as connected —
+/// For its first two seconds a restart reads as connected —
 /// no "Not connected" flashes for a daemon that is back within one — and
 /// after them as what it is.
 #[test]
@@ -293,7 +293,7 @@ fn a_restart_is_quiet_for_its_first_seconds() {
     assert_eq!(crate::status::of(&link.link).need, Some(crate::status::Kind::Note));
 }
 
-/// PR16, D105: stopped on purpose, this machine's daemon takes molf with
+/// Stopped on purpose, this machine's daemon takes molf with
 /// it and another host's waits to be started; lost, each is tried
 /// again after its own delay.
 #[test]
@@ -316,7 +316,7 @@ fn a_closed_line_quits_or_waits_or_tries_again() {
     assert_eq!(link.away_since(), Some(T0));
 }
 
-/// The seat (A4): asked for before the list; another process holding it
+/// The seat: asked for before the list; another process holding it
 /// hands this start over, or — once the windows are shown — is said; the
 /// link going down before the answer is logged once, and its close retries.
 #[test]
@@ -400,7 +400,7 @@ fn no_list_is_said() {
     assert_eq!(link.state(), &LinkState::NoSessionList(None));
 }
 
-/// D345: Stop ends the copy and says what is true — the server is still
+/// Stop ends the copy and says what is true — the server is still
 /// not there — not that something failed; the copy's last word changes
 /// nothing, and Try again copies anew.
 #[test]
@@ -421,7 +421,7 @@ fn a_stopped_copy_is_a_missing_server_and_try_again_copies() {
     assert_eq!(link.apply(Event::Refused(a, missing))[0], Effect::Install("/p".into()));
 }
 
-/// D212, D245: a missing server that this machine's runs as is put there
+/// A missing server that this machine's runs as is put there
 /// once a run; a copy that fails says why, and Try again copies again.
 #[test]
 fn a_missing_server_is_put_there_once() {
@@ -450,7 +450,7 @@ fn a_missing_server_is_put_there_once() {
     assert!(matches!(link.state(), LinkState::Refused(_)), "this machine's does not run there");
 }
 
-/// D221, D218: the name given in "Add a host" goes to the daemon once
+/// The name given in "Add a host" goes to the daemon once
 /// one there answers.
 #[test]
 fn a_name_waits_for_a_daemon() {

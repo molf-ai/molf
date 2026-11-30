@@ -217,7 +217,7 @@ pub fn is_daemon(args: &[String]) -> bool {
     args.first().is_some_and(|program| program.ends_with("molf-server")) && args.get(1).is_some_and(|a| a == "daemon")
 }
 
-/// `molf-server worker …`: the daemon proper, under its master (D308).
+/// `molf-server worker …`: the daemon proper, under its master.
 pub fn is_worker(args: &[String]) -> bool {
     args.first().is_some_and(|program| program.ends_with("molf-server")) && args.get(1).is_some_and(|a| a == "worker")
 }

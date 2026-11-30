@@ -38,7 +38,7 @@ fn the_session_has_its_environment() {
 }
 
 /// What the person set with `setx` reaches the next session, without a
-/// restart of the daemon (D266).
+/// restart of the daemon.
 #[test]
 fn a_variable_set_in_the_registry_reaches_the_next_session() {
     let name = format!("MOLF_REGISTRY_PROBE_{}", std::process::id());

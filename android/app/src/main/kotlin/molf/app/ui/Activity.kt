@@ -57,7 +57,7 @@ import molf.core.HostReason
 import molf.core.RefusedCall
 import molf.core.VoiceTrouble
 
-// Everything the phone tells the person beside a terminal (D342): the
+// Everything the phone tells the person beside a terminal: the
 // core's Activity entries, drawn in the places Android has for them — an
 // icon in the bar for tasks and failures, a bottom sheet listing every
 // entry with one action on the right, and Snackbars for what pops up once.
@@ -256,7 +256,7 @@ internal fun actLabel(act: ActivityAct): String = stringResource(
 )
 
 /// What an entry says, as one sentence. One about a host's daemon names
-/// the host while there are several (D258); each variant is a whole
+/// the host while there are several; each variant is a whole
 /// string.
 @Composable
 internal fun activityTitle(entry: ActivityEntry, several: Boolean): String {
@@ -290,7 +290,7 @@ internal fun activityTitle(entry: ActivityEntry, several: Boolean): String {
 }
 
 /// How a dictation ended. One about the hearer's daemon names it when
-/// `daemonOn` is given — while there are several hosts (D258).
+/// `daemonOn` is given — while there are several hosts.
 @Composable
 internal fun voiceWords(trouble: VoiceTrouble, daemonOn: String?): String {
     if (daemonOn != null) {
@@ -313,7 +313,7 @@ internal fun voiceWords(trouble: VoiceTrouble, daemonOn: String?): String {
     )
 }
 
-/// The screen of a host home cannot use (D342): one that stays out of
+/// The screen of a host home cannot use: one that stays out of
 /// reach, or no longer lets this phone in. Sessions there are of no use,
 /// so the screen is the matter, as an empty state is — an icon, what
 /// happened, one sentence of why, the one thing to do, and a way to

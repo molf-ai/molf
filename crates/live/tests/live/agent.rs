@@ -1,12 +1,11 @@
-//! An agent's turn as the person sees it (spec sessions.md, S8–S11): the
-//! state follows what the agent reports, a request made out of sight reaches
-//! the desktop as one notification, looking at the session marks it seen,
-//! and the name the agent gives the conversation in the terminal title names
-//! the session.
+//! An agent's turn as the person sees it: the state follows what the agent
+//! reports, a request made out of sight reaches the desktop as one
+//! notification, looking at the session marks it seen, and the name the agent
+//! gives the conversation in the terminal title names the session.
 //!
 //! The agent is the stand-in `claude` from `fixtures/fake-bin`: it asks the
-//! terminal for OSC 7501 the way the real one does and reports through it
-//! (D297). The test opens each beat of its turn with a gate file.
+//! terminal for OSC 7501 the way the real one does and reports through it.
+//! The test opens each beat of its turn with a gate file.
 
 use std::{path::Path, time::Duration};
 
@@ -35,7 +34,7 @@ fn agent() {
     assert!(app.notifications().is_empty(), "nothing to tell yet: {:?}", app.notifications());
 
     // Stopping a session with a living agent asks first, and "no" leaves it
-    // be (S2). The question's buttons are named as they read.
+    // be. The question's buttons are named as they read.
     // With the mouse, as a hand does it: the cross shows only while the
     // pointer is over the row, and the first click may land before the frame
     // that shows it — so the click is repeated until the question is up.
@@ -66,7 +65,7 @@ fn agent() {
     assert_eq!(notes.len(), 1, "exactly one: {notes:?}");
     let note = &notes[0];
     assert_eq!(note.summary, working.name, "the session's name is the title: {note:?}");
-    // The event in the catalogue's words, not the agent's (D305).
+    // The event in the catalogue's words, not the agent's.
     assert_eq!(note.body, "Waiting for you", "{note:?}");
     assert_eq!((note.app_icon.as_str(), note.desktop_entry.as_deref()), ("molf", Some("molf")), "{note:?}");
 
@@ -92,7 +91,7 @@ fn agent() {
     wait_until("the note taken back once seen", SOON, || app.notifications()[1].closed.then_some(()));
 
     // Claude Code names the conversation in the terminal title; until it
-    // does, its placeholder there names nothing (D106).
+    // does, its placeholder there names nothing.
     assert_ne!(working.name, "Claude Code", "the placeholder is no name");
     open(&gates, 3);
     let named = live::named(role::LIST_ITEM, "Flaky tests in session.rs");

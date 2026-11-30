@@ -37,10 +37,10 @@ import molf.app.R
 import molf.core.HostInfo
 import molf.core.RunsOn
 
-/// The phone's settings (D214): what the phone itself decides. For now one
+/// The phone's settings: what the phone itself decides. For now one
 /// thing — which host turns its dictation into text — kept out of the
 /// hosts' menus, where a choice of the phone's has no place. The row is
-/// there only while there is something to choose (D255): `runsOn` is the
+/// there only while there is something to choose: `runsOn` is the
 /// core's answer, null without a choice.
 @Composable
 fun SettingsScreen(hosts: List<HostInfo>, runsOn: RunsOn?, onBack: () -> Unit, onVoiceHost: (String?) -> Unit) {
@@ -88,7 +88,7 @@ fun SettingsScreen(hosts: List<HostInfo>, runsOn: RunsOn?, onBack: () -> Unit, o
     }
 }
 
-/// What the choice means now, in words: which one is the core's (D255).
+/// What the choice means now, in words: which one is the core's.
 @Composable
 private fun runsOnNow(runsOn: RunsOn): String = when (runsOn) {
     is RunsOn.Automatic -> stringResource(R.string.runs_on_automatic_now)

@@ -1,6 +1,6 @@
-//! Agent notifications on the desktop (S11), one per session: the
+//! Agent notifications on the desktop, one per session: the
 //! freedesktop server on Linux, GPUI's system notifications on Windows and
-//! macOS — the shell's toasts, `UNUserNotificationCenter` (D301).
+//! macOS — the shell's toasts, `UNUserNotificationCenter`.
 //!
 //! On Linux they go to `org.freedesktop.Notifications` from here rather than
 //! through GPUI's system notifications: those carry a title and a body and
@@ -13,7 +13,7 @@
 /// What a note says: the session as the list names it, and what happened.
 /// The name leads because it is what tells one note from the next;
 /// anything more — the folder, the agent's words — is read once and
-/// skipped ever after (D305).
+/// skipped ever after.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub title: String,
@@ -57,7 +57,7 @@ pub use system::allowed;
 /// shell gives the front to when a window goes (seen on the stand).
 ///
 /// No delegate of molf's on macOS: the notification center has one, GPUI's,
-/// and a second would take the clicks from it (D301).
+/// and a second would take the clicks from it.
 #[cfg(any(windows, target_os = "macos", test))]
 mod system {
     use super::{super::table::Key, Note};
@@ -191,7 +191,7 @@ mod linux {
 
     impl Desktop {
         /// `None` without a session bus: the dot in the list and on the tab
-        /// is still there (S11).
+        /// is still there.
         pub fn connect(clicked: impl Fn(Key) + Send + 'static, _cx: &gpui_kit::App) -> Option<Self> {
             let connection = Connection::session()
                 .inspect_err(|error| tracing::warn!("notifications: no session bus: {error}"))
@@ -410,7 +410,7 @@ mod linux {
             Note { title: "build".into(), body: body.into(), quiet }
         }
 
-        /// D301: a session's note replaces its older one, goes when taken
+        /// A session's note replaces its older one, goes when taken
         /// back, says whether it sounds, and a click names the session.
         #[test]
         fn a_note_is_replaced_closed_and_clicked_through_on_the_bus() {

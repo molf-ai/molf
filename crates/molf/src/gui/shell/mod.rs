@@ -1,4 +1,4 @@
-//! The one owner of what the window process knows (A3), and the coordinator
+//! The one owner of what the window process knows, and the coordinator
 //! of its parts: the configuration (`config`), a link to each host's
 //! daemon (`crate::gui::host`), the layout of every window (`layout`),
 //! the table of sessions as the daemons last said it and one terminal view
@@ -10,7 +10,7 @@
 //! model operation and then brings the GPUI windows in line with the model —
 //! opening the ones it gained, closing the ones it lost (`reconcile`). Nothing
 //! else opens or closes a window, so "the tab is in two windows" has no place
-//! to happen (F6 in the archive, D79).
+//! to happen.
 //!
 //! Here: the shell itself, how it starts and ends, and where the news of a
 //! link — its events and the daemon's updates — is taken in and handed on.
@@ -56,9 +56,9 @@ use self::{
 };
 
 /// What is being dragged into the layout: a tab, or a row of the session list
-/// — dropping a row is dropping its tab (S2). Carried by GPUI's drag and kept
+/// — dropping a row is dropping its tab. Carried by GPUI's drag and kept
 /// here as well: a drop outside every window is seen by a mouse-up listener,
-/// which GPUI does not hand the drag's value (W7).
+/// which GPUI does not hand the drag's value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Dragged {
     Tab(molf_layout::TabId),
@@ -71,7 +71,7 @@ pub enum ShellEvent {
     LayoutChanged,
     /// The keyboard into the terminal of this window, even out of the list.
     FocusTerminal(WindowId),
-    /// The pairing window closed (MB4): the dialog that shows the code
+    /// The pairing window closed: the dialog that shows the code
     /// says why.
     PairingClosed { id: u64, reason: PairingClosedReason },
 }
@@ -94,7 +94,7 @@ pub(super) struct Wiring {
     pub(super) encoding: Encoding,
 }
 
-/// What Shut down daemon leaves for the next molf (D336).
+/// What Shut down daemon leaves for the next molf.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Returns {
     /// The tabs and their recent output.
@@ -105,14 +105,14 @@ pub enum Returns {
     Nothing,
 }
 
-/// How this window process came to be (W12, A1).
+/// How this window process came to be.
 pub(super) struct Launch {
     /// `molf DIR`: a window with a terminal there once the daemon answers.
     pub(super) cwd: Option<PathBuf>,
-    /// Where `molf` was started: the first terminal opens here (W12).
+    /// Where `molf` was started: the first terminal opens here.
     pub(super) start_dir: PathBuf,
     /// `molf --stop-all`: once the sessions are in, ask whether to stop
-    /// them all (the tray's Shut down daemon, D336).
+    /// them all (the tray's Shut down daemon).
     pub(super) stop_all: bool,
 }
 
@@ -121,51 +121,51 @@ pub struct Shell {
     pub(super) config: Config,
     /// One per host, this machine's first (`LOCAL`).
     pub(super) links: BTreeMap<HostId, Link>,
-    /// The host the settings window's Daemon pages are about (C13).
+    /// The host the settings window's Daemon pages are about.
     pub(super) settings_host: HostId,
     /// How long news is gathered before it is taken in (`new`).
     pub(super) batch: Duration,
-    /// MessagePack or JSON, for every link (PR1).
+    /// MessagePack or JSON, for every link.
     pub(super) encoding: Encoding,
     /// The other hosts against `hosts` (`molf_core::hosts`),
     /// which numbers them: never a number twice in a run, so a key never
     /// names a host it did not name before.
     pub(in crate::gui) others: molf_core::hosts::Hosts,
     /// How a link to another host is made: `ssh` in the window, a
-    /// stand-in in the tests (TS2).
+    /// stand-in in the tests.
     pub(super) remote_backend: RemoteBackend,
     pub(super) layout: Layout,
     pub(super) table: SessionTable,
     pub(super) views: HashMap<Key, (Entity<TerminalView>, Subscription)>,
-    /// Everything said beside the terminals (D342), toasts waiting for a
+    /// Everything said beside the terminals, toasts waiting for a
     /// window among it.
     pub(in crate::gui) activity: crate::gui::activity::Activity,
-    /// Sessions whose end was already said, by run (D217).
+    /// Sessions whose end was already said, by run.
     pub(super) told_ended: HashSet<(Key, u32)>,
     /// When each host last heard that the person is at this window, and
-    /// so when to tell the daemons the person is here (D300).
+    /// so when to tell the daemons the person is here.
     pub(super) presence: molf_core::presence::Presence<HostId>,
     /// Every problem said and every question put, headline first, for the
     /// tests to read.
     #[cfg(test)]
     pub(super) said: Vec<String>,
     pub(super) launch: Launch,
-    /// The one dictation there can be (V1); its methods are in `voice`.
+    /// The one dictation there can be; its methods are in `voice`.
     pub(super) voice: voice::Voice,
-    /// The pictures of every terminal shown (T16, D363); its methods are
+    /// The pictures of every terminal shown; its methods are
     /// in `crate::gui::pictures`.
     pub(in crate::gui) pictures: crate::gui::pictures::Pictures,
     /// The desktop's notification server; without it, GPUI's notifications
     /// stand in.
     pub(super) desktop: Option<Desktop>,
-    /// The settings window, while it is open (C13): one at a time.
+    /// The settings window, while it is open: one at a time.
     pub(super) settings_window: Option<(AnyWindowHandle, Entity<SettingsView>)>,
     pub(super) quitting: bool,
     /// What `uname -sm` says here, asked once: a server of this machine is
-    /// put on a host that says the same (D212).
+    /// put on a host that says the same.
     pub(super) platform: Option<String>,
-    /// `ssh`'s questions waiting for the person, the first one shown
-    /// (D213), each with the host whose try asked it. They live as
+    /// `ssh`'s questions waiting for the person, the first one shown,
+    /// each with the host whose try asked it. They live as
     /// long as that try: its link closes them (`close_questions`).
     pub(super) asks: std::collections::VecDeque<(HostId, crate::gui::host::ask::Pending)>,
     /// The question being taken in, until its link says to show it or to
@@ -189,7 +189,7 @@ pub fn shell(cx: &App) -> Entity<Shell> {
 /// Run `f` on the shell outside of whatever is being updated now. Every
 /// gesture and command goes through here: a window handler runs inside its
 /// window's update, and a window in its own update is out of GPUI's table —
-/// touching it from there fails silently (W6).
+/// touching it from there fails silently.
 ///
 /// Two calls are made in place, and only two: `begin_drag` and
 /// `take_drag`. The drag's start must be noted before the pointer can leave
@@ -318,7 +318,7 @@ impl Shell {
         shell
     }
 
-    /// Layer 2 (TS2): the window process against a stand-in daemon, with
+    /// Layer 2: the window process against a stand-in daemon, with
     /// the first terminal in `start_dir` and, as `molf DIR`, one in `cwd`.
     #[cfg(test)]
     pub(super) fn start_for_tests(
@@ -345,7 +345,7 @@ impl Shell {
     }
 
     /// The window process ends: the layout is written down, the daemon and
-    /// its sessions live on (W9).
+    /// its sessions live on.
     pub fn quit(&mut self, cx: &mut Context<Self>) {
         if self.quitting {
             return;
@@ -356,7 +356,7 @@ impl Shell {
         cx.quit();
     }
 
-    /// `workspace::ShutDownDaemon` (DM4, D302, D336): every program of this
+    /// `workspace::ShutDownDaemon`: every program of this
     /// machine ends, and the daemon and the windows with them; the tabs
     /// come back the next time, as after a reboot. With a program running
     /// the daemon says which, and `window` — or the window in front — asks
@@ -402,8 +402,8 @@ impl Shell {
     }
 
     /// The yes to Shut down daemon: whatever runs, it ends. The layout is
-    /// written first, with every session still in it (D105); the stop is
-    /// the daemon's master's to carry out (D319), and the window does not
+    /// written first, with every session still in it; the stop is
+    /// the daemon's master's to carry out, and the window does not
     /// wait for it — a window left open would only show the sessions go.
     pub fn shut_down_daemon_now(&mut self, cx: &mut Context<Self>) {
         self.leave(cx);
@@ -437,7 +437,7 @@ impl Shell {
                     let changes = self.table.update(host, &Update::Meta(meta.clone()));
                     self.carry_out_table(changes, cx);
                 }
-                // A dot on a tab nobody is looking at, until it is (T10).
+                // A dot on a tab nobody is looking at, until it is.
                 if meta.bell && self.settings().terminal.bell == Bell::Visual && !self.in_front(session) {
                     self.table.ring(session);
                 }
@@ -451,7 +451,7 @@ impl Shell {
             // Written as it comes, from any session, seen or not, as
             // Ghostty does by default; `clipboard_write` is the way out. A
             // daemon elsewhere sends it only when this window typed there
-            // last (D206).
+            // last.
             Update::Clipboard { primary, text, .. } => {
                 if self.settings().terminal.clipboard_write {
                     write_clipboard(primary, text, cx);
@@ -460,7 +460,7 @@ impl Shell {
             update @ (Update::SessionAdded { .. } | Update::SessionChanged { .. } | Update::SessionRemoved { .. }) => {
                 self.take_list_update(host, update, cx)
             }
-            // Whether this window is the one to notify (D300).
+            // Whether this window is the one to notify.
             update @ Update::Presence { notify } => {
                 // Another device is the one: the next key here says so at
                 // once, not half a minute after the last time it did.
@@ -472,8 +472,8 @@ impl Shell {
             }
             Update::InputRejected { session, incarnation, error, .. } => {
                 // What was typed did not reach the program. Said, never
-                // swallowed — and never sent again by us (PR5); a session
-                // that ended is said once, by name, not per keystroke (D217).
+                // swallowed — and never sent again by us; a session
+                // that ended is said once, by name, not per keystroke.
                 let session = at(session);
                 let name = self.session(session).map(|s| s.name.clone());
                 match name.filter(|_| error.reason() == Some(RefusedReason::Ended)) {
@@ -498,7 +498,7 @@ impl Shell {
                 }
             }
             // Only the seat's holder is asked, and that is this machine's
-            // window (A4); the link keeps what comes before its list.
+            // window; the link keeps what comes before its list.
             Update::OpenWindow { request_id, cwd, stop_all } => {
                 let request =
                     molf_core::link::window::OpenRequest { request_id, cwd: cwd.map(PathBuf::from), stop_all };
@@ -506,25 +506,25 @@ impl Shell {
             }
             // Stopped on purpose — from a window, the tray or `molf --stop` —
             // is molf switched off: every window closes with the daemon, the
-            // layout written down for the next start (D105). Left open, a
+            // layout written down for the next start. Left open, a
             // window would only show terminals that are gone. Another
             // host's daemon stopping closes nothing here: its Activity
-            // entry says so (spec/remote.md RM11).
+            // entry says so.
             Update::ShuttingDown => self.drive(host, molf_core::link::window::Event::ShuttingDown, cx),
-            // The typist's, taken by the connection itself (D361): it
+            // The typist's, taken by the connection itself: it
             // never gets this far.
             Update::InputTaken { .. } => {}
             // The daemon leaves for another and its sessions stay: typing
             // is held for the next one, and the host looks connected for a
-            // moment longer (DM13–DM20).
+            // moment longer.
             Update::Restarting => {
                 self.link(host).driver.client().hold_input();
                 self.drive(host, molf_core::link::Event::Restart, cx);
             }
-            // What `Subscribe` answered, a part at a time (D259). The
+            // What `Subscribe` answered, a part at a time. The
             // conditions are Activity entries beside the configuration's;
             // each daemon says whether it recognises, and which one does is
-            // chosen per dictation (D203). The extra keys are a phone's.
+            // chosen per dictation. The extra keys are a phone's.
             Update::StateChanged(change) => {
                 let link = self.link_mut(host);
                 if let Some(conditions) = change.conditions {
@@ -553,7 +553,7 @@ impl Shell {
         cx.emit(ShellEvent::PairingClosed { id, reason });
     }
 
-    /// A second `molf` handed its request over (A4): a new window with a
+    /// A second `molf` handed its request over: a new window with a
     /// terminal in its folder, or, without a folder, the last window raised.
     pub(in crate::gui) fn on_open_window(
         &mut self,

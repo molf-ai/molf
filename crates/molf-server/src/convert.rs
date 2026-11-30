@@ -92,7 +92,7 @@ pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
             at: Cell { col, row },
             // The engine cannot tell its own default from a block the program
             // asked for, so a block is sent as "no preference" and the
-            // window's setting applies to it (T11).
+            // window's setting applies to it.
             shape: match frame.cursor_shape {
                 molf_session::CursorShape::Block => None,
                 molf_session::CursorShape::Bar => Some(CursorShape::Bar),

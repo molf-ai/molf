@@ -1,7 +1,7 @@
-//! `daemon.json`: what belongs to the service the shells run in (C1).
+//! `daemon.json`: what belongs to the service the shells run in.
 //!
 //! The daemon reads and watches this file itself; a window never sends it
-//! configuration, and opens the file in an editor like any other (C5). Every
+//! configuration, and opens the file in an editor like any other. Every
 //! default is in `defaults/daemon.jsonc` and nowhere else.
 
 use molf_platform::Platform;
@@ -12,12 +12,12 @@ use crate::{Document, values::Program};
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct DaemonSettings {
-    /// What this host is called everywhere it is shown (D218); `None`
+    /// What this host is called everywhere it is shown; `None`
     /// is its hostname.
     pub name: Option<String>,
     /// How long the daemon outlives its last session, client and job.
     pub idle_exit_seconds: u64,
-    /// An icon in the system tray for as long as the daemon runs (TR1).
+    /// An icon in the system tray for as long as the daemon runs.
     pub tray: bool,
     pub terminal: TerminalService,
     pub sessions: Sessions,
@@ -29,14 +29,14 @@ pub struct DaemonSettings {
 }
 
 /// What a session leaves on disk to come back after a reboot, a logout or
-/// Shut down daemon (D327–D336, spec/daemon.md DM12e).
+/// Shut down daemon.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Sessions {
     /// Sessions come back with the same tabs, folders and names; off,
     /// nothing is written and what was written is deleted.
     pub restore: bool,
     /// Their recent output comes back too, sealed with the key in
-    /// `sessions/key` beside it (D348); off, output files and the key are
+    /// `sessions/key` beside it; off, output files and the key are
     /// deleted.
     pub keep_output: bool,
     /// How many lines of output, apart from the switch, so that turning it
@@ -44,7 +44,7 @@ pub struct Sessions {
     pub keep_output_lines: u32,
 }
 
-/// Which of the devices a person uses shows a system notification (D300).
+/// Which of the devices a person uses shows a system notification.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Notify {
     pub devices: NotifyDevices,
@@ -62,7 +62,7 @@ pub enum NotifyDevices {
     All,
 }
 
-/// The network listener for the phone (MB5, D126). Off by default: then
+/// The network listener for the phone. Off by default: then
 /// there is no TCP port at all.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Net {
@@ -72,7 +72,7 @@ pub struct Net {
     pub listen: Vec<String>,
 }
 
-/// What the phone shows and the daemon decides (MB6): the extra key rows
+/// What the phone shows and the daemon decides: the extra key rows
 /// above its keyboard. A property of this host, sent to the phone after
 /// `Hello` and on every reread.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -124,15 +124,15 @@ impl ExtraKey {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct TerminalService {
     /// `null` is the login shell from the password database. New sessions
-    /// only: a running shell is never restarted to apply a setting (S11).
+    /// only: a running shell is never restarted to apply a setting.
     pub shell: Option<Program>,
     pub scrollback: u32,
     pub shell_integration: bool,
-    /// Programs' notifications (OSC 9, OSC 777, D300) become notes, like an
+    /// Programs' notifications (OSC 9, OSC 777) become notes, like an
     /// agent waiting; off, they are ignored.
     pub notifications: bool,
     /// A program's notification whose title or body contains any of these
-    /// is dropped (D301): tern's `notification_filters`, without kitty's
+    /// is dropped: tern's `notification_filters`, without kitty's
     /// rule language — a piece of text is what a person copies off a note
     /// they no longer want.
     pub notification_filters: Vec<String>,
@@ -143,9 +143,9 @@ pub struct TerminalService {
     pub images: Images,
 }
 
-/// Pictures a program draws in a terminal by the kitty graphics protocol
-/// (D363): whether the daemon takes them at all, and how much it keeps.
-/// The one switch there is: a client shows what the daemon holds (D366).
+/// Pictures a program draws in a terminal by the kitty graphics protocol:
+/// whether the daemon takes them at all, and how much it keeps.
+/// The one switch there is: a client shows what the daemon holds.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Images {
     /// Off, a program that asks is not answered and learns there are no
@@ -189,20 +189,20 @@ pub enum OptionSide {
     Right,
 }
 
-/// The coding agents molf follows by what they report (S4, D297).
+/// The coding agents molf follows by what they report.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Agents {
     /// The agent's own name for the conversation renames the session as it
-    /// changes (D106).
+    /// changes.
     pub names_from_agent: bool,
 }
 
-/// The speech service behind `Transcribe` (V6, D101): the daemon's, so that
+/// The speech service behind `Transcribe`: the daemon's, so that
 /// every client dictates through one configuration and one key. The
 /// microphone is the window's (`microphone` in settings.json).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Voice {
-    /// Off until asked for (V8): no key, no microphone, no request. Told
+    /// Off until asked for: no key, no microphone, no request. Told
     /// to every client, which is how the window and the phone hide theirs.
     pub enabled: bool,
     pub provider: VoiceProvider,
@@ -255,7 +255,7 @@ impl Document for DaemonSettings {
 mod tests {
     use super::*;
 
-    /// MB6: the phone's rows before a daemon's are the file's defaults.
+    /// The phone's rows before a daemon's are the file's defaults.
     #[test]
     fn the_phones_rows_are_the_defaults() {
         let rows = Mobile::defaults().extra_keys;

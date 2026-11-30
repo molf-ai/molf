@@ -50,11 +50,11 @@ import molf.core.SessionRow
 import molf.core.carry
 import molf.core.stepRow
 
-/// The sessions of one host, in the person's order (D210), each row with
+/// The sessions of one host, in the person's order, each row with
 /// the agent's dot, the name, the folder and a ⋮ with the session's menu.
 /// A tap opens the session.
 ///
-/// Holding a row picks it up (D149): it lifts, the rest dim, and it
+/// Holding a row picks it up: it lifts, the rest dim, and it
 /// follows the finger; the others make room, and `onReorder` says where it
 /// landed — its index in the list. Near an edge the list scrolls on its
 /// own. TalkBack gets Move up and Move down on each row instead.

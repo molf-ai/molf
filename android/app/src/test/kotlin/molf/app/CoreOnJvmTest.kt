@@ -63,7 +63,7 @@ class CoreOnJvmTest {
 
     /// The core's answers about hosts and rows, across the boundary:
     /// nothing paired is nothing shown; a host never reached has
-    /// daemon.jsonc's rows (MB6).
+    /// daemon.jsonc's rows.
     @Test
     fun theCoreDecidesWhatThePhoneShows() {
         val core = Core(SavedStorage(), RecordingListener(), "jvm")
@@ -73,7 +73,7 @@ class CoreOnJvmTest {
         assertEquals("ESC", rows[0].keys[0].key)
     }
 
-    /// The place of a carried row (S3) is the core's rule, called from the
+    /// The place of a carried row is the core's rule, called from the
     /// gesture: before or after the row it is over, counted without it.
     @Test
     fun aCarriedRowIsPlacedByTheCore() {

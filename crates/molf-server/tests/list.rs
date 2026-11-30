@@ -1,5 +1,5 @@
-//! The list lives in the daemon (DM6, S3, S4): names and order, for as
-//! long as the daemon runs (DM13).
+//! The list lives in the daemon: names and order, for as
+//! long as the daemon runs.
 
 mod common;
 
@@ -29,7 +29,7 @@ fn the_folder_names_a_session_until_a_person_does() {
     assert!(until(|| sessions(&peer)[0].name == "proj"), "Reset name gives the folder back");
 }
 
-/// S4: the folder name is live — it follows `cd` once the shell reports it.
+/// The folder name is live — it follows `cd` once the shell reports it.
 #[test]
 fn the_folder_name_follows_cd() {
     let poll = std::time::Duration::from_millis(200);
@@ -40,7 +40,7 @@ fn the_folder_name_follows_cd() {
     let (first, second) = (folder(temp.path(), "first"), folder(temp.path(), "second"));
     let session = peer.spawn_program(&first, Some(common::sh()), &[]);
     // A shell without integration: the daemon reads the folder from the
-    // kernel, twice, before it believes it (T14).
+    // kernel, twice, before it believes it.
     peer.type_line(&session, &format!("cd {}", common::sh_path(&second)));
     assert!(until(|| sessions(&peer)[0].name == "second"), "{:?}", sessions(&peer)[0]);
 

@@ -1,5 +1,5 @@
 //! A session's terminal as its holder (`molf-hold`) keeps it, the part
-//! every system shares (docs/spec/daemon.md DM16–DM18): where holders live,
+//! every system shares: where holders live,
 //! starting one and connecting to one, the snapshots the daemon leaves with
 //! it, and the threads that read the program's output from it and write
 //! the program's input.
@@ -28,7 +28,7 @@ use molf_hold::client::{self, Control, Held, Message, Next, Reader};
 use super::exit_of;
 use crate::{Event, Exit, Kept, Launch, PtyId, Shared, Size, input::write_queued};
 
-/// A snapshot after this much output (DM17): what a new daemon replays on
+/// A snapshot after this much output: what a new daemon replays on
 /// top of the last one stays short.
 const CHECKPOINT_EVERY: u64 = 1 << 20;
 /// …and after this long without any, so a quiet screen is kept as it is.
@@ -48,7 +48,7 @@ pub struct HoldPlace {
     /// `hold.log`, for every holder's standard error; `None` drops it.
     pub log: Option<PathBuf>,
     /// Windows: the folder of molf's own ConPTY the holder loads, `None`
-    /// for the system's (WIN8). Unix reads nothing here.
+    /// for the system's. Unix reads nothing here.
     pub conpty: Option<PathBuf>,
 }
 
@@ -121,7 +121,7 @@ pub(crate) struct Ends<W> {
 }
 
 /// A holder connected to and not yet a session: what the daemon checks
-/// before taking it (DM18).
+/// before taking it.
 pub struct Pending {
     pub(super) held: Held,
 }
@@ -160,7 +160,7 @@ impl Pending {
 /// Connects to the holder at `socket` — after a restart, or after a crash —
 /// waiting at most `within` for each part of its greeting. Nothing is taken
 /// until the session adopts it; what refuses says why, for the daemon to
-/// decide what becomes of the holder (DM18).
+/// decide what becomes of the holder.
 pub(super) fn connect(socket: &Path, within: Duration) -> Result<Pending, client::Refused> {
     Ok(Pending { held: client::connect(socket, within)? })
 }
@@ -232,7 +232,7 @@ pub(super) fn split(held: Held) -> Split {
 }
 
 /// The program's environment on top of the daemon's (Unix: the login
-/// shell's, D208): what identifies the session, then the launch's own.
+/// shell's): what identifies the session, then the launch's own.
 #[cfg(unix)]
 pub(super) fn session_env(id: PtyId, launch: &Launch, command: &mut Command) {
     command.envs(super::default_env(id)).envs(launch.env.iter().map(|(key, value)| (key, value)));
@@ -249,7 +249,7 @@ pub(super) fn checkpoint(shared: &Shared, hold: &Hold) {
         let term = shared.term.lock().unwrap();
         let fed = shared.fed.load(Ordering::Acquire);
         // The marks in front of the screen, at their rows on the primary
-        // screen of this snapshot (D330) — under a full-screen program
+        // screen of this snapshot — under a full-screen program
         // too: the engine's blob does not keep them.
         let marks = shared.marks.lock().unwrap().primary(&term);
         match term.snapshot_after(crate::marks::header(&marks)) {

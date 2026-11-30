@@ -1,4 +1,4 @@
-//! What a mark on a row of history says (D330), in the viewer's words: the
+//! What a mark on a row of history says, in the viewer's words: the
 //! daemon sends the row and the kind, the caption is put together here, in
 //! this window's language and time zone — which is why it is not text in
 //! the output, where a search would find it and a program could fake it.

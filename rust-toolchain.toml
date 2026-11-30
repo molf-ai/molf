@@ -1,7 +1,7 @@
 [toolchain]
-# GPUI needs a recent compiler; the same channel every other spike uses.
+# GPUI needs a recent compiler.
 channel = "1.95.0"
 components = ["rust-src", "clippy", "rustfmt"]
-# The phone's core (spec/mobile.md, MB-0): the phone itself and the emulator;
-# `molf-server` for a server, static (spec/remote.md, D202).
+# The phone's core: the phone itself and the emulator; `molf-server` for a
+# server, static.
 targets = ["aarch64-linux-android", "x86_64-linux-android", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# The layout of every window (W1, D79): which tab sits in which group, how
+# The layout of every window: which tab sits in which group, how
 # groups are split, which window is which. No GPUI: the window draws this
 # model and turns gestures into its calls, and every call is checked here,
 # without a window.

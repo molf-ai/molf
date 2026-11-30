@@ -1,4 +1,4 @@
-//! The settings window (C13).
+//! The settings window.
 
 use super::*;
 
@@ -52,7 +52,7 @@ fn a_switch_writes_settings_json(cx: &mut TestAppContext) {
     assert!(text.contains("\"cursor\": \"bar\""), "{text}");
 }
 
-/// D301: the Notifications page turns asking for attention off in
+/// The Notifications page turns asking for attention off in
 /// `settings.json`.
 #[gpui_kit::test]
 fn the_attention_switch_writes_settings_json(cx: &mut TestAppContext) {
@@ -130,7 +130,7 @@ fn a_taken_key_asks_first(cx: &mut TestAppContext) {
     assert!(text.contains("\"ctrl-shift-d\": \"workspace::NewTerminal\""), "{text}");
 }
 
-/// D302, D336: Shut down daemon on the Sessions page is the one of the tray
+/// Shut down daemon on the Sessions page is the one of the tray
 /// and the palette — the daemon is asked once, and with only shells at
 /// their prompts molf ends without a question.
 #[gpui_kit::test]

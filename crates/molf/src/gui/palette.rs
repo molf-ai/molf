@@ -1,4 +1,4 @@
-//! The command palette (C11): every command the registry offers, by its name
+//! The command palette: every command the registry offers, by its name
 //! and its key, with fuzzy search over the name and the identifier. A command
 //! that cannot run here is shown dimmed, with why. A choice dispatches the
 //! same action a key would, into the focus the palette was opened from.
@@ -101,7 +101,7 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
         })
         .collect();
     // Commands whose argument only the moment knows: the themes there are,
-    // the other windows there are (W11, C12).
+    // the other windows there are.
     for (name, _) in themes::available(cx) {
         let label = t!("cmd-appearance-select-theme", name = name.as_ref()).into();
         offered.push((("appearance::SelectTheme", Some(serde_json::json!({ "name": name.as_ref() }))), label));

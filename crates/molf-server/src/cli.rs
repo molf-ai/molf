@@ -1,20 +1,20 @@
-//! `status` and `stop` (TR8): the daemon from a terminal, where there is no
+//! `status` and `stop`: the daemon from a terminal, where there is no
 //! tray. `status` connects as a watcher and keeps no daemon that was about
-//! to leave; `stop` asks the daemon's master, as every stop is asked
-//! (D319). Neither starts one, but for `stop` when sessions live in holders
-//! with no daemon at all (D312). `pair` and `devices` (MB4) are the
+//! to leave; `stop` asks the daemon's master, as every stop is asked.
+//! Neither starts one, but for `stop` when sessions live in holders
+//! with no daemon at all. `pair` and `devices` are the
 //! pairing dialog and the device list for a machine without a window;
 //! `pair` starts the daemon like the window does, since without one there
 //! would be nothing to pair with.
 //!
 //! Every one of them finds the daemon the way the window does
 //! (`molf_client::daemon`), so a daemon of another protocol is never spoken
-//! to (D204): `status` names it, `stop` stops it all the same, and `pair`
+//! to: `status` names it, `stop` stops it all the same, and `pair`
 //! and `devices` say so and leave it running — its sessions are the
 //! person's. `restart` puts this build in its place, the sessions kept.
 //!
 //! They live here and not in `molf` so that a server without a window has
-//! them too: a phone pairs with a server the same way (spec/remote.md RM1).
+//! them too: a phone pairs with a server the same way.
 //! `molf --status` and the rest hand over to these.
 
 use std::{
@@ -81,8 +81,8 @@ fn no_daemon(error: NoDaemon, typed: Typed) -> String {
     }
 }
 
-/// 0 — running, 1 — not running, 2 — running and not answering (starting,
-/// D312), or a daemon of another build, which is not spoken to (D229).
+/// 0 — running, 1 — not running, 2 — running and not answering (starting),
+/// or a daemon of another build, which is not spoken to.
 pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
     let client = match connect(dirs) {
         Ok(connected) => connected,
@@ -97,7 +97,7 @@ pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
         }
     };
     let answer = client.call_blocking(Call::ListSessions, ANSWER);
-    // Said goodbye before `exit` cuts the thread off (PR1): a reset in the
+    // Said goodbye before `exit` cuts the thread off: a reset in the
     // daemon's log for every `--status` would make the log cry wolf.
     client.close(GOODBYE);
     match answer {
@@ -106,8 +106,8 @@ pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
             0
         }
         other => {
-            // What came instead is for `MOLF_LOG`, not for the person (rule 3
-            // of AGENTS.md: no fragments in a catalogue slot).
+            // What came instead is for `MOLF_LOG`, not for the person: a
+            // catalogue slot takes no ready-made fragments.
             tracing::debug!(?other, "the daemon answered ListSessions with something else");
             eprintln!("{}", t!("cli-daemon-no-answer"));
             2
@@ -116,7 +116,7 @@ pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
 }
 
 /// The lock held and nobody at the socket: a worker in the pause after a
-/// crash, or one still starting (D312). Said as it is, with the sessions
+/// crash, or one still starting. Said as it is, with the sessions
 /// counted by their holders' names — not by connecting to them, which
 /// only a daemon does. 2, as for a daemon that does not answer.
 fn starting(dirs: &Dirs) -> i32 {
@@ -136,11 +136,11 @@ fn held(dirs: &Dirs) -> usize {
         .count()
 }
 
-/// A daemon that is not there is success with nothing to do (DM22 in the
-/// archive): the person wanted it gone, and it is — unless sessions live in
+/// A daemon that is not there is success with nothing to do: the
+/// person wanted it gone, and it is — unless sessions live in
 /// holders with no daemon at all, which a daemon is started for, to stop
-/// them (D312). Otherwise asked of the master as every stop is, whatever
-/// the daemon's build and whether its worker answers (D319): a worker in
+/// them. Otherwise asked of the master as every stop is, whatever
+/// the daemon's build and whether its worker answers: a worker in
 /// the pause after a crash, one still starting and one that hangs are
 /// stopped the same way.
 pub fn stop(dirs: &Dirs) -> i32 {
@@ -169,9 +169,9 @@ pub fn stop(dirs: &Dirs) -> i32 {
     }
 }
 
-/// The daemon replaced by this build's, its sessions kept (DM13–DM20):
+/// The daemon replaced by this build's, its sessions kept:
 /// for scripts and uninstallers, what a window does when it brings its
-/// build (DM20). A signal rather than a call, so it works across
+/// build. A signal rather than a call, so it works across
 /// protocols; then the wait for the lock to come free, this build started
 /// and waited for, and the lock's record read. Clients that heard the
 /// restart start no daemon for a while (`RESTART_HOLD`), so this build is
@@ -224,7 +224,7 @@ fn restarted(dirs: &Dirs, build: &str, reached: Result<(), NoDaemon>) -> i32 {
     }
 }
 
-/// The pairing code in the terminal (MB4): starts the daemon when none
+/// The pairing code in the terminal: starts the daemon when none
 /// answers, shows the QR and the link, and waits until the window closes —
 /// paired, failed, or expired. 0 — paired; 1 — not paired; 2 — no daemon.
 pub fn pair(dirs: &Dirs, typed: Typed) -> i32 {
@@ -404,8 +404,8 @@ enum Reach {
     Silent,
 }
 
-/// The daemon of this protocol (D286), started when `start` and none runs — this same
-/// file with `daemon` (A1), on the same directories; with `bring`, one of
+/// The daemon of this protocol, started when `start` and none runs — this same
+/// file with `daemon`, on the same directories; with `bring`, one of
 /// any other build is replaced by this one first.
 fn reach(dirs: &Dirs, start: bool, watcher: bool, bring: Option<&str>, sink: Sink) -> Result<Arc<Client>, Reach> {
     let mut spawn = || daemon::spawn(&std::env::current_exe()?, dirs);
@@ -448,7 +448,7 @@ fn dates(device: &DeviceInfo) -> String {
 mod no_daemon_tests {
     use super::*;
 
-    /// TR8: every reason is a sentence of the catalogue; what goes into a
+    /// Every reason is a sentence of the catalogue; what goes into a
     /// slot is the system's own words for the error, never an English
     /// sentence of molf's.
     #[test]
@@ -470,7 +470,7 @@ mod no_daemon_tests {
         }
     }
 
-    /// D313: a restart is done only when the daemon that came is of this
+    /// A restart is done only when the daemon that came is of this
     /// build, as its lock's record says; one of another build that took the
     /// lock is a failure, whether it speaks this protocol or not.
     #[test]

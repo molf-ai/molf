@@ -1,4 +1,4 @@
-//! The layout as the window carries it out (W12, D79): what the layout
+//! The layout as the window carries it out: what the layout
 //! decides — the restore at the start, the reconcile after a list, where a
 //! drop lands in the list — is `molf_core::layout`; here are
 //! `windows.json` that keeps it, the views of the terminals, and
@@ -31,7 +31,7 @@ use crate::{
     t,
 };
 
-/// `windows.json` (W12): the saved layout, versioned. The fields of `Saved`
+/// `windows.json`: the saved layout, versioned. The fields of `Saved`
 /// are spelled out rather than `#[serde(flatten)]`ed: flatten buffers the
 /// document and loses the key types of maps: `hosts` with a key `"1"` would
 /// not read as `u16`, and the file would be set aside on every start once
@@ -56,7 +56,7 @@ impl WindowsState {
 }
 
 impl Versioned for WindowsState {
-    // Stays 1 until the first release (D209): a change of shape before it
+    // Stays 1 until the first release: a change of shape before it
     // sets the old file aside instead of reading it.
     const VERSION: u32 = 1;
 }
@@ -89,7 +89,7 @@ pub(in crate::gui) struct Layout {
     /// succeeds and another fails.
     pub(in crate::gui) write_failed: bool,
     pub(in crate::gui) windows: HashMap<WindowId, (AnyWindowHandle, Entity<WindowView>)>,
-    /// Windows the platform says nobody can see (T2a).
+    /// Windows the platform says nobody can see.
     pub(in crate::gui) unseen: HashSet<WindowId>,
     pub(in crate::gui) drag: Option<Dragged>,
 }
@@ -133,7 +133,7 @@ impl Shell {
     pub fn apply<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workspace) -> R) -> R {
         let (result, outcome) = self.layout.core.op(self.table.sessions(), f);
         // Another window in front is no change of any layout, but it is of
-        // what the person looks at: recency and "seen" follow it (S6, S10).
+        // what the person looks at: recency and "seen" follow it.
         if outcome.layout || outcome.active {
             self.after_layout_change(outcome.layout, cx);
         }
@@ -150,7 +150,7 @@ impl Shell {
         }
     }
 
-    /// Where a window is now: written down for the next start (W12), and no
+    /// Where a window is now: written down for the next start, and no
     /// more — it changes no layout, so no window is told.
     pub fn set_bounds(&mut self, window: WindowId, bounds: molf_layout::Bounds, cx: &mut Context<Self>) {
         if self.layout.core.set_bounds(window, bounds) {
@@ -158,7 +158,7 @@ impl Shell {
         }
     }
 
-    /// Something dropped at `place` (W5, S2): into a group, beside it, or
+    /// Something dropped at `place`: into a group, beside it, or
     /// into a window. Where it stands in the strip is the list's to say.
     pub fn drop_at(&mut self, dragged: Dragged, place: Place, cx: &mut Context<Self>) {
         match dragged {
@@ -170,7 +170,7 @@ impl Shell {
     }
 
     /// Something let go in a gap of a strip: before its `index`-th tab, or
-    /// past the end after the last one (D123). A strip is the list laid on
+    /// past the end after the last one. A strip is the list laid on
     /// its side, so the gap is a place in the list — that of the tab it was
     /// dropped before, or after the last tab — and the drop is the row's
     /// move there. The session joins the group at the same time.
@@ -187,7 +187,7 @@ impl Shell {
         }
     }
 
-    /// `MoveTabLeft` / `MoveTabRight` (D123): the selected tab steps past
+    /// `MoveTabLeft` / `MoveTabRight`: the selected tab steps past
     /// its neighbour in the strip — a step in the list
     /// (`molf_core::layout::Layout::shift`).
     pub fn shift_tab(&mut self, window: WindowId, delta: isize, cx: &mut Context<Self>) {
@@ -208,20 +208,20 @@ impl Shell {
     }
 
     /// Whether the person is looking at this session: its tab is the selected
-    /// one of the active group of the active window (S10). Shown in a second,
+    /// one of the active group of the active window. Shown in a second,
     /// inactive group is not looking.
     pub fn in_front(&self, session: Key) -> bool {
         self.layout.model().front_session() == Some(session)
     }
 
-    /// Looked at for real: on view in the window that has the desktop's focus
-    /// (S10, S11). Another molf window in front does not count.
+    /// Looked at for real: on view in the window that has the desktop's focus.
+    /// Another molf window in front does not count.
     pub(in crate::gui) fn in_front_focused(&self, session: Key, cx: &App) -> bool {
         self.in_front(session)
             && self.handle(self.layout.model().active_window()).is_some_and(|handle| cx.active_window() == Some(handle))
     }
 
-    /// A window went out of sight or came back (T2a): its tabs let go of
+    /// A window went out of sight or came back: its tabs let go of
     /// their screens, or take them again.
     pub(in crate::gui) fn set_window_visible(&mut self, window: WindowId, visible: bool, cx: &mut Context<Self>) {
         let changed = if visible { self.layout.unseen.remove(&window) } else { self.layout.unseen.insert(window) };
@@ -231,8 +231,8 @@ impl Shell {
     }
 
     fn after_layout_change(&mut self, layout_changed: bool, cx: &mut Context<Self>) {
-        // The session on view is the most recent one (S6), and its tab loses
-        // its bell dot (T10).
+        // The session on view is the most recent one, and its tab loses
+        // its bell dot.
         if let Some(session) = self.layout.model().front_session() {
             self.table.touch(session);
             self.table.silence(session);
@@ -249,12 +249,12 @@ impl Shell {
         cx.defer(reconcile);
     }
 
-    /// The layout to its writer, which serialises it on its own thread (A5).
+    /// The layout to its writer, which serialises it on its own thread.
     /// A failed write is said once, not on every change after it.
     pub(in crate::gui) fn save(&mut self, cx: &mut Context<Self>) {
         let Some(writer) = &self.layout.writer else { return };
         let failure = writer.last_error();
-        // A host still on trial is not the window's yet (D221).
+        // A host still on trial is not the window's yet.
         let hosts = self
             .links
             .iter()
@@ -303,19 +303,19 @@ impl Shell {
         self.layout.model().window_of(session)
     }
 
-    /// The host a new terminal of `window` goes to (D201): the one its
+    /// The host a new terminal of `window` goes to: the one its
     /// active tab is on, this machine from an empty window.
     pub fn host_for(&self, window: WindowId) -> HostId {
         window::front_host(&self.layout.core, window)
     }
 
-    /// The folder a new terminal opens in, from where the person is (S5).
+    /// The folder a new terminal opens in, from where the person is.
     #[cfg(test)]
     pub fn cwd_for(&self, window: WindowId) -> PathBuf {
         self.new_terminal_at(window, None).1
     }
 
-    /// Where a new terminal of `window` opens (S5, D201): on `on`, or on
+    /// Where a new terminal of `window` opens: on `on`, or on
     /// the host of the tab in front, and in which folder
     /// (`molf_core::window::new_terminal`).
     pub fn new_terminal_at(&self, window: WindowId, on: Option<HostId>) -> (HostId, PathBuf) {
@@ -338,7 +338,7 @@ impl Shell {
         .ok();
     }
 
-    /// Bring a session into view (S2): select it where it is open; a hidden
+    /// Bring a session into view: select it where it is open; a hidden
     /// one opens in the active group of `window`. Either way the window that
     /// holds it then comes to the front — a click on a notification comes
     /// from outside molf, and a session shown behind other windows is not
@@ -358,7 +358,7 @@ impl Shell {
         }
     }
 
-    /// W12: the saved layout, minus the sessions this machine's daemon no
+    /// The saved layout, minus the sessions this machine's daemon no
     /// longer has, and those of another host whose list came first;
     /// the tabs of a host not heard from yet wait for its list (it may
     /// be slow, or away). No file — one window with one terminal where `molf`
@@ -416,7 +416,7 @@ impl Shell {
 
     /// After a reconnect every subscription is made again. Sessions the daemon
     /// no longer has lose their tabs; a new run means new processes, which the
-    /// views learn from the incarnations in the snapshot (PR7).
+    /// views learn from the incarnations in the snapshot.
     pub(in crate::gui) fn reconcile_after_reconnect(&mut self, host: HostId, cx: &mut Context<Self>) {
         let effects = self.layout.core.listed(host, self.table.sessions(), self.launch.start_dir.clone());
         let table = &self.table;
@@ -449,7 +449,7 @@ impl Shell {
 /// Open a GPUI window for every model window that has none; close the GPUI
 /// windows whose model window is gone. The model window exists before its
 /// GPUI window is asked for, and the tab left its old place in the same model
-/// call — the order of W6, kept by construction.
+/// call: that order is kept by construction.
 pub fn reconcile(cx: &mut App) {
     let shell = shell(cx);
     let (wanted, open): (Vec<(WindowId, Option<molf_layout::Bounds>)>, HashSet<WindowId>) = {
@@ -491,8 +491,7 @@ pub fn reconcile(cx: &mut App) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
     // A tab that is gone stops costing screens at once, one behind another
-    // tab after a while; shown again, its view attaches on its first frame
-    // (T2a).
+    // tab after a while; shown again, its view attaches on its first frame.
     let views: Vec<(Entity<TerminalView>, bool, bool)> = {
         let s = shell.read(cx);
         let placed: HashSet<Key> = s.layout.model().sessions().into_iter().collect();

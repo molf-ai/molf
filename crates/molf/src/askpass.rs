@@ -1,4 +1,4 @@
-//! molf as `ssh`'s `SSH_ASKPASS` (D201, D213): when another host wants
+//! molf as `ssh`'s `SSH_ASKPASS`: when another host wants
 //! a password, a key's passphrase or a yes for a host it has not seen, `ssh`
 //! runs this executable with its question as the one argument, and takes
 //! what it prints as the answer.
@@ -6,7 +6,7 @@
 //! The question is not asked here. It goes to the window that started
 //! `ssh`, through a socket of that window's (`MOLF_ASKPASS` names it), and
 //! the window asks it in a sheet of its own, where the person is already
-//! looking (D213). A window of `askpass`'s own was rejected: it surfaced
+//! looking. A window of `askpass`'s own was rejected: it surfaced
 //! over everything and came back every five seconds after a refusal.
 
 use std::{
@@ -24,7 +24,7 @@ pub const VARIABLE: &str = "MOLF_ASKPASS";
 pub const HOST: &str = "MOLF_ASKPASS_HOST";
 
 /// Where a window process listens for questions. One per process: two
-/// window processes may run at once for a moment (A4).
+/// window processes may run at once for a moment.
 pub fn socket(runtime: &Path) -> PathBuf {
     runtime.join(format!("askpass-{}.sock", std::process::id()))
 }

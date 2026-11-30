@@ -2,12 +2,12 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">molf</string>
 
-    <!-- Home: the current host in the bar (D149) -->
+    <!-- Home: the current host in the bar -->
     <string name="pair_a_host">Pair a host</string>
     <string name="host_actions">Host actions</string>
     <string name="more">More</string>
 
-    <!-- The phone's settings (D214) -->
+    <!-- The phone's settings -->
     <string name="settings">Settings</string>
     <string name="settings_dictation">Dictation</string>
     <string name="runs_on">Runs on</string>
@@ -18,7 +18,7 @@
     <string name="runs_on_off">Dictation runs on %1$s, and it is off there.</string>
     <string name="runs_on_choice_away">%1$s (cannot hear now)</string>
     <string name="runs_on_none">Which host turns dictation into text is chosen here once dictation is on in two hosts or more.</string>
-    <!-- A picture of the terminal opened to be looked at alone (MB16) -->
+    <!-- A picture of the terminal opened to be looked at alone -->
     <string name="picture_viewer">Image</string>
     <string name="picture_unusable">This image can\'t be shown.</string>
     <string name="forget_on_phone">Forget on this phone</string>
@@ -26,18 +26,18 @@
     <string name="forget_confirm_body">The phone stops showing its sessions. To see them again, pair it anew from the host.</string>
     <string name="forget">Forget</string>
     <string name="switch_host">Switch host</string>
-    <!-- The kind a host is in, beside it: wait or act (D254, D260), the window's words -->
+    <!-- The kind a host is in, beside it: wait or act, the window's words -->
     <string name="host_not_connected">Not connected</string>
     <string name="host_action_needed">Action needed</string>
-    <!-- A lost link's first seconds, under the host's name (D342) -->
+    <!-- A lost link's first seconds, under the host's name -->
     <string name="host_connecting">Connecting…</string>
     <!-- Why, where the phone says more: in Activity, and as the screen itself
-         when the host stays out of reach or does not let the phone in (D342) -->
+         when the host stays out of reach or does not let the phone in -->
     <string name="host_connecting_to">Connecting to %1$s…</string>
     <string name="host_cant_reach">Can\'t reach %1$s</string>
     <string name="host_cant_reach_body">molf keeps trying by itself. Check that %1$s is on and on the same network or VPN as this phone.</string>
     <string name="host_try_now">Try now</string>
-    <!-- The daemon would not let this phone in: revoked there (D250) -->
+    <!-- The daemon would not let this phone in: revoked there -->
     <string name="host_not_let_in">%1$s doesn\'t let this phone in</string>
     <string name="host_not_let_in_body">This phone was removed there. Pair it again to see the sessions of %1$s.</string>
     <string name="host_pair_again">Pair again</string>
@@ -70,7 +70,7 @@
     <string name="no_sessions">No sessions on this host.</string>
     <string name="no_sessions_yet">No sessions seen yet. They appear once the host answers.</string>
 
-    <!-- Session actions (MB-4) -->
+    <!-- Session actions -->
     <string name="new_session">New session</string>
     <string name="session_actions">Session actions</string>
     <string name="rename">Rename</string>
@@ -83,7 +83,7 @@
     <string name="stop_confirm_body">%1$s is running in “%2$s”. Stopping the session ends it too.</string>
     <string name="stop_confirm_body_unnamed">A program is running in “%1$s”. Stopping the session ends it too.</string>
 
-    <!-- Notifications (MB9) -->
+    <!-- Notifications -->
     <string name="channel_waiting">Agents waiting for you</string>
     <string name="channel_done">Finished turns</string>
     <string name="notify_waiting">Waiting for you</string>
@@ -102,7 +102,7 @@
     <string name="voice_elapsed">%1$d:%2$02d</string>
     <string name="voice_nothing_heard">Nothing was recognised.</string>
     <string name="voice_terminal_gone">The terminal the dictation was for is gone. The text is in the clipboard.</string>
-    <!-- About a daemon: the window's words (D258); with several hosts, which one -->
+    <!-- About a daemon: the window's words; with several hosts, which one -->
     <string name="voice_no_api_key">Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.</string>
     <string name="voice_no_api_key_on">Dictation needs an API key on %1$s: set “voice.gemini.api_key” in its daemon.json, or GEMINI_API_KEY in its daemon’s environment.</string>
     <string name="voice_disabled">Voice input is off: set “voice.enabled” in daemon.json.</string>
@@ -131,7 +131,7 @@
     <string name="pair_refused">The host refused: the code was used, expired, or wrong. Ask for a new one.</string>
     <string name="pair_failed">Pairing did not work.</string>
 
-    <!-- Files into a session (D315) -->
+    <!-- Files into a session -->
     <string name="send_a_file">Send a file</string>
     <string name="send_to">Send to a session on %1$s</string>
     <string name="send_one_sized">%1$s · %2$s MB</string>
@@ -144,7 +144,7 @@
     <string name="send_unreadable">Couldn\'t read %1$s on this phone. Nothing was sent.</string>
     <string name="retry">Retry</string>
 
-    <!-- Activity: tasks, failures and news beside a terminal (D342) -->
+    <!-- Activity: tasks, failures and news beside a terminal -->
     <string name="activity">Activity</string>
     <string name="activity_empty">Nothing is going on.</string>
     <string name="activity_sending">Sending %1$s</string>
@@ -153,6 +153,6 @@
     <string name="activity_where">%1$s · %2$s</string>
     <string name="dismiss">Dismiss</string>
 
-    <!-- The menu of a selection begun on a link (T8) -->
+    <!-- The menu of a selection begun on a link -->
     <string name="copy_link">Copy link</string>
 </resources>

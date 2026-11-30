@@ -1,4 +1,4 @@
-//! Sessions that outlive the daemon (DM13–DM20): what each
+//! Sessions that outlive the daemon: what each
 //! holder is told to keep, how the daemon leaves them for the next one, and
 //! how it takes over the ones a daemon before it left.
 //!
@@ -132,8 +132,8 @@ impl Hub {
         }
     }
 
-    /// Leaves for another daemon and keeps every session for it
-    /// (DM13–DM20): each holder gets the screen and the note
+    /// Leaves for another daemon and keeps every session for it:
+    /// each holder gets the screen and the note
     /// as they are now, and is let go without a word. Clients hear
     /// `Restarting` and hold what is typed until the next daemon is up.
     /// Whether it did: a daemon already on its way out goes its own way.
@@ -186,23 +186,22 @@ impl Hub {
         }
     }
 
-    /// Takes over the sessions whose holders a daemon before this one left
-    /// (DM18), before any client is served. Each name in `runtime/h` is
+    /// Takes over the sessions whose holders a daemon before this one left,
+    /// before any client is served. Each name in `runtime/h` is
     /// connected to, and the connection decides — never a pid, never a
-    /// guess from the name (D311):
+    /// guess from the name:
     ///
     /// 1. nobody listens — the name of a holder gone: removed;
     /// 2. another user's: left alone;
     /// 3. took the connection and said nothing in time: ended through it;
-    /// 4. needs a newer daemon: left running and said (D313) — never hung
+    /// 4. needs a newer daemon: left running and said — never hung
     ///    up over a version;
     /// 5. the daemon before was stopping: hung up;
     /// 6. an id taken already, or none a session can have: hung up;
     /// 7. its program ended while no daemon listened: released;
-    /// 8. the rest taken, in the order they were made (S3).
+    /// 8. the rest taken, in the order they were made.
     ///
-    /// Returns what the sessions on disk must not be brought back over
-    /// (DM12d).
+    /// Returns what the sessions on disk must not be brought back over.
     pub fn adopt_holders(self: &Arc<Self>) -> Adoption {
         let mut found: Vec<PathBuf> = std::fs::read_dir(self.dirs.holders())
             .into_iter()
@@ -275,7 +274,7 @@ impl Hub {
                 tracing::info!(session = id, ?exit, "ended while no daemon listened");
                 pending.release();
                 // It ended by itself: not brought back, and its record goes
-                // as an exit's would (DM12c).
+                // as an exit's would.
                 ended.push(id);
                 continue;
             }
@@ -289,7 +288,7 @@ impl Hub {
             let _ = std::fs::remove_file(self.dirs.stopping());
         }
         self.registry.lock().unwrap().set_newer_sessions(newer.len() as u32);
-        // The list's order is the order sessions were made in (S3); a
+        // The list's order is the order sessions were made in; a
         // session without a note goes last.
         taken.sort_by_key(|(_, note)| note.as_ref().map_or(u64::MAX, |note| note.order));
         for (pending, note) in taken {

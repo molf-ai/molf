@@ -1,4 +1,4 @@
-//! Dictation (V1–V5), end to end: the key opens the microphone, the
+//! Dictation, end to end: the key opens the microphone, the
 //! pill says so, the key again sends the recording to the real service and the
 //! text lands in the terminal it was started in.
 //!

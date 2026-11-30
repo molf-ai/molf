@@ -48,9 +48,9 @@ fun Dot(color: Color, hollow: Boolean, thick: Boolean) {
     }
 }
 
-/// The session's mark as a dot, the core's rule (S8): waiting — or a
+/// The session's mark as a dot, the core's rule: waiting — or a
 /// program asking — is a thick ring, a finished turn not yet seen a filled
-/// dot — red when it ended in an error (D299) — working the accent,
+/// dot — red when it ended in an error — working the accent,
 /// anything else a thin ring.
 @Composable
 fun AgentDotView(mark: SessionMark?) {

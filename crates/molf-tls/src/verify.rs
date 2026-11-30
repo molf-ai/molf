@@ -1,4 +1,4 @@
-//! The two verifiers (D126). Each does exactly two things: compares the
+//! The two verifiers. Each does exactly two things: compares the
 //! fingerprint with what is pinned, and checks the handshake signature
 //! with the key inside the certificate — without the second, a certificate
 //! could be presented by somebody who does not hold its key. Nothing else
@@ -18,7 +18,7 @@ use crate::Fingerprint;
 
 /// Asked at every handshake on the daemon's side whether a fingerprint
 /// may connect: a paired device, or an unknown one while the pairing
-/// window is open (MB4). What it decides is the whole admission.
+/// window is open. What it decides is the whole admission.
 pub type Trust = Arc<dyn Fn(&Fingerprint) -> bool + Send + Sync>;
 
 pub(crate) struct PinnedClients {

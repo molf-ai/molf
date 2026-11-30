@@ -1,4 +1,4 @@
-//! Pictures on the grid (T16, D363): where a placement lands in a client's
+//! Pictures on the grid: where a placement lands in a client's
 //! own cells, and in which pass of a frame it is drawn.
 //!
 //! The daemon says where a picture stands in cells and how large it is in
@@ -122,7 +122,7 @@ pub fn detail(placement: &Placement, cell: (f32, f32)) -> Option<f32> {
 /// order a frame draws them in. A picture is where its pixels are shown,
 /// not all over the cells it covers.
 ///
-/// A picture under the cells' backgrounds is not pointed at (D365): it is
+/// A picture under the cells' backgrounds is not pointed at: it is
 /// the wallpaper of whatever stands over it, and one that fills the screen
 /// would take every click meant for the text.
 pub fn under(placements: &[Placement], point: (f32, f32), top: u64, cell: (f32, f32)) -> Option<&Placement> {

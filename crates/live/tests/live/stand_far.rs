@@ -1,5 +1,5 @@
 //! The far side of the Windows stand's `hosts` step (`cargo xtask
-//! windows-live hosts`, spec/windows.md slice 9): an `sshd` of this host,
+//! windows-live hosts`): an `sshd` of this host,
 //! which the stand reaches at 10.0.2.2 through QEMU, the key and the `ssh`
 //! configuration for the stand's user written where the step copies them
 //! from, a session started there once the stand's window has started a

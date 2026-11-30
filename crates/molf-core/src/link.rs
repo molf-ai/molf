@@ -1,25 +1,25 @@
-//! The link to one host's daemon (PR7, PR16, D222, D240): where it
+//! The link to one host's daemon: where it
 //! stands, when it is tried and why not — for the window and the phone
-//! alike — and, apart from it, what only one of them holds (D259).
+//! alike — and, apart from it, what only one of them holds.
 //!
 //! The link decides; it does nothing. Its holder's `apply` takes what
 //! happened and answers with what to do, in the order to do it: connect,
 //! wait so long, ask for the list. Time comes in as an event — a timer the
 //! client set on the link's word has fired — and every try carries its
 //! number: news of a try given up on is dropped here, by type, and not by
-//! the client's care (D240).
+//! the client's care.
 //!
 //! What differs between the clients is not asked by client. The common
 //! link is [`Link`], with the [`Policy`] the client hands in, named by what
 //! it decides. Around it, each client holds the parts it has, and only
 //! those: the window's link ([`window::Link`]) has the seat at this
-//! machine's daemon (A4), `ssh`'s questions (D213), a server put there
-//! (D212) and the name given in "Add a host" (D218); the phone's
-//! ([`phone::Link`]) has its trips to the background (MB7). An effect of a
+//! machine's daemon, `ssh`'s questions, a server put there
+//! and the name given in "Add a host"; the phone's
+//! ([`phone::Link`]) has its trips to the background. An effect of a
 //! part a client does not hold has no variant in its `Effect`: the phone
 //! cannot be told to take a seat, and does not need to say it ignores it.
 //! The window's link is the window's and the phone's the phone's — not a
-//! generic over the kind of client, nor an `if` on it (D249): each holds
+//! generic over the kind of client, nor an `if` on it: each holds
 //! the common link and its own parts, and its `apply` composes them.
 
 use std::time::{Duration, SystemTime};
@@ -45,15 +45,14 @@ pub const RESTART_PAUSE: Duration = Duration::from_millis(500);
 
 /// How long a daemon that said it is restarting may be away before its host
 /// is shown as not connected: the next one takes its sessions over within
-/// a second, and a flash of "Not connected" would be news of nothing
-/// (DM13–DM20).
+/// a second, and a flash of "Not connected" would be news of nothing.
 pub const RESTART_GRACE: Duration = Duration::from_secs(2);
 
 /// How long after a restart a client starts no daemon of its own: it only
 /// connects to whoever comes. Who restarted the daemon starts the next one,
 /// of the build they meant — `molf --restart`, a window bringing its build
-/// (DM20) — and a client of another build that started first would take
-/// the lock from it (D313). After this the next daemon is anyone's to
+/// — and a client of another build that started first would take
+/// the lock from it. After this the next daemon is anyone's to
 /// start, as after any loss: a restarter that died midway leaves nobody.
 pub const RESTART_HOLD: Duration = Duration::from_secs(10);
 
@@ -63,26 +62,26 @@ pub struct Policy {
     /// The daemon beside the client, which the client starts: this
     /// machine's, from the window. Failing to reach it leaves the client
     /// nothing to show, so it is said, not tried again behind it; the
-    /// window's link holds the seat there for it (A4), and its stopping on
-    /// purpose is molf switched off (D105).
+    /// window's link holds the seat there for it, and its stopping on
+    /// purpose is molf switched off.
     pub local: bool,
     /// A daemon stopped on purpose there can be started from here (the
-    /// window's `ssh`), so it waits for the person's Start (PR16). A client
+    /// window's `ssh`), so it waits for the person's Start. A client
     /// that cannot start one goes on trying to reach it.
     pub can_start: bool,
     /// The system this client's server runs on (`uname -sm`), when it can
-    /// put one on a host that has none (D212).
+    /// put one on a host that has none.
     pub install_on: Option<String>,
-    /// The pause between the first tries at a host out of reach (D222).
+    /// The pause between the first tries at a host out of reach.
     pub quick: Duration,
     /// How long after a link was lost the next try is made. Zero: at once —
     /// the phone's link is mostly lost to a change of network, and there is
-    /// nothing to wait for (D238).
+    /// nothing to wait for.
     pub after_loss: Duration,
-    /// How long a link outlives its client's trip to the background (D126).
+    /// How long a link outlives its client's trip to the background.
     pub grace: Duration,
     /// How long the list may take once the link is up, before the link is
-    /// taken for broken: a half-open socket says nothing (MB7) — and a
+    /// taken for broken: a half-open socket says nothing — and a
     /// refused list, too, is then a broken link, tried again. `None`: the
     /// list is waited for as long as the connection lives, and a refusal is
     /// said (`NoSessionList`) and waits for the person, as the window does.
@@ -91,7 +90,7 @@ pub struct Policy {
 
 /// Why a link could not be made. `Said` is `ssh`'s own last line — data,
 /// shown as it came; everything else is molf's own reason, worded by the
-/// client (D222).
+/// client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     /// What `ssh` said last on its way out.
@@ -124,7 +123,7 @@ pub enum Failure {
     /// No address of the host answered (the phone).
     Unreachable(String),
     /// The daemon answered and would not let this client in: the phone's
-    /// certificate is no longer paired there (D250).
+    /// certificate is no longer paired there.
     NotLetIn(String),
 }
 
@@ -138,7 +137,7 @@ impl Failure {
     }
 
     /// Not let in, as opposed to not getting through: trying again by
-    /// itself would only fail, or ask, again (D213, D250). Only `ssh`'s own
+    /// itself would only fail, or ask, again. Only `ssh`'s own
     /// words say it did not let molf in; a daemon that refused the phone's
     /// handshake says it by the handshake.
     pub fn refused_sign_in(&self) -> bool {
@@ -161,19 +160,19 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// Why another host's link was refused before the protocol (D204).
+/// Why another host's link was refused before the protocol.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// No `molf-server` of this build at `path` there (D202). `platform`
+    /// No `molf-server` of this build at `path` there. `platform`
     /// is what `uname -sm` says, so the right build can be fetched.
     ServerMissing { build: String, platform: String, path: String },
-    /// A daemon of another protocol runs there (D204), and this link did
-    /// not replace it: only a client's first connection does (DM20).
+    /// A daemon of another protocol runs there, and this link did
+    /// not replace it: only a client's first connection does.
     /// Replacing it ends nothing — its sessions live in holders.
     OtherBuild { daemon: String, this: String },
 }
 
-/// Where the link stands (PR7).
+/// Where the link stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkState {
     Connecting,
@@ -183,34 +182,33 @@ pub enum LinkState {
     /// Could not be made, and is not tried again by itself: this machine's
     /// daemon, or a host being tried from "Add a host".
     Failed(Failure),
-    /// After a reconnect another window process holds the daemon's seat
-    /// (A4): this one no longer hears of changes.
+    /// After a reconnect another window process holds the daemon's seat:
+    /// this one no longer hears of changes.
     SeatTaken,
     /// Connected, but the daemon did not send its list of sessions. `None`:
     /// it answered with something else.
     NoSessionList(Option<CallError>),
     /// The daemon there was stopped on purpose; it is not started again
-    /// from here by itself (PR16).
+    /// from here by itself.
     Stopped,
-    /// The host cannot be served as it is (D202, D204).
+    /// The host cannot be served as it is.
     Refused(Refusal),
     /// Not let in — a refused key, a host key not trusted, a question
-    /// answered no, a phone no longer paired. Not tried again by itself
-    /// (D213, D250).
+    /// answered no, a phone no longer paired. Not tried again by itself.
     SignInFailed(Failure),
-    /// This build's server is being put over there (D212).
+    /// This build's server is being put over there.
     Installing {
         /// Bytes over there so far, of `size`.
         sent: u64,
         size: u64,
         missing: Refusal,
     },
-    /// The copy of the server did not get there (D245).
+    /// The copy of the server did not get there.
     InstallFailed {
         failure: Failure,
         missing: Refusal,
     },
-    /// Let go while the client is out of sight (MB7); made again on its
+    /// Let go while the client is out of sight; made again on its
     /// return.
     Paused,
 }
@@ -248,12 +246,12 @@ pub enum Event {
     /// A wait the link asked for is over, at `.1`.
     Fired(Timer, SystemTime),
     /// The person asked for a try now — Try again, Start, Restart with
-    /// `replace` (D204) — or the phone's tap on "Can't reach" (D250).
+    /// `replace` — or the phone's tap on "Can't reach".
     TryNow {
         replace: bool,
     },
     /// The daemon said it restarts (`Update::Restarting`): its end is not
-    /// molf's, and the next one is tried for (DM13–DM20).
+    /// molf's, and the next one is tried for.
     Restart,
     /// The client is going: nothing more is tried.
     Leaving,
@@ -263,7 +261,7 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     /// Start try `attempt`; with `replace`, a daemon of another build there
-    /// is replaced by this one (D204, DM20). Without `start`, a client that
+    /// is replaced by this one. Without `start`, a client that
     /// could start a daemon only connects to one that is there
     /// (`RESTART_HOLD`).
     Connect { attempt: Attempt, replace: bool, start: bool },
@@ -284,10 +282,10 @@ pub enum Effect {
 pub struct Link {
     policy: Policy,
     /// Being tried from "Add a host": not one of the client's until it
-    /// answers (D221).
+    /// answers.
     trial: bool,
     state: LinkState,
-    /// Tries in a row, since when away (D219), and why the last failed.
+    /// Tries in a row, since when away, and why the last failed.
     retry: Retry<Failure>,
     /// The latest try.
     attempt: Attempt,
@@ -295,7 +293,7 @@ pub struct Link {
     trying: bool,
     /// The latest try reached a daemon and its connection is up.
     reached: bool,
-    /// The next try replaces a daemon of another build there (D204).
+    /// The next try replaces a daemon of another build there.
     replace_next: bool,
     /// The daemon is being restarted: its end is not the end of molf.
     restarting: bool,
@@ -310,7 +308,7 @@ pub struct Link {
     /// no daemon is started from here.
     hold: bool,
     /// The client is out of sight: what is lost stays lost until the
-    /// return (MB7). A fact the phone's link sets; the window is never out
+    /// return. A fact the phone's link sets; the window is never out
     /// of sight.
     away: bool,
     leaving: bool,
@@ -345,7 +343,7 @@ impl Link {
         &self.state
     }
 
-    /// The list is in and the link serves: what calls wait for (W28).
+    /// The list is in and the link serves: what calls wait for.
     pub fn connected(&self) -> bool {
         self.state == LinkState::Connected
     }
@@ -392,8 +390,8 @@ impl Link {
         self.restart_tries > 0
     }
 
-    /// How a host tried from "Add a host" came out, once it has
-    /// (D221): in once a daemon there answered — or once `ssh` let molf in
+    /// How a host tried from "Add a host" came out, once it has:
+    /// in once a daemon there answered — or once `ssh` let molf in
     /// and only molf itself is missing or of another build, which the
     /// client then says how to settle; out, with why.
     pub fn trial_outcome(&self) -> Option<Result<(), &Failure>> {
@@ -420,7 +418,7 @@ impl Link {
     }
 
     /// Asked for, or the way may be open again: at once, and quick tries
-    /// again (D222).
+    /// again.
     fn ask_again(&mut self, replace: bool, out: &mut Vec<Effect>) {
         self.replace_next |= replace;
         // The person's word, or a daemon of another build to replace:
@@ -528,7 +526,7 @@ impl Link {
             self.state = LinkState::Paused;
         } else {
             // Out of reach is a state that passes: quickly at first, then
-            // once a minute (D222).
+            // once a minute.
             self.state = LinkState::Reconnecting;
             let wait = self.retry.failed(self.policy.quick, failure, at);
             out.push(Effect::Schedule(Timer::Retry(attempt), wait));
@@ -548,14 +546,14 @@ impl Link {
     fn closed(&mut self, attempt: Attempt, intended: bool, at: SystemTime, out: &mut Vec<Effect>) {
         if intended && self.policy.can_start {
             // Stopped over there on purpose: not started again from here
-            // behind the person's back (PR16).
+            // behind the person's back.
             self.state = LinkState::Stopped;
             return;
         }
         self.retry.lost(at);
         if self.away {
             // Out of sight, a lost link stays lost until the return:
-            // Android aborts a cached app's sockets, and would again (MB7).
+            // Android aborts a cached app's sockets, and would again.
             self.state = LinkState::Paused;
         } else if self.policy.after_loss.is_zero() {
             self.state = LinkState::Connecting;

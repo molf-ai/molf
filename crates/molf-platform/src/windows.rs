@@ -146,7 +146,7 @@ impl Drop for OnlyMe {
 /// A known folder — `FOLDERID_RoamingAppData`, `FOLDERID_LocalAppData`,
 /// `FOLDERID_Profile` — from the shell rather than from `%APPDATA%` and its
 /// kin: the environment of a process says what its starter put there, and
-/// the daemon, the window and an ssh session must agree (D207).
+/// the daemon, the window and an ssh session must agree.
 pub fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
     use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::SHGetKnownFolderPath};
     let mut path: windows_sys::core::PWSTR = std::ptr::null_mut();

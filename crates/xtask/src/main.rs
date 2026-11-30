@@ -1,5 +1,5 @@
 //! `cargo xtask live [filter] [-- test args]`: build `molf`, `molf-server` and
-//! `molf-hold`, then run the `live` tests against that build (TS5).
+//! `molf-hold`, then run the `live` tests against that build.
 //! `cargo xtask mobile-live [scenario…]`: the phone's layer 3, in `mobile.rs`.
 //! `cargo xtask windows-image`, `windows-live [filter]`, `windows-package`,
 //! `windows <verb>`:

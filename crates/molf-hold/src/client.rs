@@ -21,7 +21,7 @@ use std::{
 use crate::wire::{self, Hello};
 
 /// How long a holder has for its `ready` line, and for each part of its
-/// greeting (D311): one that does not answer within it is not one to wait
+/// greeting: one that does not answer within it is not one to wait
 /// for while a session starts or a daemon comes up.
 pub const HELLO_WITHIN: Duration = Duration::from_secs(5);
 
@@ -248,7 +248,7 @@ pub fn command(exe: &Path, spawn: &Spawn) -> Command {
     command
 }
 
-/// What a holder is started with on Windows (WIN5): no console, a process
+/// What a holder is started with on Windows: no console, a process
 /// group of its own, out of the daemon's job — whatever the daemon's end,
 /// the holder is not in it.
 #[cfg(windows)]
@@ -262,7 +262,7 @@ fn spawn_holder(command: &mut Command) -> io::Result<std::process::Child> {
 }
 
 /// A job that forbids leaving it refuses the breakaway: the holder is then
-/// started inside it, as the daemon is (WIN5).
+/// started inside it, as the daemon is.
 #[cfg(windows)]
 fn spawn_holder(command: &mut Command) -> io::Result<std::process::Child> {
     use std::os::windows::process::CommandExt as _;
@@ -303,7 +303,7 @@ impl Starting {
     ///
     /// A holder that said `ready` and was not reached is not ended from
     /// here: it hangs its program up itself when nobody has connected by
-    /// its birth deadline (DM16). Nothing the daemon could aim at it would
+    /// its birth deadline. Nothing the daemon could aim at it would
     /// be surer — the name is all it knows, and the pid behind a name is a
     /// guess.
     pub fn finish(self, path: &Path) -> io::Result<Held> {
@@ -347,7 +347,7 @@ const FAILED: i32 = 1;
 
 /// The holder's one line, read to its end — the holder closes its output
 /// right after it — within `within`: a holder stuck before its line must
-/// not hold up the daemon that is starting a session (M2).
+/// not hold up the daemon that is starting a session.
 #[cfg(unix)]
 fn read_line(out: std::process::ChildStdout, within: Duration) -> io::Result<String> {
     use std::os::fd::AsRawFd;
@@ -396,8 +396,7 @@ fn read_line(mut out: std::process::ChildStdout, within: Duration) -> io::Result
 }
 
 /// A connection to a holder that a daemon cannot take, given back so that
-/// the caller decides how the holder ends — the only two ways there are
-/// (D311).
+/// the caller decides how the holder ends — the only two ways there are.
 pub struct Connection(Stream);
 
 impl Connection {
@@ -440,7 +439,7 @@ pub enum Refused {
     Silent(Connection),
     /// A holder that needs a newer daemon than this one (`min_daemon`). The
     /// connection is closed without a word: the session goes on for a
-    /// daemon that can read it (D313).
+    /// daemon that can read it.
     Newer(Hello),
     /// It greeted and then broke the protocol: not one to keep. The caller
     /// may hang it up ([`Connection::hang_up`]).

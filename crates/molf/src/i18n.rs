@@ -1,4 +1,4 @@
-//! The localisation layer, as decided in D11 and D12: catalogues inside the
+//! The localisation layer: catalogues inside the
 //! binary, keys checked at compile time, nothing loaded from disk.
 
 use i18n_embed::{
@@ -87,7 +87,7 @@ pub fn select(language: &str) {
 }
 
 /// A message by a key that is not a literal: a command's name comes from the
-/// registry, where it is declared next to the command (C10). The catalogue
+/// registry, where it is declared next to the command. The catalogue
 /// gate checks that every such key exists, since `fl!` cannot.
 pub fn label(key: &str) -> String {
     LOADER.get(key)

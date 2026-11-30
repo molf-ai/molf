@@ -6,7 +6,7 @@
 //! is not neutral: the bus activates `org.a11y.Bus` from the machine's
 //! service files on the first request, the launcher it starts cannot bring up
 //! a registry, and AccessKit panics on the error inside the application (seen
-//! in the archive with the first scenario on a bare bus).
+//! with the first scenario on a bare bus).
 
 use std::{
     collections::HashMap,

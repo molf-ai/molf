@@ -2,10 +2,10 @@
 //! sessions — the messages, their encodings and the types they carry, and
 //! nothing a client or the daemon does with them: the list, the order and
 //! the replica of a screen are `molf-client`'s, the diff of a screen for one
-//! client is the daemon's (D232). One thing both ends do alike is here
+//! client is the daemon's. One thing both ends do alike is here
 //! too, because it is about the messages and the wire and nothing else:
 //! how each message travels ([`Lane`]) and the sender that keeps to it
-//! (`send`, D360).
+//! (`send`).
 //!
 //! Two constraints shaped everything here, and they pull against each other:
 //! the types must be checked by a compiler on both ends, and the bytes must be
@@ -21,8 +21,8 @@
 //! with the client. Ours is one crate of Rust types. Putting protoc-shaped
 //! tooling into the build to describe forty messages buys field numbers we can
 //! get from discipline, and costs a second source of truth in a second
-//! language. The measurement that would overturn this is in
-//! `measurements.md`: on our own traffic the gap between formats is smaller
+//! language. What we measured backs this:
+//! on our own traffic the gap between formats is smaller
 //! than the gap between sending rows and sending bytes.
 //!
 //! ## Two encodings, one set of types
@@ -73,12 +73,12 @@ pub use wire::{Frame, Framed, RawSocket, Recv, Transport};
 
 /// The first version has no protocol versioning: nothing is kept so that a
 /// peer of another protocol can still read the stream. The number stays in
-/// the subprotocol only because the handshake names one; it is not bumped
-/// (D209). What tells two protocols apart is [`WIRE`].
+/// the subprotocol only because the handshake names one; it is not bumped.
+/// What tells two protocols apart is [`WIRE`].
 pub const PROTOCOL: u32 = 1;
 
 /// The protocol's fingerprint: a hash of this crate's sources, comments
-/// aside (`build.rs`, D286). Two builds with the same one read each other's
+/// aside (`build.rs`). Two builds with the same one read each other's
 /// stream; a window of last week's build keeps working with today's daemon
 /// as long as nothing here changed.
 pub const WIRE: &str = env!("MOLF_WIRE");
@@ -89,7 +89,7 @@ pub const WIRE: &str = env!("MOLF_WIRE");
 /// The handshake already exists and already negotiates this; inventing an
 /// in-band hello just to pick an encoding would be a second handshake behind
 /// the first one. A peer of another fingerprint is refused here, before a
-/// message it could not read (D286).
+/// message it could not read.
 pub fn subprotocol(encoding: Encoding) -> String {
     format!("molf.{PROTOCOL}.{WIRE}.{}", encoding.name())
 }

@@ -1,5 +1,5 @@
 //! The daemon: it keeps the engine and the list of sessions, whose ptys
-//! their holders own, and it outlives every window that shows them (A2).
+//! their holders own, and it outlives every window that shows them.
 //!
 //! The window comes to it and goes; the work goes on. Nothing here knows GPUI
 //! or a layout, and nothing here produces a sentence a person reads: what
@@ -65,10 +65,10 @@ pub use crate::{
 /// would get past either — the socket refused, no `molf-hold` beside this
 /// program — and the master is told so by `master::PERMANENT`.
 ///
-/// `tray` starts the tray's process (TR2); `None` runs without one. `build`
-/// is the build's identifier (D204), `masters` the master's, as it gave it
+/// `tray` starts the tray's process; `None` runs without one. `build`
+/// is the build's identifier, `masters` the master's, as it gave it
 /// (`master::BUILD_FLAG`). `settle` runs before anyone is served: where the
-/// environment is made the login shell's (D208).
+/// environment is made the login shell's.
 pub fn worker(
     dirs: Dirs,
     tray: Option<StartTray>,
@@ -79,7 +79,7 @@ pub fn worker(
 ) -> std::io::Result<()> {
     // First: a byte the master writes while this worker is still starting
     // waits in the pipe, and is read now and kept for when there is a hub
-    // to carry it out (D312). Nothing else is listened to — no signal, no
+    // to carry it out. Nothing else is listened to — no signal, no
     // event — so the master is the one way in.
     let master = hear_master();
     abort_on_panic();
@@ -101,7 +101,7 @@ pub fn worker(
     // the user's session bus; the login shell's does not.
     let manager = desktop::ManagerDesktop::from_start();
     settle();
-    // Beside this program and nowhere else (DM16): the holder is part of
+    // Beside this program and nowhere else: the holder is part of
     // the build, and a session must not run under another build's.
     let holder = std::env::current_exe().map(|exe| molf_hold::beside(&exe))?;
     if !holder.is_file() {
@@ -115,7 +115,7 @@ pub fn worker(
     let listener = lifecycle::bind(&dirs)?;
     // A logout or a shutdown sends `SIGTERM` to every process of the
     // session at once, this one with them: before it dies of it, the last
-    // output goes to disk (DM12c). What it dies of is unchanged — the
+    // output goes to disk. What it dies of is unchanged — the
     // master reads it as before. Heard from here on, before the slow part
     // of the start: a signal while sessions are brought back still writes
     // what was marked, once there is a hub to ask.
@@ -131,10 +131,10 @@ pub fn worker(
         tracing::warn!("SIGTERM is not heard; the last output may be older: {error}");
     }
     // A worker whose master already said to stop was started only to stop
-    // (`molf --stop` with no daemon, DM4): it brings nothing back from
+    // (`molf --stop` with no daemon): it brings nothing back from
     // disk, or it would start shells only to hang them up. A stop that
-    // comes while sessions are being brought back ends the bringing
-    // (DM12d), and so does a restart or a master gone: the next worker
+    // comes while sessions are being brought back ends the bringing,
+    // and so does a restart or a master gone: the next worker
     // brings back the rest.
     let mut early = Vec::new();
     let go_on = || {
@@ -234,14 +234,14 @@ fn hear_master() -> Receiver<Word> {
 /// Carries a word out; whether it started the end of this worker.
 fn obey(word: Word, hub: &Arc<Hub>, hand_over: &AtomicBool) -> bool {
     match word {
-        // The one way a daemon stops (DM4, D319): every client hears
+        // The one way a daemon stops: every client hears
         // `ShuttingDown` first, and every holder `HANGUP`.
         Word::Stop => {
             tracing::info!("shutting down: asked to leave");
             hub.shutdown()
         }
         // A window of another build replaces this daemon with its own, and
-        // the sessions stay (DM19, DM20).
+        // the sessions stay.
         Word::Restart => {
             tracing::info!("restarting: asked to leave for another build");
             hub.restart()
@@ -249,7 +249,7 @@ fn obey(word: Word, hub: &Arc<Hub>, hand_over: &AtomicBool) -> bool {
         // Killed on its own, the master took the lock with it, and nobody
         // would start a worker after this one. This worker does not keep
         // the sessions without a master: it leaves them to a daemon it
-        // starts, as a restart leaves them (D312).
+        // starts, as a restart leaves them.
         Word::Gone => {
             tracing::warn!("the master is gone; handing the sessions to a new daemon");
             let leaving = hub.restart();
@@ -307,7 +307,7 @@ pub fn run_in_process_with(
     let _ = std::fs::remove_file(dirs.socket());
     let listener = molf_platform::socket::UnixListener::bind(dirs.socket())?;
     // No desktop but the test's window: the person's own session is not
-    // the test's (D321).
+    // the test's.
     let parts = Assembly { dirs, holder, tray: None, desktop: Box::new(desktop::NoDesktop), addresses, timing };
     let (daemon, leaving) = Daemon::assemble(parts, || true, |_| {});
     let hub = daemon.hub.clone();
@@ -354,7 +354,7 @@ impl InProcess {
         self.hub.abandon_all();
     }
 
-    /// Stops as the master's `S` stops a worker (DM4): a test's daemon has
+    /// Stops as the master's `S` stops a worker: a test's daemon has
     /// no master to ask.
     pub fn stop(&self) {
         self.hub.shutdown();
@@ -387,7 +387,7 @@ impl InProcess {
         self.left.load(Ordering::Acquire)
     }
 
-    /// The addresses the daemon listens on for phones right now (MB5).
+    /// The addresses the daemon listens on for phones right now.
     pub fn net_addrs(&self) -> Vec<std::net::SocketAddr> {
         self.hub.net().bound()
     }
@@ -459,7 +459,7 @@ impl Daemon {
         config.attach(&hub);
         // Before the first client: a window that comes sees the sessions
         // that were there before — the living ones first, then the ones on
-        // disk no holder kept (DM12d). The disk is read before anything is
+        // disk no holder kept. The disk is read before anything is
         // written to it, and the key before a session is opened.
         let on_disk = hub.keeping().scan();
         let restoring = go_on();
@@ -528,7 +528,7 @@ mod tests {
     use super::*;
 
     /// A worker whose master said "stop" before it was assembled — `molf
-    /// --stop` with no daemon (DM4) — makes no key and starts no shell
+    /// --stop` with no daemon — makes no key and starts no shell
     /// for what is on disk: it would start them only to hang them up. The
     /// disk is left as it was, for the next start.
     #[test]

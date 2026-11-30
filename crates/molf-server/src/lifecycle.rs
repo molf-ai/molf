@@ -1,10 +1,10 @@
-//! Becoming the daemon: detach, take the lock, bind the socket (DM1–DM3).
+//! Becoming the daemon: detach, take the lock, bind the socket.
 //!
 //! Liveness is a lock the daemon holds for its whole life, never a pid file.
 //! A pid is reused; a pid file left by `kill -9` claims a daemon that is not
 //! there. A lock makes the question stop existing. And only the daemon ever
 //! takes it: a client that tested the lock before spawning left a gap in which
-//! two clients each started a daemon (`research/remote`, item 8).
+//! two clients each started a daemon.
 
 use std::io::ErrorKind;
 
@@ -22,7 +22,7 @@ pub struct DaemonLock {
     /// daemon's life. `systemd-tmpfiles` empties `/tmp` of anything older
     /// than ten days, but skips an object under a BSD lock "with everything
     /// below it" (`tmpfiles.d(5)`) — and a daemon that runs for weeks would
-    /// otherwise lose its socket from under it (research/remote-ssh §1).
+    /// otherwise lose its socket from under it.
     /// Windows keeps the directory in Local, which nothing empties.
     #[cfg(unix)]
     _dir: std::fs::File,
@@ -31,7 +31,7 @@ pub struct DaemonLock {
 impl DaemonLock {
     /// Empties the record before the lock goes: a reader who comes while
     /// the daemon is closing waits, and does not name or connect to a
-    /// daemon on its way out (D242).
+    /// daemon on its way out.
     pub fn clear(&self) {
         let _ = self.file.set_len(0);
     }
@@ -45,10 +45,10 @@ pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>>
     if molf_platform::running::try_lock(&file, true)? {
         // Who holds it — the pid, for `proxy --replace` and the count of
         // sessions, the build, to name it, and the protocol's fingerprint,
-        // for a client of another protocol that cannot read a hello (D204,
-        // D286) — in one line written whole: read apart, a reader could
+        // for a client of another protocol that cannot read a hello —
+        // in one line written whole: read apart, a reader could
         // pair this daemon's lock with the build the one before left
-        // beside it (D242). Until it is written, a reader sees no whole
+        // beside it. Until it is written, a reader sees no whole
         // record and waits.
         let mut file = file;
         let _ = file.set_len(0).and_then(|()| {
@@ -71,7 +71,7 @@ pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>>
 }
 
 /// The lock's record, with the daemon's own program: a window of another
-/// build reopens as the window beside it (DM20).
+/// build reopens as the window beside it.
 fn record(build: &str) -> String {
     let exe = std::env::current_exe().unwrap_or_default();
     molf_platform::running::record(std::process::id(), build, molf_proto::WIRE, &exe)

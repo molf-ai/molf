@@ -1,5 +1,5 @@
-//! The holder process on Windows (spec/windows.md WIN9a), the shell around
-//! the core (`core.rs`, D314) that the Unix holder is around it too: it
+//! The holder process on Windows, the shell around
+//! the core (`core.rs`) that the Unix holder is around it too: it
 //! owns the pseudoconsole and the program in it, the session's job and the
 //! named pipe a daemon connects to, and moves bytes between them and the
 //! core, which decides everything else.
@@ -74,7 +74,7 @@ use crate::{
 
 /// How long a program has to act on `CTRL_CLOSE_EVENT` before the console
 /// programs left in the session's job are ended: the five seconds Windows
-/// gives a close handler (WIN9).
+/// gives a close handler.
 const CLOSE_GRACE: Duration = Duration::from_secs(5);
 /// Input waiting for the console past this is dropped and logged: the
 /// console server reads its input eagerly, so only a console that is gone
@@ -170,7 +170,7 @@ type ResizeFn = unsafe extern "system" fn(HPCON, COORD) -> HRESULT;
 type CloseFn = unsafe extern "system" fn(HPCON);
 type ReleaseFn = unsafe extern "system" fn(HPCON) -> HRESULT;
 
-/// The ConPTY the daemon chose (spec/windows.md WIN8): molf's own from a
+/// The ConPTY the daemon chose: molf's own from a
 /// folder, or the system's.
 #[derive(Clone, Copy)]
 struct Api {
@@ -736,7 +736,7 @@ fn accept(server: &pipe::Server, first: Pipe, events: &Sender<Event>, id: u64) {
         };
         let connected = std::mem::replace(&mut waiting, next);
         // The DACL lets only this user in; checked again on the connection
-        // itself, as the Unix holder does (D311).
+        // itself, as the Unix holder does.
         let accepted = accepted.and_then(|()| match crate::peer::is_own_user_client(&connected) {
             Ok(true) => Ok(()),
             Ok(false) => Err(io::Error::new(io::ErrorKind::PermissionDenied, "a client of another user")),
@@ -827,7 +827,7 @@ fn session_job() -> io::Result<Handle> {
 }
 
 /// Starts the program attached to `hpc`, in the holder's folder and with
-/// its environment — which the daemon made the session's (WIN10) — and no
+/// its environment — which the daemon made the session's — and no
 /// handle of the holder's: its standard ones are the console's.
 fn start_program(request: &Request, hpc: HPCON, job: &Handle) -> io::Result<(Handle, u32)> {
     let mut command_line = quote(OsStr::new(&request.program));

@@ -1,5 +1,5 @@
 //! A TLS connection over TCP as a `Transport`: what `Framed` and the
-//! connection loops on both sides run over (MB5).
+//! connection loops on both sides run over.
 
 use std::{
     io::{self, Read, Write},

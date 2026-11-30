@@ -1,7 +1,7 @@
-//! Sessions that outlive their daemon (DM13–DM19): a daemon in this process
+//! Sessions that outlive their daemon: a daemon in this process
 //! leaves — crashed, restarted, stopped — and the next one on the same
 //! directories takes over what its holders kept. The same on Windows, where
-//! the scripts run in Git Bash and the holder owns a pseudoconsole (WIN9a).
+//! the scripts run in Git Bash and the holder owns a pseudoconsole.
 
 mod common;
 
@@ -138,7 +138,7 @@ fn a_restart_keeps_everything_and_says_so() {
 
 /// `Shutdown` ends the sessions with their holders: with
 /// `sessions.restore: false` the next daemon is empty and no holder is left
-/// (DM13; with it on they come back from disk, `tests/restore.rs`).
+/// (with it on they come back from disk, `tests/restore.rs`).
 #[test]
 fn after_a_shutdown_the_next_daemon_is_empty() {
     let daemon = start_forgetting();
@@ -171,8 +171,7 @@ fn a_stop_cut_short_is_finished_by_the_next_daemon() {
 }
 
 /// A program that ended while no daemon listened is gone when the next
-/// comes, and so are its holder and its record on disk: it ended by itself
-/// (DM12c).
+/// comes, and so are its holder and its record on disk: it ended by itself.
 #[test]
 fn a_program_that_ended_without_a_daemon_is_not_brought_back() {
     let daemon = start();
@@ -199,7 +198,7 @@ fn dirs_of(temp: &tempfile::TempDir) -> molf_platform::Dirs {
 
 /// A holder that needs a newer daemon is neither taken nor ended: the
 /// connection closes without a word, its name stays, and the window is told
-/// that sessions run that this daemon cannot show (D313).
+/// that sessions run that this daemon cannot show.
 #[test]
 fn a_holder_that_needs_a_newer_daemon_is_left_running_and_said() {
     let temp = temp_dir("molf-t");
@@ -220,7 +219,7 @@ fn a_holder_that_needs_a_newer_daemon_is_left_running_and_said() {
     let frame = molf_hold::wire::frame(molf_hold::wire::HELLO, &hello.encode());
     let fake = fake_holder(&name, &socket, frame);
     // Its session written down, as after a reboot: still the newer
-    // daemon's, not brought back here as a fresh shell (DM12d).
+    // daemon's, not brought back here as a fresh shell.
     let record = dirs.state.join("sessions").join(format!("{:x}", 77));
     std::fs::create_dir_all(&record).unwrap();
     std::fs::write(
@@ -344,7 +343,7 @@ fn a_holder_that_says_nothing_is_ended_after_its_time() {
     unsafe { libc::kill(holder, libc::SIGSTOP) };
     let mut bystander = bystander();
     let quick = molf_server::Timing { holder_hello: Duration::from_millis(300), ..Default::default() };
-    // Its record would bring the session back with a fresh shell (D336):
+    // Its record would bring the session back with a fresh shell:
     // what is looked at here is the holder.
     forget_sessions(&daemon.dirs);
     let started = std::time::Instant::now();

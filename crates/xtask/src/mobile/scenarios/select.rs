@@ -3,7 +3,7 @@ use std::{path::Path, time::Duration};
 use super::pair_fresh;
 use crate::mobile::{daemon::Daemon, emulator::Emulator};
 
-/// T5 on the phone: a long press takes a word and, held, grows by words
+/// Selection on the phone: a long press takes a word and, held, grows by words
 /// over a line the terminal wrapped; Copy puts the line whole in the
 /// clipboard and Paste brings it back — `wc` counts what arrived. A handle
 /// held at the top edge scrolls the history on until it is let go.

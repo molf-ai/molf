@@ -1,5 +1,5 @@
 //! How a link reaches its host: this machine, whose daemon the window starts and
-//! whose seat it holds (A4), or another host reached by `ssh` (D201).
+//! whose seat it holds, or another host reached by `ssh`.
 //! What that decides is the link's [`Policy`], named by what it decides;
 //! here the window says which is which, and nothing more.
 
@@ -34,7 +34,7 @@ impl Reach {
     }
 
     /// The link's policy. `platform` is what `uname -sm` says here: a
-    /// server of this machine runs on a host that says the same (D212).
+    /// server of this machine runs on a host that says the same.
     pub fn policy(&self, platform: Option<String>) -> Policy {
         match self {
             Reach::Local => Policy {
@@ -48,7 +48,7 @@ impl Reach {
             },
             // Over `ssh` a try costs a handshake, and a machine out of reach
             // is usually away for a while: every client's pace for a
-            // host over the network (D222, D238). Its daemon stopped on
+            // host over the network. Its daemon stopped on
             // purpose is started again by the `ssh` that reaches it.
             Reach::Ssh { .. } => Policy {
                 local: false,

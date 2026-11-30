@@ -1,6 +1,5 @@
-//! The pseudoconsole under a session on Windows (spec/windows.md WIN8,
-//! WIN9a), owned by the session's holder (`molf-hold`, `held.rs`), which
-//! outlives this daemon.
+//! The pseudoconsole under a session on Windows, owned by the session's
+//! holder (`molf-hold`, `held.rs`), which outlives this daemon.
 //!
 //! **Which ConPTY.** molf's own `conpty.dll` and `OpenConsole.exe` from the
 //! `Microsoft.Windows.Console.ConPTY` package, beside the program (or in
@@ -15,9 +14,9 @@
 //! into every new daemon: so input and size go to the holder as frames, and
 //! the holder writes and resizes. What the daemon still does here is what a
 //! process may do to any console: find what runs in it, by the program's pid
-//! from the holder's hello (WIN12). The environment and the program's path
-//! are worked out here too, from the registry's environment of this moment
-//! (WIN10): the holder only starts what it is given.
+//! from the holder's hello. The environment and the program's path
+//! are worked out here too, from the registry's environment of this
+//! moment: the holder only starts what it is given.
 //!
 //! **How a session ends** — the console released at the start, closed a
 //! moment after the program's exit, the hang-up and its grace, the job of
@@ -168,7 +167,7 @@ impl Terminal {
     /// The program the person runs in the shell, if any: the newest child
     /// of the session's program, console hosts aside. Without one, the
     /// session's own program, its leader. Windows has no foreground group;
-    /// the tree is what there is (spec/windows.md).
+    /// the tree is what there is.
     pub(crate) fn foreground(&self) -> Option<Foreground> {
         let all = inspect::snapshot();
         let kids = |pid: u32| {
@@ -248,7 +247,7 @@ pub(crate) fn start_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
 pub(crate) use super::keys::for_conpty as key_bytes;
 
 /// The session's environment: the person's as the registry has it now
-/// (D266) — what `CreateEnvironmentBlock` makes for a new logon, as Explorer
+/// — what `CreateEnvironmentBlock` makes for a new logon, as Explorer
 /// does — then what identifies the session, then the launch's own. Sorted
 /// without regard to case, one entry per name, as CreateProcess wants it.
 fn environment(id: PtyId, launch: &Launch) -> Vec<(OsString, OsString)> {
@@ -266,7 +265,7 @@ fn environment(id: PtyId, launch: &Launch) -> Vec<(OsString, OsString)> {
 }
 
 /// What a session starts from on Windows: the person's environment as a new
-/// logon would have it, read again for every session (D266), so a program
+/// logon would have it, read again for every session, so a program
 /// installed while the daemon runs is found by the next tab.
 pub(crate) fn base_environment() -> Vec<(OsString, OsString)> {
     molf_platform::system::logon_environment()

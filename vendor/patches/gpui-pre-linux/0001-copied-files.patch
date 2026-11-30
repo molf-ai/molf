@@ -1,4 +1,4 @@
-Files copied in a file manager are files (D341): Nautilus, Dolphin and
+Files copied in a file manager are files: Nautilus, Dolphin and
 Thunar offer them as `text/uri-list` beside the same paths as text, and the
 Wayland and X11 clipboards read the text first, so a paste of copied files
 was a line of words. Both now read the list first and give it as

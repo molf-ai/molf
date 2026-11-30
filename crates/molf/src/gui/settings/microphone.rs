@@ -1,4 +1,4 @@
-//! This app · Microphone (C13, V3): which input the window records from,
+//! This app · Microphone: which input the window records from,
 //! a meter to see it hears, and a check that records five seconds and
 //! plays them back. The microphone is the window's — `microphone.device`
 //! in settings.json — and nothing of the check leaves this host.
@@ -6,7 +6,7 @@
 //! The meter keeps the microphone open only while the page is on screen:
 //! it is opened when the page is entered and closed when it is left. The
 //! page redraws every frame while it is open, as a meter must; nothing
-//! ticks once it is closed (D112).
+//! ticks once it is closed.
 
 use std::{
     sync::{Arc, atomic::AtomicBool},
@@ -355,7 +355,7 @@ impl SettingsView {
             }
             Check::Silent | Check::Failed(_) => {
                 // Not a condition: the page's own answer to the person's
-                // check, drawn as an entry inline is (D342).
+                // check, drawn as an entry inline is.
                 let (level, title, about) = match &self.microphone.check {
                     Check::Failed(reason) => (molf_core::activity::Kind::Failure, reason.clone(), None),
                     _ => (

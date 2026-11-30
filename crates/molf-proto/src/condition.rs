@@ -1,10 +1,10 @@
-//! What is true while its cause is (D157, D330): a file that does not read,
+//! What is true while its cause is: a file that does not read,
 //! an address that is taken, a disk that is full. A condition is not an
 //! event and is not closed by a cross: it goes when whoever makes it stops
 //! seeing the cause. Every source sends its whole set each time, and the set
 //! replaces the one before.
 //!
-//! A code and its data, never a sentence (L5, D91): the words are each
+//! A code and its data, never a sentence: the words are each
 //! client's own. What can be done about it is data as well — and a closed
 //! list of it, never a command by name — because it comes over the wire from
 //! a daemon, and a daemon of another machine must not make a window do
@@ -41,7 +41,7 @@ pub struct Condition {
 pub enum ConditionKind {
     /// An entry of `net.listen` in daemon.json is not listened on: a
     /// wildcard, a spelling that is neither `<interface>:<port>` nor
-    /// `<ip>:<port>`, or a port that is taken (MB5). The other entries
+    /// `<ip>:<port>`, or a port that is taken. The other entries
     /// are served. `listen` is the address that was tried, or the entry
     /// itself when it never became one.
     NetListen { listen: String, detail: String },
@@ -50,15 +50,15 @@ pub enum ConditionKind {
     /// and nothing is listened on until it is readable again.
     NetIdentity { path: WirePath, detail: String },
     /// Sessions kept by holders that need a newer daemon than this one
-    /// (`min_daemon`, D313). They are left running, unseen here, for a
+    /// (`min_daemon`). They are left running, unseen here, for a
     /// daemon that can read them; none is ended over its version.
     NewerSessions { count: u32 },
-    /// Something in `daemon.json` could not be applied (C3); `about` says
+    /// Something in `daemon.json` could not be applied; `about` says
     /// where.
     Config { problem: ConfigProblem },
     /// Sessions could not be written to disk — a full disk, no permission,
-    /// a file another program holds, a key file that does not read (D348):
-    /// what is on disk is older than what is on screen. Gone once a write passes again (spec/daemon.md DM12a).
+    /// a file another program holds, a key file that does not read:
+    /// what is on disk is older than what is on screen. Gone once a write passes again.
     HistoryNotWritten { detail: String },
 }
 
@@ -118,7 +118,7 @@ pub struct FilePlace {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "remedy", rename_all = "snake_case")]
 pub enum Remedy {
-    /// The daemon's `daemon.json` in an editor (C5), at `about`'s place.
+    /// The daemon's `daemon.json` in an editor, at `about`'s place.
     OpenFile,
     /// The settings window, on the page and the row of `about`.
     ShowSetting,

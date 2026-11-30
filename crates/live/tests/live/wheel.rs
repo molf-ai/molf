@@ -1,6 +1,6 @@
-//! The wheel (T7, T9): over a shell it scrolls the history; over a program
+//! The wheel: over a shell it scrolls the history; over a program
 //! that turned the mouse on it goes to the program — also in a window that
-//! attached after the switch (D107). That window is the case to watch: if it
+//! attached after the switch. That window is the case to watch: if it
 //! missed the switch it would keep the wheel for itself and scroll nothing on
 //! an alternate screen, Claude Code's fullscreen.
 

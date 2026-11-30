@@ -1,4 +1,4 @@
-//! The key the output is sealed with (D348; spec/daemon.md DM12b): 32
+//! The key the output is sealed with: 32
 //! random bytes in `sessions/key`, beside the sessions it opens
 //! ([`Store::key`](crate::Store::key)).
 //!
@@ -9,7 +9,7 @@
 //! encryption's job (FileVault, LUKS, BitLocker), not molf's. A key in the
 //! system's keyring guarded that too, at the price of three keyrings, their
 //! locked and silent states, and on macOS a password window after every
-//! update of an ad-hoc signed build (D347); D348 gave it up.
+//! update of an ad-hoc signed build; so it was given up.
 
 const KEY_LEN: usize = 32;
 

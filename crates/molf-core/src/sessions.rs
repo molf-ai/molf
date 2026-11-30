@@ -1,4 +1,4 @@
-//! Every host's sessions as one list (S3, D210, D211): each daemon's
+//! Every host's sessions as one list: each daemon's
 //! list as it says it, and the person's order laid over all of them. The
 //! window and the phone hold the same one; the window shows every host at
 //! once, the phone one at a time, and both move rows through it.
@@ -12,7 +12,7 @@ use molf_proto::{CallError, RefusedReason, SessionId, SessionInfo, Update};
 
 use crate::{list::SessionList, order::Order};
 
-/// What a refused Stop asks of the client (S2, D302). Stop is a `Kill`
+/// What a refused Stop asks of the client. Stop is a `Kill`
 /// with `if_idle` of the process the row shows: a shell at its prompt ends
 /// at once, and a program running there comes back named, for the person
 /// to be asked about; a yes is a `Kill` of the same process without it.
@@ -99,8 +99,8 @@ pub enum Effect<K: Key> {
     OrderChanged,
 }
 
-/// Where a row carried across the list stands while it is carried
-/// (S3, D149), before anything is told: before `over`, or after it with
+/// Where a row carried across the list stands while it is carried,
+/// before anything is told: before `over`, or after it with
 /// `after`, counted among `rows` — as shown — with the carried one taken
 /// out. The geometry is the client's, the place is decided here. `None`:
 /// it stays where it is.
@@ -112,7 +112,7 @@ pub fn carry<K: PartialEq>(rows: &[K], moving: &K, over: &K, after: bool) -> Opt
     Some(at + usize::from(after))
 }
 
-/// One step of a row up or down the list as shown (S3) — a screen
+/// One step of a row up or down the list as shown — a screen
 /// reader's Move up and Move down — then where it lands is [`carry`]'s.
 /// `None`: no step that way.
 pub fn step<K: PartialEq>(rows: &[K], moving: &K, up: bool) -> Option<usize> {
@@ -129,7 +129,7 @@ pub struct Sessions<K: Key> {
     lists: BTreeMap<K::HostId, SessionList>,
     /// Hosts whose link serves.
     online: BTreeSet<K::HostId>,
-    /// Where the person put the rows, across hosts (D210).
+    /// Where the person put the rows, across hosts.
     order: Order<K>,
     /// Every session as the list shows it, and where each stands: read on
     /// every frame, changed far less often.
@@ -158,7 +158,7 @@ impl<K: Key> Sessions<K> {
         self.lists.get(&key.host()).is_some_and(|list| list.contains(key.id()))
     }
 
-    /// Every session as the list shows it, in the person's order (D210).
+    /// Every session as the list shows it, in the person's order.
     pub fn arranged(&self) -> &[K] {
         &self.arranged
     }
@@ -177,7 +177,7 @@ impl<K: Key> Sessions<K> {
         self.positions.get(key).copied()
     }
 
-    /// The incarnation input to this session is stamped with (PR12).
+    /// The incarnation input to this session is stamped with.
     pub fn incarnation(&self, key: &K) -> Option<u32> {
         self.get(key).map(|s| s.incarnation)
     }
@@ -190,7 +190,7 @@ impl<K: Key> Sessions<K> {
         self.online.contains(host)
     }
 
-    /// Where a new session can open (S5, D201): the hosts of
+    /// Where a new session can open: the hosts of
     /// `hosts` whose link serves, in the client's order. Without its
     /// daemon nothing can start there, and a choice that only fails after
     /// the tap is no choice.
@@ -294,7 +294,7 @@ impl<K: Key> Sessions<K> {
                 self.arrange(out);
             }
             // The terminal's title, between two changes of the session;
-            // never a name (S4).
+            // never a name.
             Update::Meta(meta) => {
                 if let (Some(title), Some(list)) = (&meta.title, self.lists.get_mut(&host)) {
                     list.set_title(meta.session, title);
@@ -358,7 +358,7 @@ mod tests {
         sessions.arranged().to_vec()
     }
 
-    /// D210: a row of another host goes between two of this one's and
+    /// A row of another host goes between two of this one's and
     /// stays there; a host back with fewer sessions loses only those.
     #[test]
     fn the_persons_order_mixes_hosts() {
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(s.arranged().last(), Some(&(b, 1)));
     }
 
-    /// S2, D210: a row dragged down is put where it was let go — the
+    /// A row dragged down is put where it was let go — the
     /// gap it leaves is not counted twice; dragged up, at the gap; dragged
     /// onto itself, nowhere new. Among one host's rows the same.
     #[test]
@@ -419,7 +419,7 @@ mod tests {
         assert_eq!(s.arranged_of(&a), vec![(a.clone(), 2), (a.clone(), 1), (a, 3)], "counted among its own");
     }
 
-    /// S2, D302: a refused Stop asks about the program the daemon named;
+    /// A refused Stop asks about the program the daemon named;
     /// any other refusal is said.
     #[test]
     fn a_stop_refused_for_a_program_asks_about_it() {
@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(stop_refused(&CallError::new(molf_proto::ErrorCode::NoSuchSession)), None);
     }
 
-    /// S5, D201: a new session opens only where the link serves, in the
+    /// A new session opens only where the link serves, in the
     /// client's order of its hosts.
     #[test]
     fn a_new_session_opens_where_the_line_serves() {
@@ -454,7 +454,7 @@ mod tests {
         assert_eq!(step(&rows, &9, true), None, "not shown");
     }
 
-    /// S3: a carried row lands before or after the row it is over, counted
+    /// A carried row lands before or after the row it is over, counted
     /// without itself.
     #[test]
     fn a_carried_row_lands_next_to_the_row_it_is_over() {

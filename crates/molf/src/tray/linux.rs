@@ -1,4 +1,4 @@
-//! The icon as a StatusNotifierItem over D-Bus (TR1, TR6), through `ksni` —
+//! The icon as a StatusNotifierItem over D-Bus, through `ksni` —
 //! pure Rust on the `zbus` GPUI already brings. `tray-icon` was the other
 //! candidate: one API for both systems, but GTK and libappindicator on Linux
 //! for the sake of one icon, and a GTK main loop to keep turning.
@@ -75,7 +75,7 @@ impl Tray for Item {
 
     /// No host on the bus (GNOME without the extension, a bare compositor).
     /// Not an error: the daemon works, and the icon appears by itself when a
-    /// host does (TR6). Said once per going away, not on a loop.
+    /// host does. Said once per going away, not on a loop.
     fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
         tracing::warn!("tray: no StatusNotifierWatcher on the session bus ({reason:?}); the icon waits for one");
         true
@@ -130,7 +130,7 @@ pub fn show(actions: Arc<Actions>) -> Option<Box<dyn Icon>> {
 }
 
 /// ARGB32 in network order, as StatusNotifierItem wants it; with a dot, the
-/// dot in the lower right corner (TR5) — ringed in white so it reads on a
+/// dot in the lower right corner — ringed in white so it reads on a
 /// dark bar and a light one alike.
 fn pixmap(marked: Option<Dot>) -> ksni::Icon {
     let decoder = png::Decoder::new(std::io::Cursor::new(include_bytes!("../../assets/tray.png")));
@@ -153,7 +153,7 @@ fn pixmap(marked: Option<Dot>) -> ksni::Icon {
 }
 
 /// One notification, through the desktop's notification server; a second
-/// replaces the first rather than piling up beside it (D342) — the tray
+/// replaces the first rather than piling up beside it — the tray
 /// says one thing at a time: there is no window to open. A server that is
 /// not there is logged, not retried.
 pub fn tell(summary: &str, body: &str) {

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# The phone's core (spec/mobile.md): connection, pairing, screen replicas,
+# The phone's core: connection, pairing, screen replicas,
 # the session list and reconnection, behind a UniFFI surface Kotlin calls.
 # No UI here and no Android: it compiles and is tested on the host, and the
 # same crate goes under a second interface if one is ever written.
@@ -27,13 +27,13 @@ uniffi = "0.32"
 molf-proto.workspace = true
 molf-client = { workspace = true, features = ["tls"] }
 molf-core.workspace = true
-# The extra key rows before a daemon sends its own (MB6): the defaults of
+# The extra key rows before a daemon sends its own: the defaults of
 # daemon.jsonc, read where they live. Without the directory watch: the
 # parser and the schema types weigh ~120 KB of the stripped library, `notify`
 # would be the rest of a file watcher the phone never runs.
 molf-settings = { path = "../molf-settings", default-features = false }
 molf-tls.workspace = true
-# The WAV around the phone's PCM and the ceiling of one request (V3, V6).
+# The WAV around the phone's PCM and the ceiling of one request.
 molf-voice.workspace = true
 # A file sent to a daemon is waited for on the caller's thread: Kotlin
 # calls `send_file` from a background dispatcher, as it calls `pair`.
@@ -42,7 +42,7 @@ rustls = { version = "0.23.45", default-features = false, features = ["ring", "s
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-# No poisoning (D259, assumption 5): one panic under a lock — which uniffi
+# No poisoning: one panic under a lock — which uniffi
 # turns into a Kotlin exception — must not make every later call a panic.
 parking_lot.workspace = true
 tracing-subscriber.workspace = true

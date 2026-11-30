@@ -1,13 +1,13 @@
-//! Dictation in the window (V1–V5): one recording at a time, for the
+//! Dictation in the window: one recording at a time, for the
 //! terminal it was started in, stopped or cancelled from anywhere.
 //!
 //! The shell owns it because the recording outlives the focus: the person
 //! may switch tabs while speaking, and the second press of the key — in
 //! whichever terminal — stops the one recording there is. The text goes to
-//! the terminal the first press was in, by the address taken then (V2),
-//! the way a paste that waits for an answer keeps its address (T5).
+//! the terminal the first press was in, by the address taken then,
+//! the way a paste that waits for an answer keeps its address.
 //!
-//! The window records; the daemon recognises (D101). What leaves here is a
+//! The window records; the daemon recognises. What leaves here is a
 //! WAV in a `Transcribe` call, and what comes back is text or a typed
 //! refusal — the provider, its key and the request are the daemon's.
 
@@ -60,9 +60,9 @@ pub struct Target {
 
 pub struct Dictation {
     pub phase: Phase,
-    /// The terminal the text goes to (V2).
+    /// The terminal the text goes to.
     pub target: Target,
-    /// Whose daemon recognises it (D203), chosen when it started.
+    /// Whose daemon recognises it, chosen when it started.
     host: HostId,
     /// Held while recording; taken by the thread that stops it. `None`
     /// while the microphone is still opening, and after the stop.
@@ -79,7 +79,7 @@ pub struct Dictation {
     /// Which dictation a result is for: one cancelled and one started after
     /// it must not receive the first one's text.
     generation: u64,
-    /// Waits for the microphone to go away on its own (V3). Dropped before
+    /// Waits for the microphone to go away on its own. Dropped before
     /// this side stops the recorder, which then tells nobody.
     watch: Option<Task<()>>,
 }
@@ -135,14 +135,14 @@ impl Shell {
         self.voice.active.as_ref()
     }
 
-    /// Whether some daemon would recognise (V8, D203): the key and the
+    /// Whether some daemon would recognise: the key and the
     /// palette entry do nothing without one.
     pub fn voice_enabled(&self) -> bool {
         self.voice_host(None).is_some()
     }
 
     /// Why nobody would recognise now: the host chosen in "Runs on"
-    /// (D214) out of reach or with dictation off there, or — chosen
+    /// out of reach or with dictation off there, or — chosen
     /// automatically — dictation off everywhere. `None` while some daemon
     /// would. One answer for every place that says it: the palette,
     /// Microphone's Dictation row and the line under "Runs on"; which one
@@ -170,7 +170,7 @@ impl Shell {
     }
 
     fn start_dictation(&mut self, target: Target, cx: &mut Context<Self>) {
-        // Off in every daemon.json, or none on the line (V8): the key does
+        // Off in every daemon.json, or none on the line: the key does
         // nothing, and the palette has already said why. Chosen now, at the
         // start: a minute spoken into a recording nobody can send is a
         // minute lost.
@@ -179,8 +179,8 @@ impl Shell {
         };
         let generation = self.voice.generations + 1;
         self.voice.generations = generation;
-        // The microphone may go away before anyone says "stop" (V3): its
-        // end comes back from the audio thread through a channel (A5).
+        // The microphone may go away before anyone says "stop": its
+        // end comes back from the audio thread through a channel.
         let (ended, recorder_gone) = oneshot::channel();
         let watch = cx.spawn(async move |this, cx| {
             if recorder_gone.await.is_ok() {
@@ -216,7 +216,7 @@ impl Shell {
     }
 
     /// The dictation as an Activity entry: a window that does not show its
-    /// terminal shows it on its button, with Stop (D342) — the pill in the
+    /// terminal shows it on its button, with Stop — the pill in the
     /// terminal says it where the terminal is on screen.
     fn show_dictation(&mut self, cx: &mut Context<Self>) {
         use molf_core::activity::{Act, Kind, Scope, What};
@@ -242,7 +242,7 @@ impl Shell {
         self.put(entry, cx);
     }
 
-    /// How a dictation ended, when that is news: said once (D342).
+    /// How a dictation ended, when that is news: said once.
     fn voice_note(&mut self, voice: molf_core::activity::Voice, cx: &mut Context<Self>) {
         use molf_core::activity::{Kind, Scope, What};
         self.say(crate::gui::activity::Entry::brief(Scope::App, Kind::Note, What::Voice(voice)), cx);
@@ -250,7 +250,7 @@ impl Shell {
 
     /// Why a dictation did not end in text: what only the person can
     /// settle — no microphone, no key, dictation off — with the way to its
-    /// setting; the rest a failure said once (D342).
+    /// setting; the rest a failure said once.
     fn dictation_failed(&mut self, said: Said, cx: &mut Context<Self>) {
         use molf_core::activity::{Act, Kind, Scope, What};
         let (kind, acts) =
@@ -375,7 +375,7 @@ impl Shell {
     }
 
     /// Into the terminal it was for, as a paste: with the question about
-    /// line breaks that a paste asks (T5). The terminal replaced meanwhile —
+    /// line breaks that a paste asks. The terminal replaced meanwhile —
     /// another process behind the same tab — is not it; the text is then
     /// kept in the clipboard rather than lost.
     fn insert_dictated(&mut self, target: Target, text: String, cx: &mut Context<Self>) {
@@ -399,7 +399,7 @@ impl Shell {
 
 // ---------------------------------------------------------------- on screen
 //
-// Where the text will go is shown where it will go (V5): a pill in the
+// Where the text will go is shown where it will go: a pill in the
 // bottom right corner of the target terminal, and the cursor in the
 // recording colour. Bottom right because the input line of a shell and of
 // every agent we run is at the bottom, and the pill must not sit on the

@@ -1,4 +1,4 @@
-//! The daemon as a master and its worker (D308, D312), run as the program a
+//! The daemon as a master and its worker, run as the program a
 //! person runs: a worker that dies is started again with the sessions in
 //! place; one that leaves on purpose takes the master along; one without
 //! its master, or of another build, hands the sessions to a new daemon.
@@ -176,7 +176,7 @@ fn a_worker_that_dies_is_replaced_and_the_sessions_stay() {
 /// `SIGTERM` to the worker alone — what systemd sends every process of
 /// the session's cgroup at a logout, the holders living on under linger:
 /// the worker writes what is marked, dies of the signal as before, and
-/// the master starts another, which takes the sessions over (DM12c).
+/// the master starts another, which takes the sessions over.
 #[test]
 fn a_worker_ended_by_sigterm_is_replaced_and_the_sessions_stay() {
     let home = home();
@@ -224,7 +224,7 @@ fn sigterm_to_the_master_ends_everything() {
     assert!(until(|| std::fs::read_dir(home.dirs.holders()).map(|d| d.count()).unwrap_or(0) == 0));
 }
 
-/// The worker leaving on its own — idle, with nothing to keep (DM3) — takes
+/// The worker leaving on its own — idle, with nothing to keep — takes
 /// the master along.
 #[test]
 fn a_worker_that_leaves_on_purpose_takes_the_master_along() {
@@ -242,7 +242,7 @@ fn a_worker_that_leaves_on_purpose_takes_the_master_along() {
 
 /// `molf-server restart`: a new master and worker, the same program in the
 /// session. The restart starts the next daemon itself and returns once it
-/// serves, of this build as its record says (D313).
+/// serves, of this build as its record says.
 #[test]
 fn restart_keeps_the_sessions() {
     let home = home();
@@ -302,7 +302,7 @@ fn start_impatient(home: &Home) -> u32 {
 
 /// A worker that hangs — stopped here, so that it reads nothing and does
 /// nothing — and is asked to stop: past its deadline the master ends it,
-/// and the next worker, started with the stop, hangs the holders up (D318).
+/// and the next worker, started with the stop, hangs the holders up.
 #[test]
 fn a_worker_that_hangs_on_a_stop_is_ended_and_the_stop_goes_through() {
     let home = home();
@@ -324,8 +324,8 @@ fn a_worker_that_hangs_on_a_stop_is_ended_and_the_stop_goes_through() {
     assert!(log.contains("did not carry the wish out in time"), "{log}");
 }
 
-/// `molf-server stop` is asked of the master whatever its worker does
-/// (D319): with the worker hung, the stop goes through within the
+/// `molf-server stop` is asked of the master whatever its worker does:
+/// with the worker hung, the stop goes through within the
 /// command's own wait, and the command says it stopped.
 #[test]
 fn molf_server_stop_goes_through_a_hung_worker() {

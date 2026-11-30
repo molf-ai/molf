@@ -3,7 +3,7 @@ use std::{path::Path, time::Duration};
 use super::pair_fresh;
 use crate::mobile::{daemon::Daemon, emulator::Emulator};
 
-/// MB-5: out of sight the showings are detached and, thirty seconds on,
+/// Out of sight the showings are detached and, thirty seconds on,
 /// the connection is gone; back in front the screen is whole again; a
 /// change of network remakes the connection; an agent that waits is a
 /// notification, taken back once the session is looked at.
@@ -54,7 +54,7 @@ pub(crate) fn background(emulator: &Emulator, out: &Path, workspace: &Path) -> R
     emulator.wait_for_text("after-network")?;
 
     // An agent that waits: a notification with the session's name — the
-    // person's, "term", which the prompt does not replace (S4); seen, it
+    // person's, "term", which the prompt does not replace; seen, it
     // is taken back.
     emulator.back_until("sessions")?; // the list: the session is out of sight
     desk.type_line(&term, "claude")?;

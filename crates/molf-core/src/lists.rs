@@ -1,5 +1,5 @@
-//! Every host's sessions and what their agents ask, held together
-//! (D251, D259): a daemon's list, its updates, its link going up or down
+//! Every host's sessions and what their agents ask, held together:
+//! a daemon's list, its updates, its link going up or down
 //! and a host taken out are news to both automata, and they hear it
 //! here — once, each in the order it needs. The window's table and the
 //! phone's core hold the same one, the phone under the lock it already
@@ -18,13 +18,12 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub enum Event<K: Key> {
-    /// A host's daemon as `Subscribe` answers it (D259): its whole
+    /// A host's daemon as `Subscribe` answers it: its whole
     /// list, and what else it holds, which neither automaton keeps.
     Synced(K::HostId, DaemonState),
     /// An update of a host's daemon.
     Update(K::HostId, Update),
-    /// The link to a host serves, or no longer does: "seen" waits for it
-    /// (D244).
+    /// The link to a host serves, or no longer does: "seen" waits for it.
     Online(K::HostId, bool),
     /// A host is out of the client: its sessions and their notes with
     /// it.
@@ -138,7 +137,7 @@ mod tests {
             .collect()
     }
 
-    /// D251: a list and its updates reach both automata: a waiting agent
+    /// A list and its updates reach both automata: a waiting agent
     /// in a list is no news, its change is; the list's effects come before
     /// the attention's.
     #[test]

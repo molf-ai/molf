@@ -1,4 +1,4 @@
-//! Where diagnostics go (D102). Every crate emits `tracing` events; this is
+//! Where diagnostics go. Every crate emits `tracing` events; this is
 //! the one place a subscriber is installed, once per process, the window's
 //! and `molf-server`'s alike. It writes to stderr, which for the daemon
 //! becomes `daemon.log` the moment it detaches, because detaching redirects

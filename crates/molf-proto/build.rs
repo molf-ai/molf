@@ -1,4 +1,4 @@
-//! The protocol's fingerprint, as `MOLF_WIRE` (D286): a hash of this
+//! The protocol's fingerprint, as `MOLF_WIRE`: a hash of this
 //! crate's sources, so two builds that read the stream the same way say so
 //! without anyone bumping a number. A daemon is reached and spoken to when
 //! its fingerprint is ours, whatever else changed between the builds.

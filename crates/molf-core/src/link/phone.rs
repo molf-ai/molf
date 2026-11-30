@@ -1,5 +1,5 @@
 //! The phone's link: the common link and the part only the phone holds —
-//! its trips to the background (MB7, D126). Out of sight the phone lets
+//! its trips to the background. Out of sight the phone lets
 //! its screens go, keeps the connection for a grace, and proves a kept one
 //! alive on the return; a link lost meanwhile stays lost until then. The
 //! window is never out of sight, and its link has no word for any of it.
@@ -14,16 +14,16 @@ use super::{Attempt, LinkState, Policy};
 pub enum Event {
     /// What happens to every link.
     Link(super::Event),
-    /// The phone went out of sight (MB7).
+    /// The phone went out of sight.
     Backgrounded,
     /// The phone is back in front.
     Foreground,
-    /// The network under the phone changed (MB7): a socket may only look
+    /// The network under the phone changed: a socket may only look
     /// open.
     NetworkChanged,
     /// The ping of try `.0` on the return was answered, or not.
     Pinged(Attempt, bool),
-    /// The grace of trip `.0` to the background is over (D126).
+    /// The grace of trip `.0` to the background is over.
     GraceOver(u64),
 }
 
@@ -37,13 +37,13 @@ impl From<super::Event> for Event {
 pub enum Effect {
     /// What every link asks.
     Link(super::Effect),
-    /// Prove the connection alive (MB7).
+    /// Prove the connection alive.
     Ping(Attempt),
     /// Every showing attached again for a full screen: all of them after a
     /// new connection (`whole`), the ones let go for the background after a
     /// return.
     Resume { whole: bool },
-    /// Every showing let go for the background (MB7): the daemon stops
+    /// Every showing let go for the background: the daemon stops
     /// sending screens; the copies stay for the return.
     Detach,
     /// Fire `GraceOver(trip)` back at the link after this long.
@@ -145,7 +145,7 @@ impl Link {
                 self.trips += 1;
                 if self.link.reached {
                     // A half-open socket on Android says it is open and is
-                    // not (MB7): the answer is what proves it.
+                    // not: the answer is what proves it.
                     out.push(Effect::Ping(self.link.attempt));
                 } else if matches!(self.link.state, LinkState::Paused | LinkState::Reconnecting) && !self.link.trying {
                     // A host away all this while may be back.

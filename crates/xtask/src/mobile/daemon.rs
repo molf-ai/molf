@@ -32,7 +32,7 @@ pub struct Daemon {
     /// What the daemon's environment gets on top of ours: the stand-in
     /// agent's directory on `PATH`, its gate.
     env: Vec<(String, String)>,
-    /// What the host calls itself in its `daemon.json` (D218); the
+    /// What the host calls itself in its `daemon.json`; the
     /// hostname without one.
     name: Option<String>,
 }
@@ -50,7 +50,7 @@ impl Daemon {
         Self::start_as(workspace, out, env, None)
     }
 
-    /// As `start`, a host that calls itself `name` (D218): a second
+    /// As `start`, a host that calls itself `name`: a second
     /// daemon on the same machine is told apart from the first by it, as
     /// two hosts are.
     pub fn start_named(workspace: &Path, out: &Path, name: &str) -> Result<Self, String> {
@@ -132,7 +132,7 @@ impl Daemon {
         self.write_config_with(rows, false)
     }
 
-    /// `voice.enabled` in daemon.json, rewritten live (V8).
+    /// `voice.enabled` in daemon.json, rewritten live.
     pub fn set_voice(&self, enabled: bool) -> Result<(), String> {
         self.write_config_with("", enabled)
     }
@@ -166,7 +166,7 @@ impl Daemon {
             .args(self.dirs.as_args())
             .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             // The daemon's sessions get the login shell's environment, not
-            // the daemon's (D208): the stand-ins go through a login shell
+            // the daemon's: the stand-ins go through a login shell
             // of the run's own, as `live::login_shell` does for the window.
             .env("SHELL", self.login_shell()?)
             .stdin(Stdio::null())
@@ -255,7 +255,7 @@ impl Daemon {
 
 /// A scenario that failed returns early, past its `stop`: the daemon is
 /// stopped here all the same. With `net.enabled` it never leaves by
-/// itself (MB11), so every failed run would leave one behind — dozens
+/// itself, so every failed run would leave one behind — dozens
 /// of them piled up before this. A second `stop` after the scenario's own finds no
 /// daemon and changes nothing.
 impl Drop for Daemon {
@@ -331,7 +331,7 @@ impl Desk {
         }
     }
 
-    /// The window's showing at 80×24 (MB3).
+    /// The window's showing at 80×24.
     pub fn attach(&self, session: &SessionInfo) -> Result<(), String> {
         self.call(Call::Attach {
             session: session.id,

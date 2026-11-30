@@ -147,7 +147,7 @@ impl WindowView {
                 }))
                 .children(group.tabs().iter().enumerate().map(|(i, tab)| self.tab(&strip_of, i, tab, cx)))
                 // `+` above the list is a new terminal, as `NewTerminal` from
-                // here (S2): it goes beside the list, not into its group.
+                // here: it goes beside the list, not into its group.
                 .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
                     strip.child(div().flex_1()).child(self.new_terminal_buttons(gid, shell))
                 });
@@ -198,7 +198,7 @@ impl WindowView {
     }
 
     /// `+` and, with more than one host, the arrow beside it for the
-    /// others (D211); `+` itself goes where the tab in front is.
+    /// others; `+` itself goes where the tab in front is.
     fn new_terminal_buttons(&self, gid: GroupId, shell: &Shell) -> impl IntoElement + use<> {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};

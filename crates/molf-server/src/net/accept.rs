@@ -1,4 +1,4 @@
-//! A phone's connection up to the protocol (MB5): TLS within one bound for
+//! A phone's connection up to the protocol: TLS within one bound for
 //! both handshakes, the certificate checked, and who is on the other end
 //! decided. From there it is served like the window (`server::serve`).
 //!
@@ -52,12 +52,12 @@ fn run(stream: TcpStream, hub: Arc<Hub>, slot: Slot) -> Result<(), ProtocolError
     let deadline = Deadline::arm(&stream, bound)?;
     stream.set_nodelay(true)?;
     // A phone that left the network without a word is the kernel's to
-    // notice (D362): its attachments go with the connection.
+    // notice: its attachments go with the connection.
     if let Err(error) = molf_platform::socket::notice_a_dead_link(&stream) {
         tracing::debug!("no bound on a silent link: {error}");
     }
     // The socket's own bound stays for writes: a phone that stops reading
-    // holds up only its own thread, and not for ever (A7).
+    // holds up only its own thread, and not for ever.
     stream.set_write_timeout(Some(bound))?;
     let Some(config) = hub.net().server_config() else {
         return Err(ProtocolError::Handshake("the daemon has no network identity".into()));

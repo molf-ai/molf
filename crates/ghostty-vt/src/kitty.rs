@@ -1,5 +1,5 @@
 //! Pictures: what the engine keeps for the kitty graphics protocol, read for
-//! whoever draws them (D363).
+//! whoever draws them.
 //!
 //! The engine parses the protocol, stores the pixels and pins every
 //! placement to its row. What it leaves to its host is here: decoding PNG —

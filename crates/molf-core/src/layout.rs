@@ -1,4 +1,4 @@
-//! The window's windows and tabs against the sessions (W12, D79, D123):
+//! The window's windows and tabs against the sessions:
 //! the saved layout brought back at the start, the tabs of a host
 //! whose list came reconciled with it, a host's tabs gone with it, and
 //! where in the list a gap of a strip or a step of a tab stands. The model
@@ -26,7 +26,7 @@ use crate::{
 /// This machine, in the window's numbering of hosts.
 pub const LOCAL: u16 = 0;
 
-/// What `windows.json` keeps (W12): the layout, nothing of any screen.
+/// What `windows.json` keeps: the layout, nothing of any screen.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Saved {
     /// The other hosts by the numbers the layout's sessions carry, as
@@ -34,7 +34,7 @@ pub struct Saved {
     /// and finds them by name.
     #[serde(default)]
     pub hosts: BTreeMap<u16, String>,
-    /// The person's order of the list, across hosts (D210).
+    /// The person's order of the list, across hosts.
     #[serde(default)]
     pub order: Order<Key>,
     pub layout: Workspace,
@@ -96,7 +96,7 @@ impl Layout {
     }
 
     /// A list of `host` came; `here` — this machine's, whose first list
-    /// starts the run's layout (W12).
+    /// starts the run's layout.
     pub fn on_list(&self, here: bool) -> OnList {
         match (self.restored, here) {
             (true, _) => OnList::Reconcile,
@@ -106,8 +106,7 @@ impl Layout {
     }
 
     /// One model operation. Wherever a tab went, and however the list
-    /// moved meanwhile, every strip shows its sessions in the list's order
-    /// (D123).
+    /// moved meanwhile, every strip shows its sessions in the list's order.
     pub fn op<R>(&mut self, sessions: &Sessions<Key>, f: impl FnOnce(&mut Workspace) -> R) -> (R, Outcome) {
         let (revision, active) = (self.model.revision(), self.model.active_window());
         let result = f(&mut self.model);
@@ -124,7 +123,7 @@ impl Layout {
         (result, outcome)
     }
 
-    /// The first list of this machine's daemon came (W12): the saved layout
+    /// The first list of this machine's daemon came: the saved layout
     /// back, renumbered by the hosts' names — `numbers` says what this
     /// run calls each — and the person's order with it; without the
     /// sessions this machine's daemon no longer has, and those of another
@@ -174,10 +173,10 @@ impl Layout {
         let window = self.model.windows()[0].id;
         if fresh {
             // The first window shows its session list; the moved-out ones
-            // start without (W8).
+            // start without.
             let _ = self.op(lists.sessions(), |ws| ws.show_list(window, edge));
         }
-        // A new daemon starts with no sessions (DM13): the windows written
+        // A new daemon starts with no sessions: the windows written
         // down keep their places, and the one left gets a shell rather than
         // stand empty. With `molf DIR` that shell is the one asked for, in
         // DIR: a second window beside an empty one is two windows for one
@@ -192,8 +191,8 @@ impl Layout {
     }
 
     /// `host`'s list came after the start: its sessions it no longer
-    /// has lose their tabs. A new daemon here starts with no sessions
-    /// (DM13): a window it left with no terminal gets a shell, as at a
+    /// has lose their tabs. A new daemon here starts with no sessions:
+    /// a window it left with no terminal gets a shell, as at a
     /// start; one the person had emptied themselves stays empty.
     pub fn listed(&mut self, host: u16, sessions: &Sessions<Key>, start_dir: PathBuf) -> Vec<Effect> {
         let gone: Vec<Key> =
@@ -227,7 +226,7 @@ impl Layout {
         outcome.effects()
     }
 
-    /// The place in the list a gap of a strip stands for (D123), before
+    /// The place in the list a gap of a strip stands for, before
     /// anything moves: the session and its index once it is taken out —
     /// before the tab it was dropped before, or after the last tab. `None`
     /// when there is nothing to move against — the list's tab, a tab
@@ -252,7 +251,7 @@ impl Layout {
         Some((moving, if after { at + 1 } else { at }))
     }
 
-    /// `MoveTabLeft` / `MoveTabRight` (D123): the selected tab of `window`
+    /// `MoveTabLeft` / `MoveTabRight`: the selected tab of `window`
     /// steps past its neighbour in the strip, which is a step past it in
     /// the list. At the end of the strip it stays.
     pub fn shift(&self, window: WindowId, delta: isize, sessions: &Sessions<Key>) -> Option<(Key, usize)> {

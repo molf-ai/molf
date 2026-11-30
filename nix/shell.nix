@@ -1,7 +1,7 @@
 # `nix develop`: `cargo build` with Rust from rustup by the pin in
-# rust-toolchain.toml and Zig building libghostty-vt from vendor/ghostty (A9);
+# rust-toolchain.toml and Zig building libghostty-vt from vendor/ghostty;
 # here come the GPUI system libraries, the virtual display and the
-# accessibility bus the live tests run under (TS3), and the phone's SDK.
+# accessibility bus the live tests run under, and the phone's SDK.
 { pkgs, gpuiLibs, audioLibs }:
 let
   inherit (pkgs) lib;
@@ -10,17 +10,17 @@ let
   # What both systems build with; the rest of the shell is Linux's: GPUI's
   # libraries, the live layer's display and bus, the phone's SDK. On macOS
   # the compiler and the SDK are Xcode's own, and the tray, the window and the
-  # daemon are checked by hand (spec/testing.md, TS9).
+  # daemon are checked by hand.
   tools = with pkgs; [
     pkg-config cmake jq git
-    zig_0_16                       # libghostty-vt is built by build.rs (A9)
+    zig_0_16                       # libghostty-vt is built by build.rs
     hyperfine
   ] ++ lib.optionals isLinux [
     gcc vulkan-headers
     at-spi2-core dbus xvfb         # live tests: bus, registry, display
     xdotool xmodmap imagemagick xclip      # synthetic input, screenshots, the clipboard
-    openssh                        # live `remote`: an sshd of the test's own (spec/remote.md)
-    qemu_kvm xorriso               # the Windows stand (spec/windows.md, `cargo xtask windows-image`)
+    openssh                        # live `remote`: an sshd of the test's own
+    qemu_kvm xorriso               # the Windows stand (`cargo xtask windows-image`)
     cargo-xwin xwinTools           # `cargo xwin check --target x86_64-pc-windows-msvc`
   ];
 
@@ -36,7 +36,7 @@ let
     ln -s ${pkgs.llvmPackages.llvm}/bin/llvm-rc $out/bin/llvm-rc
   '';
 
-  # The phone (spec/mobile.md, MB-0): one SDK composition with the NDK
+  # The phone: one SDK composition with the NDK
   # `cargo-ndk` links against, the platform the app targets, and a headless
   # emulator with a system image of the same platform for the live layer.
   # Everything Google ships as a binary is patched by androidenv to run on
@@ -63,7 +63,7 @@ in
 pkgs.mkShell {
   packages = tools ++ lib.optionals isLinux (gpuiLibs ++ audioLibs ++ androidTools ++ [ pkgs.gdb pkgs.rustPlatform.bindgenHook ]);
   env = if isLinux then {
-    # The Android build (MB-0). `ANDROID_NDK_HOME` is what cargo-ndk reads;
+    # The Android build. `ANDROID_NDK_HOME` is what cargo-ndk reads;
     # the aapt2 override is the NixOS rule for AGP, whose own aapt2 comes
     # from Maven as a binary that cannot run here.
     JAVA_HOME = pkgs.jdk21.home;
@@ -72,7 +72,7 @@ pkgs.mkShell {
     ANDROID_NDK_HOME = "${androidHome}/ndk-bundle";
     ANDROID_NDK_ROOT = "${androidHome}/ndk-bundle";
     GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidHome}/build-tools/36.0.0/aapt2";
-    # No RUST_BACKTRACE here on purpose (A16): it multiplies the cost of
+    # No RUST_BACKTRACE here on purpose: it multiplies the cost of
     # every error on a hot path by sixteen.
     # GPUI dlopens vulkan and wayland; pkg-config cannot help with that.
     LD_LIBRARY_PATH = lib.makeLibraryPath (gpuiLibs ++ audioLibs);
@@ -83,7 +83,7 @@ pkgs.mkShell {
   # macOS: nix's clang would link GPUI against nix's copy of the SDK, and
   # Xcode's Metal and frameworks are what GPUI is built with everywhere else;
   # rustup's toolchain and Xcode's `cc` stay in front. The patched crates
-  # (D271) on every entry: cargo cannot resolve without them, and a patch
+  # on every entry: cargo cannot resolve without them, and a patch
   # that moved since must not build stale.
   shellHook = (if isLinux then ''
     export PATH="$HOME/.cargo/bin:$PATH"

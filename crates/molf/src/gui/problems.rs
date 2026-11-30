@@ -1,5 +1,5 @@
 //! What is so with the configuration and with every daemon, in the
-//! person's language (C3, D330, D342).
+//! person's language.
 //!
 //! The window's own files' problems become Activity entries here — the
 //! window is their source, so their kind is said here — and every daemon
@@ -15,7 +15,7 @@
 //! choosing.
 //!
 //! Every kind of problem is its own whole message; the facts go into its
-//! slots, never a ready-made phrase (`AGENTS.md`). The only untranslated text is a
+//! slots, never a ready-made phrase. The only untranslated text is a
 //! `detail` quoted from a parser or from the system.
 
 pub use molf_core::activity::{About, ConfigFile};
@@ -31,8 +31,8 @@ use crate::t;
 
 /// The problems of the window's own `settings.json` and `keymap.json` as
 /// entries: what only the person can settle — red is for a try that
-/// failed, and a file that does not apply is no try (D342) — with Open file,
-/// the one button (D330).
+/// failed, and a file that does not apply is no try — with Open file,
+/// the one button.
 pub fn config_entries(problems: &[Problem]) -> Vec<Entry> {
     problems.iter().map(window_problem).collect()
 }
@@ -205,7 +205,7 @@ fn argument(command: &str, error: &ArgumentError) -> String {
     }
 }
 
-/// Why the window's change did not reach `settings.json` (C14: what is on
+/// Why the window's change did not reach `settings.json` (what is on
 /// screen stays what the file says).
 pub fn not_saved(error: &ApplyError) -> String {
     match error {
@@ -220,7 +220,7 @@ pub fn not_saved(error: &ApplyError) -> String {
 mod tests {
     use super::*;
 
-    /// D342: a file not applied and a key passed over are both for the
+    /// A file not applied and a key passed over are both for the
     /// person to settle — red is only a try that failed.
     #[test]
     fn a_files_problem_is_for_the_person_with_open_file() {

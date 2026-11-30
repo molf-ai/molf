@@ -48,7 +48,7 @@ pub fn kill(pid: u32) -> io::Result<()> {
 /// `Global\`, so that a process of another Terminal Services session of
 /// the same user — an ssh session asking the desktop's daemon — reaches it;
 /// the user's SID in the name and an owner-only DACL on it, so that another
-/// user can neither take the name first nor set it (D312).
+/// user can neither take the name first nor set it.
 fn event_name(pid: u32, what: &str) -> io::Result<Vec<u16>> {
     Ok(wide(format!("Global\\molf-{}-daemon-{pid}-{what}", crate::windows::user_sid()?)))
 }
@@ -121,7 +121,7 @@ impl Asks {
 /// without a console. At a logoff Windows ends the programs and the worker
 /// within the same seconds, before an exit's ten-second grace deletes a
 /// record, so the last finished write is what comes back — an assumption
-/// not yet checked on the stand (spec/daemon.md DM12c).
+/// not yet checked on the stand.
 pub fn before_dying_of_sigterm(_last: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     Ok(())
 }

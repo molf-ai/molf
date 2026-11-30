@@ -1,4 +1,4 @@
-//! Who may do what over a connection (MB4, MB5): the gate every message
+//! Who may do what over a connection: the gate every message
 //! passes, the phone's list of calls, and a guest's one call, `Pair`.
 
 use molf_proto::{Call, CallError, CallResult, ClientMessage, ProtocolError, RefusedReason};
@@ -6,8 +6,8 @@ use molf_proto::{Call, CallError, CallResult, ClientMessage, ProtocolError, Refu
 use super::Connection;
 use crate::net::Peer;
 
-/// What a connection may do with one message: the whole of who may do what
-/// (MB4, MB5), so that it is read in one place. The unix socket may do
+/// What a connection may do with one message: the whole of who may do what,
+/// so that it is read in one place. The unix socket may do
 /// anything; a paired phone what `allowed_to_phones` lists; a guest may say
 /// hello, and its one request is `Pair`.
 pub(super) enum Gate {
@@ -29,7 +29,7 @@ pub(super) fn gate(peer: Option<Peer>, message: &ClientMessage) -> Gate {
     }
 }
 
-/// The phone's list (spec/mobile.md MB5, the remote client's allow-list):
+/// The phone's list (the remote client's allow-list):
 /// sessions and what is done in them, its theme, dictation, and files. Not the GUI
 /// seat, not the daemon's end, not pairing and devices — those are the
 /// desk's.
@@ -52,16 +52,16 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::ReadSelection { .. }
             | Call::AudioBegin { .. }
             | Call::Transcribe { .. }
-            // Share, Send a file, a pasted picture (D315).
+            // Share, Send a file, a pasted picture.
             | Call::FileBegin { .. }
             | Call::FileChunk { .. }
             | Call::FileEnd { .. }
             | Call::FileCancel { .. }
-            // The pictures of a screen it may attach to (D363).
+            // The pictures of a screen it may attach to.
             | Call::ImageBegin { .. }
             | Call::ImageChunk { .. }
             | Call::ImageCancel { .. }
-            // A known phone that forgot this host pairs again (D130);
+            // A known phone that forgot this host pairs again;
             // with no window open the daemon refuses it like any code.
             | Call::Pair { .. }
     )

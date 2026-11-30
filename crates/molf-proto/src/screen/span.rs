@@ -28,7 +28,7 @@ pub struct Span {
     /// Bits of [`attrs`].
     pub attrs: u8,
     /// The OSC 8 address the run belongs to, which only a client that named
-    /// `screen.links` ever sees (T9).
+    /// `screen.links` ever sees.
     pub link: Option<String>,
     /// How the text maps onto columns.
     pub cells: Cells,

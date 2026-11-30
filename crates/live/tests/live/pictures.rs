@@ -1,4 +1,4 @@
-//! Pictures in a terminal (T16, D363), everything assembled: a program in
+//! Pictures in a terminal, everything assembled: a program in
 //! a real pty draws by the kitty graphics protocol, the daemon tells where
 //! the pictures stand, and the window — which named its real cell when it
 //! attached — fetches and paints them.
@@ -59,7 +59,7 @@ fn pictures() {
     assert!(app.x.screenshot(&out.join("drawn.png")), "no picture of the display");
 }
 
-/// A picture opens like a link (D365): `ctrl`+click on it lays the viewer
+/// A picture opens like a link: `ctrl`+click on it lays the viewer
 /// over the window though the program has the mouse, and the program hears
 /// nothing of the click; `Escape` closes it. The same click beside the
 /// picture is the program's.

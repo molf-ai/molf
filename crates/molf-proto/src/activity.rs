@@ -1,5 +1,5 @@
 //! The one scale everything molf tells a person beside a terminal is
-//! coloured and placed by (D342): not how bad it is, but what the person has
+//! coloured and placed by: not how bad it is, but what the person has
 //! to do about it. A daemon's condition travels with it; a client's own
 //! entries use the same four.
 

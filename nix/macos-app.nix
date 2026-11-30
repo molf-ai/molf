@@ -1,4 +1,4 @@
-# What macOS reads before it runs anything (MC1, D156): `molf.app` around the
+# What macOS reads before it runs anything: `molf.app` around the
 # two binaries. The identifier in assets/macos/Info.plist is the phone
 # client's, one name for the product on both systems; without it
 # `UNUserNotificationCenter` aborts the process and GPUI turns system
@@ -16,8 +16,8 @@
 # `molf.app.tray`, `LSUIElement`), the way Chromium's and orca's helpers
 # are: to LaunchServices a process is the bundle its executable sits in, and
 # a tray inside `molf.app` was the app — the Dock's Quit for the window
-# landed on it, and a launch of the app could find it already running
-# (D326). It holds a copy of the same `molf`, not a link: the kernel names a
+# landed on it, and a launch of the app could find it already running.
+# It holds a copy of the same `molf`, not a link: the kernel names a
 # process by the resolved path, and a link would make it `molf.app` again.
 # The same layout is read by `molf_platform::bundle`; move both together.
 { pkgs, version }:

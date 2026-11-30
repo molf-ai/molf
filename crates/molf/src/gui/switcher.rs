@@ -1,4 +1,4 @@
-//! The session switcher (S6): every session by name, folder and terminal
+//! The session switcher: every session by name, folder and terminal
 //! title, the most recently looked at first. `Enter` shows the session where
 //! it is; `switcher::ShowHere` opens it in this window. Choosing never
 //! changes a session's folder, process or place in the list.
@@ -112,7 +112,7 @@ impl Render for Switcher {
         let owner = cx.weak_entity();
         div()
             .key_context("SessionSwitcher")
-            // Into this window rather than where it is (S6); a command of its
+            // Into this window rather than where it is; a command of its
             // own, so the key is the person's to choose.
             .on_action(cx.listener(|this, _: &ShowHere, window, cx| {
                 if let Some(index) = this.search.read(cx).selected_index() {

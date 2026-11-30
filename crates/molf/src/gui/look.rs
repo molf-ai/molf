@@ -1,5 +1,5 @@
 //! How a terminal looks, as one value handed to every terminal view: the font
-//! and behaviour from `settings.json`, the colours from the active theme (T11).
+//! and behaviour from `settings.json`, the colours from the active theme.
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Rgba, SharedString};
@@ -16,7 +16,7 @@ pub struct TerminalColors {
 
 impl TerminalColors {
     /// What screens are painted with here, and what a daemon is told of
-    /// this window's theme (T11).
+    /// this window's theme.
     pub fn theme(&self) -> molf_proto::Theme {
         molf_proto::Theme { fg: self.foreground, bg: self.background, ansi: self.palette }
     }
@@ -32,7 +32,7 @@ pub struct TerminalLook {
     pub copy_on_select: bool,
     pub primary_selection: bool,
     pub visual_bell: bool,
-    /// The shape when the program asks for none (T11).
+    /// The shape when the program asks for none.
     pub cursor: CursorShape,
     pub colors: TerminalColors,
 }
@@ -45,7 +45,7 @@ fn rgb(color: Hsla) -> u32 {
 
 /// The palette comes out of the theme's own fields: background and foreground
 /// are black and white, the six base hues are the six colours, and the bright
-/// variants are the theme's `*_light` (T11). `terminal.palette` overrides it
+/// variants are the theme's `*_light`. `terminal.palette` overrides it
 /// whole; a program's own OSC 4 stays the engine's business.
 pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
     let theme = cx.theme();
@@ -76,7 +76,7 @@ pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
 }
 
 /// `zoom` is `appearance.zoom`: the terminal grows with the rest of the
-/// window, while `font_size` stays the size at 100% (D159).
+/// window, while `font_size` stays the size at 100%.
 pub fn terminal_look(settings: &Settings, zoom: f32, cx: &App) -> TerminalLook {
     TerminalLook {
         font_family: SharedString::from(settings.font_family.clone()),

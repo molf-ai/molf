@@ -1,10 +1,10 @@
-//! Other hosts in the window (D201–D223): links, the list, questions of
+//! Other hosts in the window: links, the list, questions of
 //! `ssh`, adding and taking out.
 
 use super::*;
 
 /// What the window knows of the daemon's machine comes from the daemon's
-/// hello, not from its own machine (spec/remote.md RM7): a folder that
+/// hello, not from its own machine: a folder that
 /// does not exist here is still where a new terminal opens, `~` is the
 /// daemon's home, and `daemon.json` is the daemon's path.
 #[gpui_kit::test]
@@ -46,7 +46,7 @@ fn the_daemons_machine_is_what_its_hello_says(cx: &mut TestAppContext) {
     });
 }
 
-/// Two hosts in one window (spec/remote.md RM9): each daemon numbers
+/// Two hosts in one window: each daemon numbers
 /// its sessions from one, and the window keeps them apart by host — in
 /// the list, in the layout, in the views. A new terminal goes to the
 /// host of the tab in front; a host taken out of `hosts` takes
@@ -71,7 +71,7 @@ fn two_hosts_share_one_window(cx: &mut TestAppContext) {
         assert_eq!(shell.model().selected_session(window), Some(there));
         assert_eq!(shell.host_for(window), 1, "the tab in front is devbox's");
     });
-    assert!(devbox.0.calls.borrow().iter().all(|call| !matches!(call, Call::RegisterGui)), "no seat afar (D206)");
+    assert!(devbox.0.calls.borrow().iter().all(|call| !matches!(call, Call::RegisterGui)), "no seat afar");
 
     // The tab in front is devbox's: a new terminal goes there.
     cx.update(|cx| {
@@ -92,7 +92,7 @@ fn two_hosts_share_one_window(cx: &mut TestAppContext) {
 }
 
 /// A daemon over there stopping on purpose closes nothing here, unlike this
-/// machine's (D105): its link says so, stopped.
+/// machine's: its link says so, stopped.
 #[gpui_kit::test]
 fn another_hosts_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
@@ -109,8 +109,8 @@ fn another_hosts_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
     });
 }
 
-/// Several hosts, one list (D211): another host's rows among this
-/// one's, in the person's order (D210) — a row of one goes between two of
+/// Several hosts, one list: another host's rows among this
+/// one's, in the person's order — a row of one goes between two of
 /// the other's and stays there. While all is well, nothing else of the
 /// hosts shows.
 #[gpui_kit::test]
@@ -146,7 +146,7 @@ fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     assert!(text.contains("\"order\""), "{text}");
 }
 
-/// D211, D342: what keeps a host from being served is an entry of
+/// What keeps a host from being served is an entry of
 /// Activity, and only while it does; the list says what and offers what to
 /// do.
 #[gpui_kit::test]
@@ -166,7 +166,7 @@ fn a_host_in_trouble_is_an_activity_entry(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "activity"), "back: the entry is gone");
 }
 
-/// D254, D260, D342: beside a host — the sidebar, "Disconnect a host…" —
+/// Beside a host — the sidebar, "Disconnect a host…" —
 /// one of three words; the attention colour only for what the person has
 /// to settle. The reason is a sentence of its own, with one action, in its
 /// Activity entry.
@@ -230,7 +230,7 @@ fn end_try(cx: &mut TestAppContext, name: &str, event: DriverEvent) {
     cx.run_until_parked();
 }
 
-/// D213: `ssh`'s question is a sheet in the window in front; the answer
+/// `ssh`'s question is a sheet in the window in front; the answer
 /// goes back to `askpass`, and the link's wait stands still meanwhile.
 #[gpui_kit::test]
 fn an_ssh_question_is_a_sheet_in_the_window(cx: &mut TestAppContext) {
@@ -248,7 +248,7 @@ fn an_ssh_question_is_a_sheet_in_the_window(cx: &mut TestAppContext) {
     assert!(!Others::get(cx, "slow-devbox").0.asking.get(), "and the wait runs again");
 }
 
-/// D213: a no is the person's, not the network's: the failure that
+/// A no is the person's, not the network's: the failure that
 /// follows is "Couldn't sign in", tried no more. The next try forgets it.
 #[gpui_kit::test]
 fn a_no_to_ssh_is_a_refused_sign_in(cx: &mut TestAppContext) {
@@ -280,7 +280,7 @@ fn a_no_to_ssh_is_a_refused_sign_in(cx: &mut TestAppContext) {
     );
 }
 
-/// D213: a question lives as long as its try. The try failing, a new try
+/// A question lives as long as its try. The try failing, a new try
 /// and the host taken out each close the sheet, and its askpass hears
 /// no; a question for a try that is over is not shown at all.
 #[gpui_kit::test]
@@ -320,7 +320,7 @@ fn a_question_goes_with_its_try(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "ask-sheet"), "taken out: gone");
 }
 
-/// D213: a question that comes while the window is going — its link no
+/// A question that comes while the window is going — its link no
 /// longer takes any event, so neither shows nor declines it — is still
 /// answered no, not left with `askpass` waiting.
 #[gpui_kit::test]
@@ -338,7 +338,7 @@ fn a_question_while_the_window_goes_is_answered_no(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "ask-sheet"));
 }
 
-/// D218: a host is shown by the name its daemon gives itself, which
+/// A host is shown by the name its daemon gives itself, which
 /// follows a rename; what the window's files know it by does not change.
 #[gpui_kit::test]
 fn a_host_is_shown_by_its_own_name(cx: &mut TestAppContext) {
@@ -363,7 +363,7 @@ fn a_host_is_shown_by_its_own_name(cx: &mut TestAppContext) {
     assert_eq!(names(cx), ("studio".to_string(), "devbox".to_string()));
 }
 
-/// D219: each host is an item of the settings window's sidebar; its page
+/// Each host is an item of the settings window's sidebar; its page
 /// renames it in its own daemon.json and takes it out of `hosts`, after
 /// a question, leaving this machine alone.
 #[gpui_kit::test]
@@ -393,7 +393,7 @@ fn a_host_is_renamed_and_removed_from_its_page(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).hosts()), vec![0]);
 }
 
-/// D221: "Add a host" tries the host before it is written down: a typo
+/// "Add a host" tries the host before it is written down: a typo
 /// is said with ssh's words and leaves `hosts` as it was; a host that
 /// answers joins it, with the name given in its own daemon.json.
 #[gpui_kit::test]
@@ -427,7 +427,7 @@ fn a_host_is_added_only_once_it_answers(cx: &mut TestAppContext) {
     assert_eq!(json["name"], serde_json::json!("studio"));
 }
 
-/// D345: a dialog closed while molf is being copied leaves the copy going:
+/// A dialog closed while molf is being copied leaves the copy going:
 /// the host is the window's, its Activity entry has the bar and Stop; Stop
 /// leaves a host that needs molf, not a failure.
 #[gpui_kit::test]
@@ -465,7 +465,7 @@ fn a_copy_of_the_server_outlives_its_dialog_and_can_be_stopped(cx: &mut TestAppC
     assert!(matches!(state, LinkState::Refused(_)), "{state:?}");
 }
 
-/// D221: a host that only needs molf is added with the name given; the
+/// A host that only needs molf is added with the name given; the
 /// name waits for its daemon instead of failing in a notice, since the
 /// host's Activity entry already says what is missing.
 #[gpui_kit::test]
@@ -490,7 +490,7 @@ fn a_host_without_molf_gets_its_name_once_molf_is_there(cx: &mut TestAppContext)
     assert_eq!(json["name"], serde_json::json!("studio"));
 }
 
-/// D221: Change… tries the new host the same way and puts it in the old
+/// Change… tries the new host the same way and puts it in the old
 /// one's place in `hosts`, `voice.host` with it.
 #[gpui_kit::test]
 fn a_host_is_reached_another_way(cx: &mut TestAppContext) {
@@ -517,7 +517,7 @@ fn a_host_is_reached_another_way(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).hosts()).len(), 4);
 }
 
-/// D222: an unreachable host is tried three times five seconds apart,
+/// An unreachable host is tried three times five seconds apart,
 /// then once a minute; ssh's words are kept for its entry, and Try again
 /// starts the quick tries over.
 #[gpui_kit::test]
@@ -543,7 +543,7 @@ fn an_unreachable_host_is_tried_less_often(cx: &mut TestAppContext) {
     assert_eq!(tries(cx), 1, "Try again starts over");
 }
 
-/// DM20: another host's daemon of another build that this link did not
+/// Another host's daemon of another build that this link did not
 /// replace is offered to be replaced — nothing there closes — and is, on
 /// the person's word, from its Activity entry, in one click.
 #[gpui_kit::test]
@@ -618,7 +618,7 @@ fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
 }
 
 /// Only `ssh`'s own words are shown as `ssh` said them; molf's reasons
-/// are sentences of the catalogue (D222).
+/// are sentences of the catalogue.
 #[test]
 fn only_ssh_words_are_shown_as_said() {
     use crate::gui::host::{driver::Failure, status::Describe as _};
@@ -650,7 +650,7 @@ fn the_end_of_an_earlier_try_is_not_the_current_ones(cx: &mut TestAppContext) {
     });
 }
 
-/// RM9: another host's list that came before this machine's — before
+/// Another host's list that came before this machine's — before
 /// the saved layout was read — still takes away the saved tabs of sessions
 /// it no longer has: they are not kept as phantoms for the rest of the run.
 #[gpui_kit::test]
@@ -677,7 +677,7 @@ fn a_far_list_that_came_first_still_reconciles_the_saved_tabs(cx: &mut TestAppCo
     assert!(tabs.iter().all(|s| s.host == 0), "devbox has no such session: {tabs:?}");
 }
 
-/// D210: the order is the window's, so a host without a link keeps its
+/// The order is the window's, so a host without a link keeps its
 /// rows movable; its daemon is told nothing.
 #[gpui_kit::test]
 fn a_host_out_of_reach_keeps_its_rows_movable(cx: &mut TestAppContext) {
@@ -713,7 +713,7 @@ fn removing_a_host_already_gone_does_nothing(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).hosts()), vec![0]);
 }
 
-/// D212: a copy of the server that fails says why where the host's
+/// A copy of the server that fails says why where the host's
 /// state is — "Couldn't install molf", the reason — and Try again copies
 /// it again, rather than "Needs molf" with no way on until the next run.
 #[gpui_kit::test]

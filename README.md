@@ -1,31 +1,136 @@
 # molf
 
-Быстрое нативное рабочее пространство для работы с кодинг-агентами в
-терминале. Rust и GPUI, без Electron.
+A native terminal workspace for coding agents. Rust and GPUI, one binary,
+no Electron.
 
-## Зачем
+> **Heads-up: this project is vibe-coded.** Almost all of the code was
+> written by AI agents under human direction and review. It works and is
+> used every day, but read it the way you would read any code you did not
+> write yourself.
 
-Терминалы остаются основой. molf добавляет удобные окна, вкладки и сплиты,
-список сессий и сигналы внимания от агентов. Ввод и переключение должны быть
-быстрыми даже под фоновой нагрузкой, а агенты — переживать закрытие окна.
+## Why another one
 
-Orca — близкий ориентир по назначению; мотивация владельца — получить такое
-пространство без перегруженности и задержек, с которыми он столкнулся.
-Повторение всего списка возможностей не является целью.
+There are already plenty of tools for working with coding agents. To me
+they all feel overloaded. Each new feature — projects, workflows, boards,
+built-in chat panels — comes with an opinion about how you and your agent
+should work, and over time those opinions turn into walls. The more such a
+tool does, the narrower the box the agent ends up in.
 
-## Что есть
+So instead of adding yet another layer, molf goes the other way: it asks
+what you actually need to work with agents day to day, and stops there.
 
-Окно на Linux, macOS и Windows и клиент на Android. Терминалы живут в
-демоне и переживают закрытие окна, перезапуск демона и перезагрузку —
-вкладки возвращаются с последним выводом. Вкладки, сплиты и несколько
-окон; список сессий с состоянием агентов (Claude Code, Codex, opencode) и
-уведомлениями, когда агент ждёт; трей. Другие компьютеры подключаются по
-`ssh` и показываются в том же списке; телефон спаривается с демоном по
-QR. Диктовка в терминал, файлы и картинки в сессию — с любого компьютера
-и с телефона. Всё, что molf сообщает помимо терминала, — в одном месте,
-Activity. Настройки — файлами JSON и окном настроек.
+The answer turned out to be short:
 
-## Состояние
+- **terminals** that are fast and never lose your agents;
+- **a layout** — tabs, splits, windows — that stays out of the way;
+- **a list of sessions** that tells you which agent is working, which is
+  waiting for you, and which is done;
+- **reaching the same sessions** from another computer or from your phone.
 
-Первая версия построена; идёт подготовка к релизу — установщики,
-приложение под iPhone, продолжение агентов после перезагрузки.
+Everything an agent does happens in its own terminal, with its own CLI.
+molf does not wrap it, replace it, or tell it how to work.
+
+## A base to build on
+
+molf is meant as a minimal base: the core that every agent workspace needs,
+done properly, and nothing on top. If you want a git panel, a project tree,
+a chat view, a different way to organise sessions — **fork it and add your
+own.** The architecture is split so that this is possible: the terminal
+lives in a daemon, the rules live in pure crates without a UI, and the
+window and the phone are just clients of the same protocol.
+
+## What is there
+
+**Terminals in a daemon.** PTYs, the terminal engine (Ghostty's VT) and
+scrollback live in `molf-server`; the window is only a client. Closing or
+crashing the window does not touch your terminals. After a daemon restart,
+a logout or a reboot, the same tabs come back with their last output and
+fresh shells in the same folders (the saved output is encrypted on disk).
+
+**The terminal.** Selection and clipboard, scrollback, search, links, mouse
+reporting, shell integration (current directory), OSC 52 copy, kitty
+graphics — pictures right in the terminal, opened in a viewer on click.
+
+**Layout.** Tabs, splits, several windows; drag a tab into a group, onto an
+edge, out into a new window and back — and all of it from the keyboard.
+
+**Sessions and agents.** A session list with each agent's state — working,
+waiting for you, done — on the list and on the tab. Agents report
+themselves over a small terminal escape (OSC 7501); Claude Code, Codex and
+opencode are supported, and any program can speak it. System notifications
+go to the device you used last.
+
+**Other computers.** Hosts are plain `ssh` names. molf reaches them with
+your system `ssh` (your keys, agent, `~/.ssh/config`), starts its server
+there, and shows their sessions in the same list.
+
+**Phone.** An Android client for the same daemon: pair by QR code, see
+your sessions and agent status, open a terminal with extra key rows, start
+and stop sessions, get notifications, dictate. The daemon listens only on
+the interfaces you name (Tailscale works well), with mutual TLS 1.3. There
+is no iPhone app yet.
+
+**Voice.** Dictation straight into the terminal, from the desktop or the
+phone (speech recognition via Gemini, off by default).
+
+**Files.** Send files and pictures into a session from any computer or from
+the phone.
+
+**Activity.** Everything molf has to tell you besides the terminal itself —
+in one place, in the window, on the phone and in the tray.
+
+**Settings.** `settings.json`, `daemon.json` and `keymap.json`, reloaded
+live, plus a settings window, a command palette, a session switcher and
+themes. Every key binding can be changed or removed.
+
+**Platforms.** Linux (X11 and Wayland), macOS, Windows 11, Android.
+
+## To do
+
+- **Automatic resume.** After a reboot, agents should continue their
+  conversations by themselves, not only come back as restored output.
+  Blocked for now by problems with Codex.
+- **Protocol versioning.** Today the window, the daemon and the phone must
+  come from the same build; clients and servers of different versions
+  should be able to talk to each other.
+- **iPhone app.**
+
+## Building
+
+With Nix:
+
+```sh
+nix develop      # toolchain and dependencies
+nix build        # the package; on macOS, molf.app
+```
+
+Diagnostics go through `tracing`; raise the level with
+`MOLF_LOG=molf_server=debug`.
+
+## Layout of the code
+
+| Crate | What it is |
+|---|---|
+| `molf` | the window (GPUI), the tray, the CLI |
+| `molf-server` | the daemon: PTYs, sessions, network, voice |
+| `molf-hold` | the per-session holder that keeps a terminal alive across daemon restarts |
+| `molf-session` | a session: a PTY, the terminal engine and the events they produce |
+| `molf-restore` | sessions on disk, so they come back after a reboot |
+| `molf-core` | the client's decisions as pure state machines, no UI and no IO |
+| `molf-layout` | the layout of every window — groups, splits, tabs — without GPUI |
+| `molf-keymap` | how a keystroke becomes a command |
+| `molf-settings` | the settings files and their schema |
+| `molf-voice` | dictation |
+| `molf-platform` | what the operating system offers, behind one interface |
+| `molf-tls` | device identities and mutual TLS for the phone |
+| `ghostty-vt` | bindings to Ghostty's terminal engine |
+| `molf-proto` | the wire: messages and their encodings (MessagePack or JSON over WebSocket) |
+| `molf-client` | the connection code shared by the window and the phone |
+| `molf-mobile` | the phone's core, used by the Android app through UniFFI |
+| `android/` | the Android app |
+
+## Contributing
+
+Issues and pull requests are welcome, but remember the spirit: the core
+stays small. A feature that most people would want is a candidate for the
+core; anything else is a great candidate for your fork.

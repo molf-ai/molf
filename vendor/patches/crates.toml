@@ -6,25 +6,25 @@
 # manifest. `vendor/patch-crates.sh` builds vendor/crates/<name> from this for
 # cargo, flake.nix the same for the package.
 #
-# A gpui-kit bump moves these pins: take the version its `gpui-pre` snapshot
-# asks for, drop the patches upstream now carries, refresh the rest.
+# A gpui-kit bump moves these pins: take the version of `gpui-fast` it asks
+# for, drop the patches upstream now carries, refresh the rest.
 
-[gpui-pre-macos]
-version = "0.3.8"
-checksum = "0d756813ff1cd741a502af60fd18869e0677795936d7349642b41c49f43120c0"
+[gpui-fast]
+version = "0.1.20"
+checksum = "1d98b09cda49731ea8371d5fd64bf56483637fd226aa38d3c68fcbc7d327e112"
 
-[gpui-pre]
-version = "0.3.8"
-checksum = "d7f0bc3ebba070f8981b3f8e905a12f47d27794a30d029e59cdb9edf7a4b3360"
+[gpui-fast-linux]
+version = "0.1.20"
+checksum = "23a255287588d2ac6e06a959766d0d986c41e6cdd4f0e34ee4fa23c3fea59499"
 
-[gpui-pre-linux]
-version = "0.3.8"
-checksum = "b1131746fad5c87b5de74dc9c73105655b0c820a2dd4bb247586573e7cf5720e"
+[gpui-fast-macos]
+version = "0.1.20"
+checksum = "e7f699143f8229ff718cf041d7bdf83920b7918d4ee205331f72faa88702489f"
 
-[gpui-pre-windows]
-version = "0.3.8"
-checksum = "371f9bb13f97e3bea2f8b8e5e81232bb74d735153c244ae67f7400e743925b1c"
+[gpui-fast-windows]
+version = "0.1.20"
+checksum = "74100824cbab93f845b44295743b182280c71001af05dfd16c35f9ad1a68a97b"
 
 [gpui-component]
-version = "0.7.1"
-checksum = "bc8b7def8e74b0d822d3e96f6b28fb5a2c20eb7a83d30d22fa59ca8088d1159b"
+version = "0.12.0"
+checksum = "c69c8be4a5f947c555bbd89867529d54166f644831898c27bfe561207633a5c7"

@@ -152,7 +152,7 @@ impl TerminalView {
         // something may never have come here — a picture's viewer lies over
         // the terminal by then.
         self.press_opened = false;
-        if event.button == MouseButton::Left && event.modifiers.secondary() {
+        if event.button == MouseButton::Left && event.modifiers.secondary(cx) {
             if let Some((_, link)) = self.link_at(event.position, cx) {
                 self.press_opened = true;
                 cx.open_url(&link.url);
@@ -214,7 +214,7 @@ impl TerminalView {
             // The link under the modifier is shown while the program has the
             // mouse too: a click there opens it rather than reaching the
             // program.
-            self.hover(event.position, event.modifiers.secondary(), cx);
+            self.hover(event.position, event.modifiers.secondary(cx), cx);
             let button = event.pressed_button.and_then(wire_button).unwrap_or(WireButton::None);
             return self.report_mouse(MouseKind::Motion, button, &event.modifiers, event.position, cx);
         }
@@ -228,7 +228,7 @@ impl TerminalView {
             cx.notify();
             return;
         }
-        self.hover(event.position, event.modifiers.secondary(), cx);
+        self.hover(event.position, event.modifiers.secondary(cx), cx);
     }
 
     pub(super) fn hover(&mut self, position: gpui_kit::Point<Pixels>, modifier: bool, cx: &mut Context<Self>) {
@@ -249,7 +249,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let position = window.mouse_position();
-        self.hover(position, event.modifiers.secondary(), cx);
+        self.hover(position, event.modifiers.secondary(cx), cx);
     }
 
     pub(super) fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -278,7 +278,7 @@ impl TerminalView {
     /// reports, fractions of a row included, over the rows held around the
     /// viewport, and the daemon's viewport follows it a whole row at a
     /// time; a sideways swipe moves nothing.
-    pub(super) fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let line_height = f32::from(self.geometry.get().line_height).max(1.0);
         // A notch of a wheel is a line; a trackpad's pixels are worth a notch
         // per row they cover.

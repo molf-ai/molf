@@ -35,8 +35,8 @@ pub fn key_input(keystroke: &Keystroke, action: KeyAction) -> KeyInput {
 
 /// `terminal::SendKeystroke` carries a keystroke as text (`ctrl-shift-c`), the
 /// way a keymap file spells it.
-pub fn parse(source: &str) -> Option<KeyInput> {
-    let keystroke = Keystroke::parse(source).ok()?;
+pub fn parse(source: &str, os: gpui_kit::OperatingSystem) -> Option<KeyInput> {
+    let keystroke = Keystroke::parse_with_os(source, os).ok()?;
     Some(key_input(&keystroke, KeyAction::Press))
 }
 
@@ -46,9 +46,9 @@ mod tests {
 
     #[test]
     fn a_keystroke_from_a_keymap_file_becomes_a_key_event() {
-        let key = parse("ctrl-shift-t").unwrap();
+        let key = parse("ctrl-shift-t", gpui_kit::OperatingSystem::Linux).unwrap();
         assert_eq!(key.key, "t");
         assert_eq!(key.mods, mods::CTRL | mods::SHIFT);
-        assert!(parse("not-a-key-at-all-").is_none());
+        assert!(parse("not-a-key-at-all-", gpui_kit::OperatingSystem::Linux).is_none());
     }
 }

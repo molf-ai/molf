@@ -27,7 +27,7 @@ pub fn play(pcm: &[u8], stop: Arc<AtomicBool>) -> Result<(), Error> {
     let config = device.default_output_config().map_err(|error| Error::MicrophoneOpen(error.to_string()))?;
     let (rate, channels, format) = (config.sample_rate(), config.channels() as usize, config.sample_format());
     let samples: Vec<f32> =
-        pcm.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0).collect();
+        pcm.as_chunks::<2>().0.iter().map(|&pair| i16::from_le_bytes(pair) as f32 / 32768.0).collect();
     // Linear: this is a person listening to their own voice once, not the
     // recording the service gets.
     let step = SAMPLE_RATE as f64 / rate as f64;

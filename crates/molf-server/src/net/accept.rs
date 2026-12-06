@@ -115,7 +115,7 @@ struct Slot(Arc<AtomicUsize>);
 
 impl Slot {
     fn take(count: &Arc<AtomicUsize>) -> Option<Self> {
-        count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < HANDSHAKES).then_some(n + 1)).ok()?;
+        count.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < HANDSHAKES).then_some(n + 1)).ok()?;
         Some(Self(count.clone()))
     }
 }

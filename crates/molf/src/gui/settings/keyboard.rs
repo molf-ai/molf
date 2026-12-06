@@ -203,7 +203,7 @@ impl SettingsView {
             recording.refused = Some(t!("settings-keys-needs-modifier"));
             return cx.notify();
         }
-        let written = keystroke.unparse();
+        let written = keystroke.unparse(cx.platform_info().os);
         let shell = shell::shell(cx);
         let loaded = shell.read(cx).keymap().loaded().clone();
         let Ok(canonical) = molf_keymap::canonical(&written, loaded.platform) else {

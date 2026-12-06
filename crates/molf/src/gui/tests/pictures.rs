@@ -443,7 +443,7 @@ fn the_viewer_zooms_drags_and_closes_on_a_click_beside(cx: &mut TestAppContext) 
     let mut vcx = VisualTestContext::from_window(window, cx);
     let middle = layer.center();
     let left = gpui_kit::point(layer.origin.x, middle.y);
-    vcx.simulate_event(gpui_kit::ScrollWheelEvent {
+    vcx.simulate_event(gpui_kit::ScrollEvent {
         position: left,
         // One notch, as the platform tells it.
         delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, if cfg!(target_os = "macos") { 1.0 } else { 3.0 })),

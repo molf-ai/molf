@@ -131,7 +131,12 @@ impl Render for Switcher {
                         // The key as it is bound now, since it is the
                         // person's to change.
                         let key = window.bindings_for_action(&ShowHere).last().map(|binding| {
-                            binding.keystrokes().iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
+                            binding
+                                .keystrokes()
+                                .iter()
+                                .map(|key| key.display(cx.platform_info().os).to_string())
+                                .collect::<Vec<_>>()
+                                .join(" ")
                         });
                         let help = match key {
                             Some(key) => t!("switcher-help", key = key),

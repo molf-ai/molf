@@ -23,8 +23,8 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PinchEvent, Pixels, Point, RenderImage, Role, ScrollDelta, ScrollWheelEvent, Size, TouchPhase, Window, canvas,
-    fill, point, prelude::*, px, size,
+    PinchEvent, Pixels, Point, RenderImage, Role, ScrollDelta, ScrollEvent, Size, TouchPhase, Window, canvas, fill,
+    point, prelude::*, px, size,
 };
 use molf_client::images::{place, view::View};
 use molf_keymap::actions::pictures as actions;
@@ -275,7 +275,7 @@ impl WindowView {
             .on_mouse_move(cx.listener(Self::viewer_dragged))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::viewer_released))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::viewer_released))
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 // With the modifier or without: there is nothing here for a
                 // wheel to scroll.
                 let factor = wheel_factor(event.delta);

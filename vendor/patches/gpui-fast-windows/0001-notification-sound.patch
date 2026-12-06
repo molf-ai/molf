@@ -1,9 +1,8 @@
 A toast plays the system's default sound unless the notification asks for
-none (gpui-pre 0001); it was silent always.
+none (gpui-fast 0001); it was silent always.
 
-diff --color -ruN '--exclude=.patched' '--exclude=Cargo.toml' a/gpui-pre-windows-0.3.8/src/system_notifications.rs b/gpui-pre-windows-0.3.8/src/system_notifications.rs
---- a/src/system_notifications.rs	2026-10-20 23:52:28.687010216 +0300
-+++ b/src/system_notifications.rs	2026-10-20 23:52:28.702247256 +0300
+--- a/src/system_notifications.rs
++++ b/src/system_notifications.rs
 @@ -181,9 +181,13 @@
          }
      }

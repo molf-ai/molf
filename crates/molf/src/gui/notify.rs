@@ -91,7 +91,7 @@ mod system {
         }
 
         pub fn retract(&self, session: Key, cx: &gpui_kit::App) {
-            cx.dismiss_system_notification(&note_tag(session));
+            cx.dismiss_system_notification(&note_tag(session)).detach();
         }
     }
 

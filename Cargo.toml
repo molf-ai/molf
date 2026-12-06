@@ -14,12 +14,15 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-# GPUI comes through GPUI Kit: `gpui-kit` pins the `gpui-pre` snapshot of
-# Zed's crates its components are built against, and re-exports GPUI, the
-# platform, Base, Component and the icon set. Listing GPUI beside it would be a
-# second copy of GPUI that shares no type with the first. Exact: a snapshot may
-# change GPUI's API, and the Kit itself pins it the same way.
-gpui-kit = { version = "=0.7.1", default-features = false }
+# GPUI comes through GPUI Kit: `gpui-kit` pins the GPUI its components are
+# built against, and re-exports GPUI, the platform, Base, Component and the
+# icon set. Listing GPUI beside it would be a second copy of GPUI that shares
+# no type with the first. Exact: a release may change GPUI's API. `gpui-fast`
+# selects Longbridge's GPUI Fast (a fork of Zed's GPUI with faster rendering
+# and layout) for the core, the platforms and every Kit layer instead of the
+# `gpui-pre` snapshot of Zed's crates; `x11` keeps the X11 backend beside
+# Wayland, as the Kit's defaults that `default-features = false` drops.
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-fast", "x11"] }
 
 ghostty-vt = { path = "crates/ghostty-vt" }
 molf-layout = { path = "crates/molf-layout" }
@@ -72,20 +75,20 @@ parking_lot = "0.12"
 # Crates built with patches of our own: vendor/patches/ holds the
 # patches and the pins, vendor/patch-crates.sh puts the patched crate here
 # (the dev shell runs it), flake.nix does the same for the package.
-# gpui-pre-macos: closing a window aborts on Touch Bar Macs (zed#65186).
-# gpui-pre, gpui-pre-macos, gpui-pre-windows, gpui-component: a system
+# gpui-fast-macos: closing a window aborts on Touch Bar Macs (zed#65186).
+# gpui-fast, gpui-fast-macos, gpui-fast-windows, gpui-component: a system
 # notification says whether it sounds.
-# gpui-pre-linux: files copied in a file manager are files, not text.
+# gpui-fast-linux: files copied in a file manager are files, not text.
 [patch.crates-io]
-gpui-pre = { path = "vendor/crates/gpui-pre" }
-gpui-pre-linux = { path = "vendor/crates/gpui-pre-linux" }
-gpui-pre-macos = { path = "vendor/crates/gpui-pre-macos" }
-gpui-pre-windows = { path = "vendor/crates/gpui-pre-windows" }
+gpui-fast = { path = "vendor/crates/gpui-fast" }
+gpui-fast-linux = { path = "vendor/crates/gpui-fast-linux" }
+gpui-fast-macos = { path = "vendor/crates/gpui-fast-macos" }
+gpui-fast-windows = { path = "vendor/crates/gpui-fast-windows" }
 gpui-component = { path = "vendor/crates/gpui-component" }
 
-[profile.dev.package.gpui-pre]
+[profile.dev.package.gpui-fast]
 opt-level = 3
-[profile.dev.package.gpui-pre-platform]
+[profile.dev.package.gpui-fast-platform]
 opt-level = 3
 
 [profile.release]

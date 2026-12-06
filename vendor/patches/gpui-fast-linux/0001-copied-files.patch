@@ -4,11 +4,10 @@ Wayland and X11 clipboards read the text first, so a paste of copied files
 was a line of words. Both now read the list first and give it as
 `ExternalPaths`, with the text beside it as macOS does. A list that names
 anything but local files — a copied link — stays text. Not upstream as of
-zed 8ee36b6 (2026-08-28).
+zed 8ee36b6 (2026-08-28) nor in gpui-fast 0.1.20.
 
-diff --color -ruN a/src/linux/uri_list.rs b/src/linux/uri_list.rs
---- a/src/linux/uri_list.rs	1970-01-01 03:00:00.000000000 +0300
-+++ b/src/linux/uri_list.rs	2026-11-08 03:21:27.885520852 +0200
+--- a/src/linux/uri_list.rs
++++ b/src/linux/uri_list.rs
 @@ -0,0 +1,46 @@
 +//! Files a file manager copied. Nautilus, Dolphin and Thunar offer them as
 +//! `text/uri-list` beside the same paths as plain text; reading the text
@@ -56,9 +55,8 @@ diff --color -ruN a/src/linux/uri_list.rs b/src/linux/uri_list.rs
 +        assert!(file_paths(b"\xff").is_none());
 +    }
 +}
-diff --color -ruN a/src/linux/wayland/clipboard.rs b/src/linux/wayland/clipboard.rs
---- a/src/linux/wayland/clipboard.rs	2006-07-24 04:21:28.000000000 +0300
-+++ b/src/linux/wayland/clipboard.rs	2026-11-08 03:21:27.907909537 +0200
+--- a/src/linux/wayland/clipboard.rs
++++ b/src/linux/wayland/clipboard.rs
 @@ -117,6 +117,18 @@
          Some(ClipboardItem::new_string(result))
      }
@@ -98,9 +96,8 @@ diff --color -ruN a/src/linux/wayland/clipboard.rs b/src/linux/wayland/clipboard
              .or_else(|| offer.read_image(&self.connection))?;
  
          self.cached_primary_read = Some(item.clone());
-diff --color -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
---- a/src/linux/x11/clipboard.rs	2006-07-24 04:21:28.000000000 +0300
-+++ b/src/linux/x11/clipboard.rs	2026-11-08 03:21:27.908063173 +0200
+--- a/src/linux/x11/clipboard.rs
++++ b/src/linux/x11/clipboard.rs
 @@ -47,7 +47,7 @@
      wrapper::ConnectionExt as _,
  };
@@ -139,15 +136,14 @@ diff --color -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
          let image_entries = ImageFormat::iter()
              .map(|format| (self.image_format_atom(format), format))
              .collect::<Vec<_>>();
-diff --color -ruN a/src/linux.rs b/src/linux.rs
---- a/src/linux.rs	2006-07-24 04:21:28.000000000 +0300
-+++ b/src/linux.rs	2026-11-08 03:21:27.897797253 +0200
-@@ -6,6 +6,8 @@
+--- a/src/linux.rs
++++ b/src/linux.rs
+@@ -9,6 +9,8 @@
  mod system_notifications;
  #[cfg(any(feature = "wayland", feature = "x11"))]
  mod text_system;
 +#[cfg(any(feature = "wayland", feature = "x11"))]
 +mod uri_list;
  #[cfg(feature = "wayland")]
- mod wayland;
+ pub(crate) mod wayland;
  #[cfg(feature = "x11")]

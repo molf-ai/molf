@@ -122,7 +122,14 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
             let shortcut = action
                 .as_ref()
                 .and_then(|action| window.highest_precedence_binding_for_action_in(action.as_ref(), &origin))
-                .map(|binding| binding.keystrokes().iter().map(ToString::to_string).collect::<Vec<_>>().join(" "))
+                .map(|binding| {
+                    binding
+                        .keystrokes()
+                        .iter()
+                        .map(|key| key.display(cx.platform_info().os).to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
                 .unwrap_or_default()
                 .into();
             // What the command needs comes from where it is declared.

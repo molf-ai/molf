@@ -1,13 +1,12 @@
 Notifications on macOS: the default sound when the notification asks
-for one (gpui-pre 0001) and while the app is frontmost too; the permission
+for one (gpui-fast 0001) and while the app is frontmost too; the permission
 asked when the app first takes notifications rather than with the first one,
 which was lost while the prompt was up; Badge asked with it, without which
 System Settings shows no switch for the sound (kitty, cocoa_window.m).
 
-diff --color -ruN '--exclude=.patched' '--exclude=Cargo.toml' a/gpui-pre-macos/src/system_notifications.rs b/gpui-pre-macos/src/system_notifications.rs
---- a/src/system_notifications.rs	2026-10-20 23:52:28.691916958 +0300
-+++ b/src/system_notifications.rs	2026-10-20 23:52:59.497682749 +0300
-@@ -24,7 +24,7 @@
+--- a/src/system_notifications.rs
++++ b/src/system_notifications.rs
+@@ -29,7 +29,7 @@
      UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
      UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
      UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions,
@@ -16,27 +15,23 @@ diff --color -ruN '--exclude=.patched' '--exclude=Cargo.toml' a/gpui-pre-macos/s
      UNUserNotificationCenterDelegate,
  };
  
-@@ -130,12 +130,17 @@
-         let delegate = NotificationResponseDelegate::new(sender);
-         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
- 
--        Some(Self {
-+        let this = Self {
-             center,
-             _delegate: delegate,
-             categories: RefCell::new(HashMap::new()),
-             authorization_requested: Cell::new(false),
--        })
-+        };
-+        // Asked as soon as the app takes notifications at all, not with the
-+        // first one: a notification posted while the prompt is still up is
-+        // lost, and the first is the one that mattered.
-+        this.request_authorization();
-+        Some(this)
-     }
- 
-     fn request_authorization(&self) {
-@@ -154,9 +159,13 @@
+@@ -125,7 +125,14 @@
+         let worker = std::thread::Builder::new()
+             .name("system-notifications".into())
+             .spawn(move || {
+-                let mut center = autoreleasepool(|_| NotificationCenter::new());
++                // Asked as soon as the app takes notifications at all, not with
++                // the first one: a notification posted while the prompt is still
++                // up is lost, and the first is the one that mattered.
++                let mut center = autoreleasepool(|_| {
++                    let mut center = NotificationCenter::new();
++                    center.request_authorization();
++                    center
++                });
+                 for (command, completed) in pending_commands {
+                     autoreleasepool(|_| match command {
+                         NotificationCommand::Show(notification) => center.show(notification),
+@@ -195,9 +202,13 @@
                  log::info!("system notification authorization denied");
              }
          });
@@ -51,7 +46,7 @@ diff --color -ruN '--exclude=.patched' '--exclude=Cargo.toml' a/gpui-pre-macos/s
                  &completion,
              );
      }
-@@ -167,6 +176,9 @@
+@@ -208,6 +219,9 @@
          let content = UNMutableNotificationContent::new();
          content.setTitle(&NSString::from_str(&notification.title));
          content.setBody(&NSString::from_str(&notification.body));
@@ -61,7 +56,7 @@ diff --color -ruN '--exclude=.patched' '--exclude=Cargo.toml' a/gpui-pre-macos/s
          if !notification.actions.is_empty() {
              let category_identifier = self.register_category(&notification.actions);
              content.setCategoryIdentifier(&NSString::from_str(&category_identifier));
-@@ -293,9 +305,10 @@
+@@ -337,9 +351,10 @@
              _notification: &UNNotification,
              completion_handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
          ) {

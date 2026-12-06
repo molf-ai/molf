@@ -140,9 +140,8 @@ fn pixmap(marked: Option<Dot>) -> ksni::Icon {
     assert_eq!(frame.color_type, png::ColorType::Rgba, "tray.png is RGBA");
     let (width, height) = (frame.width as i32, frame.height as i32);
     let mut data = Vec::with_capacity(rgba.len());
-    for (index, pixel) in rgba[..frame.buffer_size()].chunks_exact(4).enumerate() {
+    for (index, &[r, g, b, a]) in rgba[..frame.buffer_size()].as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = ((index as i32 % width) as f32 + 0.5, (index as i32 / width) as f32 + 0.5);
-        let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
         let [r, g, b, a] = match marked {
             Some(color) => dot(color, width as f32, x, y).unwrap_or([r, g, b, a]),
             None => [r, g, b, a],

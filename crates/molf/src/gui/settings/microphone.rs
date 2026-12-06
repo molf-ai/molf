@@ -502,7 +502,7 @@ impl State {
 
 /// The recording as bars: the loudest sample of each stretch, 0–1.
 fn bars(pcm: &[u8]) -> Vec<f32> {
-    let samples: Vec<i16> = pcm.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect();
+    let samples: Vec<i16> = pcm.as_chunks::<2>().0.iter().map(|&pair| i16::from_le_bytes(pair)).collect();
     if samples.is_empty() {
         return vec![0.0; BARS];
     }

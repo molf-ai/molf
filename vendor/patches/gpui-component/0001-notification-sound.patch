@@ -1,10 +1,9 @@
 The Kit's own system notifications stay silent, as they were, now that a
-`SystemNotification` says whether it sounds (gpui-pre 0001).
+`SystemNotification` says whether it sounds (gpui-fast 0001).
 
-diff --color -ruN '--exclude=.patched' '--exclude=Cargo.toml' a/gpui-component-0.7.1/src/notification.rs b/gpui-component-0.7.1/src/notification.rs
---- a/src/notification.rs	2026-10-20 23:52:28.673056608 +0300
-+++ b/src/notification.rs	2026-10-20 23:52:28.702097917 +0300
-@@ -899,6 +899,7 @@
+--- a/src/notification.rs
++++ b/src/notification.rs
+@@ -912,6 +912,7 @@
              title,
              body,
              actions: Vec::new(),

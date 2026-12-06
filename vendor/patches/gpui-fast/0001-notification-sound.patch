@@ -5,13 +5,12 @@ of the notification's own, not one the app plays, so Focus and Do Not
 Disturb silence it like any other.
 
 Not upstream. Drop it with the other three notification-sound patches
-(gpui-component, gpui-pre-macos 0002, gpui-pre-windows) if a gpui-kit
+(gpui-component, gpui-fast-macos 0002, gpui-fast-windows) if a gpui-kit
 snapshot brings a sound of its own.
 
-diff --color -ruN '--exclude=.patched' '--exclude=Cargo.toml' a/gpui-pre-0.3.8/src/platform.rs b/gpui-pre-0.3.8/src/platform.rs
---- a/src/platform.rs	2026-10-20 23:52:28.658586679 +0300
-+++ b/src/platform.rs	2026-10-20 23:52:28.701804471 +0300
-@@ -608,6 +608,9 @@
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -732,6 +732,9 @@
      /// Buttons offered on the notification. Platforms that cannot display
      /// action buttons show the notification without them.
      pub actions: Vec<SystemNotificationAction>,

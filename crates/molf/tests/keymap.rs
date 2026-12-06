@@ -86,7 +86,10 @@ fn gpui_accepts_every_shipped_binding_of_both_platforms(cx: &mut TestAppContext)
 
 fn resolve(cx: &gpui_kit::App, key: &str, path: &[&str]) -> Option<String> {
     let contexts: Vec<KeyContext> = path.iter().map(|name| KeyContext::parse(name).unwrap()).collect();
-    let (bindings, _) = cx.key_bindings().borrow().bindings_for_input(&[Keystroke::parse(key).unwrap()], &contexts);
+    let (bindings, _) = cx
+        .key_bindings()
+        .borrow()
+        .bindings_for_input(&[Keystroke::parse_with_os(key, cx.platform_info().os).unwrap()], &contexts);
     bindings.first().map(|binding| binding.action().name().to_string())
 }
 

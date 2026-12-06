@@ -28,17 +28,24 @@ struct Probe {
     seen: Vec<Event>,
 }
 
-/// `examples/probe.rs`, built by `cargo test` beside the test binary's
-/// `deps` folder: a unit test has no `CARGO_BIN_EXE_` for an example.
+/// `examples/probe.rs`, built by `cargo test` into the profile's
+/// `examples` folder: a unit test has no `CARGO_BIN_EXE_` for an example.
+/// The profile folder is an ancestor of the test binary, at a depth that
+/// depends on Cargo's layout (`deps/`, or `build/<crate>/<hash>/out/`
+/// since Cargo 1.100).
 fn probe_program() -> PathBuf {
-    let deps = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    let program = deps.parent().unwrap().join("examples").join(format!("probe{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        program.is_file(),
-        "{} is missing: `cargo test` builds the examples, `--lib` alone does not",
-        program.display()
-    );
-    program
+    let me = std::env::current_exe().unwrap();
+    let name = format!("probe{}", std::env::consts::EXE_SUFFIX);
+    me.ancestors()
+        .skip(1)
+        .map(|folder| folder.join("examples").join(&name))
+        .find(|program| program.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "examples/{name} is missing above {}: `cargo test` builds the examples, `--lib` alone does not",
+                me.display()
+            )
+        })
 }
 
 /// The folder sessions start in: the temporary one, canonical — on Darwin it

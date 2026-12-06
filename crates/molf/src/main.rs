@@ -228,7 +228,7 @@ fn main() {
     // request goes to the window that has a display, if one holds the seat;
     // nothing is started either way.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    if gpui::guess_compositor() == "Headless" {
+    if gpui::guess_compositor() == "headless" {
         std::process::exit(handoff::run(&dirs, cwd, cli.stop_all));
     }
     // Explorer, the Dock, a launcher or the tray start the window in a

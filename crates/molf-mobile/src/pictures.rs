@@ -1528,7 +1528,10 @@ mod tests {
         pictures.decoded(1, 40 << 20, now);
         pictures.decoded(2, 40 << 20, now);
 
-        assert_eq!(words(&pictures.ended(HOST, now)), ["dropped 1"], "80 MB unnamed is past 64");
+        // Both were named last by the same screen, so either may go first:
+        // one of them, and only one, is past the budget.
+        let dropped = words(&pictures.ended(HOST, now));
+        assert!(dropped == ["dropped 1"] || dropped == ["dropped 2"], "80 MB unnamed is past 64: {dropped:?}");
     }
 
     /// Android wants memory back: the copies no screen names go at once,

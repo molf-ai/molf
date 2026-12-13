@@ -571,6 +571,9 @@ mod tests {
 
     /// Says the child got past its contained panic.
     const SURVIVED: &str = "molf: the contained panic was lived through";
+    /// Set by the test below for its child only: a run of every ignored
+    /// test (`-- --ignored`, for the benchmarks) does not abort on it.
+    const HOOK_CHILD: &str = "MOLF_TEST_HOOK_CHILD";
 
     /// The child of the test below, in a process of its own: the hook is
     /// the whole process's, and a test beside this one that fails would be
@@ -578,6 +581,9 @@ mod tests {
     #[test]
     #[ignore = "run by the_daemons_hook_spares_a_contained_panic_and_no_other"]
     fn panicking_under_the_daemons_hook() {
+        if std::env::var_os(HOOK_CHILD).is_none() {
+            return;
+        }
         abort_on_panic();
         assert_eq!(molf_session::contained(|| -> u8 { panic!("contained") }), None);
         println!("{SURVIVED}");
@@ -593,6 +599,7 @@ mod tests {
     fn the_daemons_hook_spares_a_contained_panic_and_no_other() {
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", "tests::panicking_under_the_daemons_hook", "--nocapture"])
+            .env(HOOK_CHILD, "1")
             .stderr(std::process::Stdio::null())
             .output()
             .unwrap();

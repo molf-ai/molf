@@ -223,6 +223,8 @@ impl Disk {
 /// the writer's thread, and a document replaced before it is written is never
 /// serialised at all.
 pub struct Writer {
+    /// The file, for the log only: the writer's thread has it to write.
+    path: PathBuf,
     sender: Sender<Job>,
     errors: Arc<Errors>,
 }
@@ -240,6 +242,7 @@ impl Writer {
     /// [`last_error`]: Writer::last_error
     pub fn reporting(clearance: Clearance, report: impl Fn(Option<&str>) + Send + Sync + 'static) -> Self {
         let Clearance { path } = clearance;
+        let file = path.clone();
         let (sender, receiver) = channel::<Job>();
         let errors = Arc::new(Errors { last: Mutex::new(None), report: Box::new(report) });
         let written = errors.clone();
@@ -287,7 +290,7 @@ impl Writer {
                 }
             })
             .expect("state writer thread");
-        Self { sender, errors }
+        Self { path: file, sender, errors }
     }
 
     pub fn save<T: Serialize>(&self, document: &T) {
@@ -311,8 +314,14 @@ impl Writer {
     /// Write whatever is pending, now. For the orderly exit.
     pub fn flush(&self) {
         let (tx, rx) = channel();
-        if self.sender.send(Job::Flush(tx)).is_ok() {
-            let _ = rx.recv_timeout(FLUSH_WAIT);
+        // Either way the last save may not be on disk, and the process
+        // is about to leave: the log is the only one left to tell.
+        let flushed = match self.sender.send(Job::Flush(tx)) {
+            Ok(()) => rx.recv_timeout(FLUSH_WAIT).map_err(|error| error.to_string()),
+            Err(_) => Err("its writer is gone".to_string()),
+        };
+        if let Err(why) = flushed {
+            tracing::warn!(file = %self.path.display(), "the last save may be lost, not written before leaving: {why}");
         }
     }
 

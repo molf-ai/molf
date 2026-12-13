@@ -92,8 +92,15 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, stop_all: bool, json: bool) -> i32 
         let schemas = dirs.schemas_dir();
         cx.background_executor()
             .spawn(async move {
-                let _ = molf_settings::schema::write_all(&schemas, platform);
-                let _ = molf_keymap::schema::write(&schemas);
+                // Without them the settings still work; an editor just
+                // stops checking the files, and this is the only place
+                // that says why.
+                if let Err(error) = molf_settings::schema::write_all(&schemas, platform) {
+                    tracing::warn!(dir = %schemas.display(), "the settings' schemas not written: {error}");
+                }
+                if let Err(error) = molf_keymap::schema::write(&schemas) {
+                    tracing::warn!(dir = %schemas.display(), "the keymap's schema not written: {error}");
+                }
             })
             .detach();
 

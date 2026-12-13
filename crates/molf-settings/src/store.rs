@@ -1,11 +1,7 @@
 //! One settings file, held by its one owner: the state in memory, the
 //! reaction to the file changing, and the only way an interface writes to it.
 
-use std::{
-    io,
-    marker::PhantomData,
-    path::PathBuf,
-};
+use std::{io, marker::PhantomData, path::PathBuf};
 
 use serde_json::{Map, Value, json};
 

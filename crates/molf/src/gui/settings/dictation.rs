@@ -161,11 +161,8 @@ impl SettingsView {
                 (c.key, name, serves)
             })
             .collect();
-        let shown: SharedString = named
-            .as_deref()
-            .map(|key| shell.name_by_key(key))
-            .unwrap_or_else(|| t!("runs-on-automatic-choice"))
-            .into();
+        let shown: SharedString =
+            named.as_deref().map(|key| shell.name_by_key(key)).unwrap_or_else(|| t!("runs-on-automatic-choice")).into();
         let picker = super::widgets::select(colors, "runs-on", 212., shown, move |mut menu, _, _| {
             menu = menu.item(choice(t!("runs-on-automatic-choice"), named.is_none(), |_, cx| {
                 shell::later(cx, |shell, cx| {

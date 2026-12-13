@@ -23,10 +23,7 @@ impl Connection {
         Some(match call {
             Call::ConnectionStats => {
                 let queued = self.outbox.stats();
-                CallResult::ConnectionStats {
-                    pending_messages: queued.pending,
-                    high_water_messages: queued.high_water,
-                }
+                CallResult::ConnectionStats { pending_messages: queued.pending, high_water_messages: queued.high_water }
             }
 
             // The list and what is done to a session as a whole.

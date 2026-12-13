@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use molf_hold::client::{self, Held, Message};
+use molf_hold::{
+    client::{self, Held, Message},
+    wire,
+};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -101,6 +104,42 @@ fn until_gone(path: &Path) -> bool {
     !path.exists()
 }
 
+/// What the holder would greet a daemon with, and no more: the connection
+/// is closed with everything after the hello unread. A tail left unread
+/// fills the holder's outbox, so it reads nothing of the program for this
+/// look — which is what lets a test ask again and again how far it is.
+fn peek(socket: &Path) -> wire::Hello {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::net::UnixStream;
+
+    let mut stream = UnixStream::connect(socket).expect("the holder listens");
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    let mut header = [0u8; wire::HEADER];
+    let (got, master) = wire::recv_with_fd(stream.as_raw_fd(), &mut header).expect("a hello");
+    // The terminal that comes with the hello is not this look's to keep.
+    drop(master.map(|fd| unsafe { std::fs::File::from_raw_fd(fd) }));
+    stream.read_exact(&mut header[got..]).expect("a hello");
+    assert_eq!(header[0], wire::HELLO);
+    let mut payload = vec![0u8; u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize];
+    stream.read_exact(&mut payload).expect("a hello");
+    wire::Hello::decode(&payload).expect("a whole hello")
+}
+
+/// Waits for the holder, with no daemon connected, to be where `there`
+/// says, by its hello; the last hello seen either way.
+fn until_hello(socket: &Path, there: impl Fn(&wire::Hello) -> bool) -> wire::Hello {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let hello = peek(socket);
+        if there(&hello) || Instant::now() >= deadline {
+            return hello;
+        }
+        // A look costs the holder a copy of its tail: not too often.
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// What a daemon that dies does: the connection goes, nothing is said.
 fn abandon(held: Held) {
     held.control.abandon();
@@ -171,7 +210,7 @@ fn an_exit_while_nobody_listens_waits_for_the_next_daemon() {
     let held = spawn(dir.path(), 4, "/bin/sh", &["-c", "sleep 0.3; echo bye; exit 3"]);
     let socket = socket_of(dir.path());
     abandon(held);
-    std::thread::sleep(Duration::from_millis(1200));
+    assert!(until_hello(&socket, |hello| hello.exit.is_some()).exit.is_some(), "the program never ended");
     let again = client::connect(&socket, WAIT).expect("the holder waited");
     let status = again.hello.exit.expect("exit known");
     assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 3);
@@ -264,7 +303,10 @@ fn with_its_tail_full_the_program_waits_and_nothing_is_lost() {
     let held = spawn(dir.path(), 9, "/bin/sh", &["-c", &script]);
     let socket = socket_of(dir.path());
     abandon(held);
-    std::thread::sleep(Duration::from_secs(2));
+    // Full is the cap reached, by a read's worth at most.
+    let kept = |hello: &wire::Hello| hello.end - hello.base;
+    let full = until_hello(&socket, |hello| kept(hello) >= 64 << 20);
+    assert!(kept(&full) >= 64 << 20, "the tail never filled: {}", kept(&full));
     let again = client::connect(&socket, WAIT).expect("reconnected");
     assert!(again.hello.exit.is_none(), "the program waits, it did not end");
     assert!((64 << 20..(64 << 20) + 65536).contains(&again.tail.len()), "{}", again.tail.len());

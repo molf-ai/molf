@@ -16,7 +16,7 @@
 //!   sessions live in their holders, and a worker is what shows them.
 //!
 //! A worker that does not carry out a stop or a restart handed on to it
-//! within [`DEADLINE`] is ended through its `Child` and treated as one that
+//! within its deadline (`Timing::worker_deadline`) is ended through its `Child` and treated as one that
 //! crashed: the holders keep the sessions, and the wish is carried
 //! on as for a worker that died. Nothing else ends a living worker — no
 //! heartbeat: under load, after a laptop's sleep or in a long operation one
@@ -68,17 +68,6 @@ const STEADY: Duration = Duration::from_secs(60);
 /// Starts in a row that fail before the leaving: the program cannot be
 /// run, and trying once a minute for ever helps nobody.
 const FAILED_STARTS: usize = 5;
-
-/// How long a worker has, from the wish handed on, to carry out a stop or
-/// a restart: a worker that sends every holder its snapshot and leaves
-/// takes well under a second, and a stop's longest part is the 2 s it
-/// waits for the programs to end. Shorter than the 10 s that
-/// `molf --stop` and `molf --restart` wait for the lock (`running::LEAVE`),
-/// so that what follows an ending — a new worker that hangs the holders up,
-/// or the master leaving for the restarter's daemon — still falls within
-/// them, and the command says it was done rather than "did not stop in
-/// time".
-pub(crate) const DEADLINE: Duration = Duration::from_secs(7);
 
 /// How long a new master tries for the lock. A look at the lock — a window
 /// or a command asking whether a daemon runs (`running::lock_held`) — holds

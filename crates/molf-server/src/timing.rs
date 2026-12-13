@@ -60,6 +60,17 @@ pub struct Timing {
     pub write_patience: Duration,
 }
 
+/// How long a worker has, from the wish handed on, to carry out a stop or
+/// a restart: a worker that sends every holder its snapshot and leaves
+/// takes well under a second, and a stop's longest part is the 2 s it
+/// waits for the programs to end. Shorter than the 10 s that
+/// `molf --stop` and `molf --restart` wait for the lock (`running::LEAVE`),
+/// so that what follows an ending — a new worker that hangs the holders up,
+/// or the master leaving for the restarter's daemon — still falls within
+/// them, and the command says it was done rather than "did not stop in
+/// time".
+const WORKER_DEADLINE: Duration = Duration::from_secs(7);
+
 impl Default for Timing {
     fn default() -> Self {
         Self {
@@ -69,7 +80,7 @@ impl Default for Timing {
             start: Duration::from_secs(10),
             proc_poll: Duration::from_secs(2),
             worker_restart: Duration::from_secs(1),
-            worker_deadline: crate::master::DEADLINE,
+            worker_deadline: WORKER_DEADLINE,
             holder_hello: molf_hold::client::HELLO_WITHIN,
             write_interval: Duration::from_secs(5),
             exit_grace: Duration::from_secs(10),

@@ -319,7 +319,7 @@ impl HostStatus {
 
     /// `quick`: the link is within its quick tries (`quick`).
     pub(crate) fn from_standing(standing: molf_core::status::Standing, quick: bool) -> Self {
-        use molf_core::status::{Action, Kind};
+        use molf_core::{activity::Kind, status::Action};
         let kind = match standing.need {
             None => HostKind::Connected,
             Some(Kind::Note | Kind::Progress) => HostKind::NotConnected,
@@ -785,7 +785,10 @@ mod tests {
     /// "Away" after.
     #[test]
     fn the_phone_draws_the_cores_status() {
-        use molf_core::status::{Action, Kind, Reason, Standing};
+        use molf_core::{
+            activity::Kind,
+            status::{Action, Reason, Standing},
+        };
         let standing = |need, reason, action| Standing { need, reason, action };
         let status = HostStatus::from_standing(standing(Some(Kind::Note), Reason::Away, Some(Action::Retry)), true);
         assert_eq!(

@@ -12,8 +12,11 @@
 use std::{path::Path, time::SystemTime};
 
 use chrono::{Local, TimeZone as _};
-use molf_core::link::{Link, LinkState, Refusal};
-pub use molf_core::status::{Action, Kind};
+pub use molf_core::status::Action;
+use molf_core::{
+    activity::Kind,
+    link::{Link, LinkState, Refusal},
+};
 use molf_proto::SessionInfo;
 
 use super::driver::Failure;

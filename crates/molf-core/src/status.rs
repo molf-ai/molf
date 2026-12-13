@@ -6,7 +6,7 @@
 //! standing is one entry, drawn wherever a client draws entries.
 
 use crate::link::{Failure, Link, LinkState, Refusal};
-pub use molf_proto::activity::Kind;
+use molf_proto::activity::Kind;
 
 /// Why it stands so: the link's state without its data, and a try under
 /// way told from the wait between tries. Each client words it; the data a

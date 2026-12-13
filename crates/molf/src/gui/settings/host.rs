@@ -17,6 +17,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::*,
 };
+use molf_core::activity::Kind;
 use molf_proto::SettingEdit;
 
 use super::{
@@ -25,7 +26,6 @@ use super::{
     with_shell,
 };
 use crate::gui::{
-    host::status::Kind,
     scale::rems_from_px,
     shell,
     table::{HostId, LOCAL},

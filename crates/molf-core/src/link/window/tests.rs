@@ -290,7 +290,7 @@ fn a_restart_is_quiet_for_its_first_seconds() {
     link.apply(L::Closed { attempt: a, intended: false, at: T0 });
     assert_eq!(crate::status::of(&link.link).need, None);
     assert!(link.apply(L::Fired(Timer::Grace, T0)).contains(&changed()), "the window is drawn again");
-    assert_eq!(crate::status::of(&link.link).need, Some(crate::status::Kind::Note));
+    assert_eq!(crate::status::of(&link.link).need, Some(crate::activity::Kind::Note));
 }
 
 /// Stopped on purpose, this machine's daemon takes molf with

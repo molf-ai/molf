@@ -172,7 +172,8 @@ fn a_host_in_trouble_is_an_activity_entry(cx: &mut TestAppContext) {
 /// Activity entry.
 #[gpui_kit::test]
 fn a_host_says_one_of_three_words(cx: &mut TestAppContext) {
-    use crate::gui::host::status::{Action, Kind};
+    use crate::gui::host::status::Action;
+    use molf_core::activity::Kind;
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox", "old-box"] }"#));
     let window = cx.windows()[0];
     let status = |cx: &mut TestAppContext, host| cx.update(|cx| shell::shell(cx).read(cx).status(host));

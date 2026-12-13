@@ -10,8 +10,34 @@ use std::time::Duration;
 use common::*;
 use molf_proto::{activity::Kind, *};
 
-/// What a note needs to reach the holder: it goes within the second.
-const NOTED: Duration = Duration::from_millis(1500);
+/// Every holder has the note of its session as it is now: it goes within
+/// the second, and a crash before it leaves the next daemon the one before.
+fn noted(daemon: &Daemon) {
+    assert!(until(|| daemon.hub.noted()), "a note never went");
+}
+
+/// What the one holder would hand the next daemon, asked as that daemon
+/// asks while none listens, and left as a crash leaves it.
+fn kept(daemon: &Daemon) -> molf_hold::client::Held {
+    let names: Vec<_> = std::fs::read_dir(daemon.dirs.holders())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| molf_hold::is_holder_name(path))
+        .collect();
+    let [name] = &names[..] else { panic!("one holder expected: {names:?}") };
+    let held = molf_hold::client::connect(name, WAIT).expect("the holder answers");
+    held.control.abandon();
+    held
+}
+
+/// A file a script waits for, and the wait as the script spells it: what
+/// follows runs when the test says, not when a `sleep` happens to end.
+fn go_file(dir: &tempfile::TempDir) -> (std::path::PathBuf, String) {
+    let go = dir.path().join("go");
+    let wait = format!("while [ ! -e '{}' ]; do sleep 0.05; done", sh_path(&go));
+    (go, wait)
+}
 
 /// The daemon left and closed what it owns; its socket is free for the next.
 fn gone(daemon: &Daemon) {
@@ -50,7 +76,7 @@ fn after_a_crash_the_next_daemon_has_the_same_sessions() {
     let mut other = peer.attach(second.id);
     assert!(peer.wait_for_text(second.id, &mut other, "agent-done"));
     assert!(until(|| sessions(&peer).iter().any(|s| s.id == second.id && s.agent.is_some())));
-    std::thread::sleep(NOTED);
+    noted(&daemon);
     let before = sessions(&peer);
 
     daemon.hub.crash();
@@ -75,15 +101,23 @@ fn after_a_crash_the_next_daemon_has_the_same_sessions() {
 fn output_while_no_daemon_listens_waits_for_the_next() {
     let daemon = start();
     let peer = connect(&daemon);
-    let script =
-        "printf 'ready>'; read x; echo \"got-$x\"; sleep 0.5; echo later-line; read y; echo \"and-$y\"; exec sleep 60";
-    let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", script]);
+    let dir = tempfile::tempdir().unwrap();
+    let (go, wait) = go_file(&dir);
+    let script = format!(
+        "printf 'ready>'; read x; echo \"got-$x\"; {wait}; echo later-line; read y; echo \"and-$y\"; exec sleep 60"
+    );
+    let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", &script]);
     let mut screen = peer.attach(session.id);
     assert!(peer.wait_for_text(session.id, &mut screen, "ready>"));
     peer.type_line(&session, "one");
     assert!(peer.wait_for_text(session.id, &mut screen, "got-one"));
     daemon.hub.crash();
-    std::thread::sleep(Duration::from_secs(1));
+    gone(&daemon);
+    std::fs::write(&go, "").unwrap();
+    assert!(
+        until(|| String::from_utf8_lossy(&kept(&daemon).tail).contains("later-line")),
+        "the program printed nothing more"
+    );
     let daemon = again(daemon);
     let peer = connect(&daemon);
     let mut screen = peer.attach(session.id);
@@ -105,7 +139,7 @@ fn a_seen_notice_is_not_told_again() {
     assert!(until(|| sessions(&peer).iter().any(|s| s.notice.is_some())), "the notice came");
     peer.ok(Call::MarkSeen { session: session.id });
     assert!(until(|| sessions(&peer).iter().all(|s| s.notice.is_none())));
-    std::thread::sleep(NOTED);
+    noted(&daemon);
     daemon.hub.crash();
     let daemon = again(daemon);
     let peer = connect(&daemon);
@@ -176,9 +210,13 @@ fn a_stop_cut_short_is_finished_by_the_next_daemon() {
 fn a_program_that_ended_without_a_daemon_is_not_brought_back() {
     let daemon = start();
     let peer = connect(&daemon);
-    peer.spawn_program(&tmp(), Some(sh()), &["-c", "sleep 0.3; exit 4"]);
+    let dir = tempfile::tempdir().unwrap();
+    let (go, wait) = go_file(&dir);
+    peer.spawn_program(&tmp(), Some(sh()), &["-c", &format!("{wait}; exit 4")]);
     daemon.hub.crash();
-    std::thread::sleep(Duration::from_secs(1));
+    gone(&daemon);
+    std::fs::write(&go, "").unwrap();
+    assert!(until(|| kept(&daemon).hello.exit.is_some()), "the program did not end");
     let daemon = again(daemon);
     assert!(sessions(&connect(&daemon)).is_empty());
     assert!(until(|| holders(&daemon) == 0));
@@ -365,7 +403,7 @@ fn the_order_survives() {
     let peer = connect(&daemon);
     let made: Vec<SessionId> =
         (0..4).map(|_| peer.spawn_program(&tmp(), Some(sh()), &["-c", "exec sleep 60"]).id).collect();
-    std::thread::sleep(NOTED);
+    noted(&daemon);
     daemon.hub.crash();
     let daemon = again(daemon);
     let peer = connect(&daemon);
@@ -418,11 +456,8 @@ fn a_query_asked_with_no_daemon_is_answered_by_the_next() {
     let daemon = start();
     let peer = connect(&daemon);
     let dir = tempfile::tempdir().unwrap();
-    let go = dir.path().join("go");
-    let script = format!(
-        "stty raw -echo; while [ ! -e '{}' ]; do sleep 0.05; done; printf 'asking\\033[c'; exec cat -v",
-        go.display()
-    );
+    let (go, wait) = go_file(&dir);
+    let script = format!("stty raw -echo; {wait}; printf 'asking\\033[c'; exec cat -v");
     let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", &script]);
     let mut screen = peer.attach(session.id);
     peer.settle(session.id, &mut screen);

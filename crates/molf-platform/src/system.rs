@@ -187,30 +187,6 @@ pub fn simplified(path: PathBuf) -> PathBuf {
     if fits { PathBuf::from(plain) } else { path }
 }
 
-/// The program `name` in `dir`, as a shell would run it: on Unix the file of
-/// that name when it is executable; on Windows the first of the names
-/// `PATHEXT` allows — `claude.exe`, then the `claude.cmd` npm writes — that
-/// is a file, in `cmd.exe`'s order.
-pub fn program_in(dir: &Path, name: &str) -> Option<PathBuf> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let path = dir.join(name);
-        std::fs::metadata(&path)
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-            .then_some(path)
-    }
-    #[cfg(windows)]
-    {
-        let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-        extensions
-            .split(';')
-            .filter(|ext| !ext.is_empty())
-            .map(|ext| dir.join(format!("{name}{}", ext.to_ascii_lowercase())))
-            .find(|path| path.is_file())
-    }
-}
-
 /// The person's environment as a new logon would have it, read from the
 /// registry now, not inherited: what a person installs while the
 /// daemon runs is there. The process's own when Windows will not make one.

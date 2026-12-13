@@ -120,47 +120,6 @@ fn pour(child: &mut std::process::Child, socket: UnixStream) -> std::io::Result<
     Ok(())
 }
 
-/// Waits until any of `sockets` is readable — data, a connection to accept,
-/// or the peer's end — or `timeout` passes; `None` waits for ever. Says which
-/// are. An interrupted wait is an empty answer, not an error.
-pub fn poll(sockets: &[RawSocket], timeout: Option<std::time::Duration>) -> std::io::Result<Vec<bool>> {
-    let millis = timeout.map_or(-1, |t| t.as_millis().min(i32::MAX as u128 - 1) as i32);
-    #[cfg(unix)]
-    {
-        let mut fds: Vec<libc::pollfd> =
-            sockets.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
-        // SAFETY: a live array of pollfd of the length given.
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, millis) };
-        if ready < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::Interrupted {
-                return Ok(vec![false; sockets.len()]);
-            }
-            return Err(error);
-        }
-        Ok(fds.iter().map(|fd| fd.revents != 0).collect())
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Networking::WinSock::{
-            POLLRDNORM, SOCKET, SOCKET_ERROR, WSAEINTR, WSAGetLastError, WSAPOLLFD, WSAPoll,
-        };
-        let mut fds: Vec<WSAPOLLFD> =
-            sockets.iter().map(|&fd| WSAPOLLFD { fd: fd as SOCKET, events: POLLRDNORM, revents: 0 }).collect();
-        // SAFETY: a live array of WSAPOLLFD of the length given.
-        let ready = unsafe { WSAPoll(fds.as_mut_ptr(), fds.len() as u32, millis) };
-        if ready == SOCKET_ERROR {
-            // SAFETY: reads the calling thread's last socket error.
-            let code = unsafe { WSAGetLastError() };
-            if code == WSAEINTR {
-                return Ok(vec![false; sockets.len()]);
-            }
-            return Err(std::io::Error::from_raw_os_error(code));
-        }
-        Ok(fds.iter().map(|fd| fd.revents != 0).collect())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};

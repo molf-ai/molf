@@ -140,13 +140,6 @@ struct Polled {
 }
 
 impl WakeReader {
-    /// The descriptor that becomes readable on a wake-up, for a waiter that
-    /// blocks in something other than `wait` — a kqueue on macOS.
-    #[cfg(unix)]
-    pub fn raw_fd(&self) -> RawFd {
-        self.read.as_raw_fd()
-    }
-
     #[cfg(windows)]
     fn poll(&mut self, socket: RawSocket, write: bool, timeout: Option<Duration>) -> std::io::Result<Option<Polled>> {
         use windows_sys::Win32::Networking::WinSock::{

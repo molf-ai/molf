@@ -1,6 +1,6 @@
 //! Other processes: whether one is there, asking it to leave, ending it and
-//! what it started, watching it exit, and the daemon's own start apart from
-//! whoever started it.
+//! what it started, and the daemon's own start apart from whoever started
+//! it.
 //!
 //! One vocabulary for both systems, so the code above says what it wants of
 //! a process and never which call gets it. Unix has signals, process groups
@@ -16,13 +16,11 @@ use std::{
 
 #[cfg(unix)]
 mod unix;
-mod watch;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(unix)]
 use unix as imp;
-pub use watch::{Watch, watch};
 #[cfg(windows)]
 use windows as imp;
 #[cfg(windows)]

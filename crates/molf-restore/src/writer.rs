@@ -705,17 +705,25 @@ mod tests {
     #[test]
     fn an_exited_session_is_kept_through_the_grace_and_deleted_after() {
         let temp = tempfile::tempdir().unwrap();
-        let config = Config { exit_grace: Duration::from_millis(200), ..quick() };
+        let grace = Duration::from_millis(200);
+        let config = Config { exit_grace: grace, ..quick() };
         let (writer, store) = started(temp.path(), config);
         let session = TermSession::new(1, "a");
         writer.add(1, session.clone()).output();
         assert!(writer.flush(WAIT));
 
+        let exited = Instant::now();
         writer.exited(1, session);
         assert!(writer.flush(WAIT));
-        assert!(store.dir(1).exists(), "not before the grace is over");
-        std::thread::sleep(Duration::from_millis(500));
-        assert!(writer.flush(WAIT));
+        let kept = store.dir(1).exists();
+        // A look that came after the grace — a loaded machine — says
+        // nothing of it.
+        assert!(kept || exited.elapsed() >= grace, "not before the grace is over");
+        let deadline = Instant::now() + WAIT;
+        while store.dir(1).exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            assert!(writer.flush(WAIT));
+        }
         assert!(!store.dir(1).exists());
         writer.close();
     }

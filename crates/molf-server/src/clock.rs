@@ -82,17 +82,18 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
 
     #[test]
     fn jobs_run_in_deadline_order_not_in_submission_order() {
         let clock = Clock::start();
-        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (ran, seen) = channel();
         for (delay, tag) in [(60, "late"), (10, "early"), (30, "middle")] {
-            let seen = seen.clone();
-            clock.after(Duration::from_millis(delay), move || seen.lock().unwrap().push(tag));
+            let ran = ran.clone();
+            clock.after(Duration::from_millis(delay), move || {
+                let _ = ran.send(tag);
+            });
         }
-        std::thread::sleep(Duration::from_millis(150));
-        assert_eq!(*seen.lock().unwrap(), vec!["early", "middle", "late"]);
+        let seen: Vec<_> = (0..3).map_while(|_| seen.recv_timeout(Duration::from_secs(10)).ok()).collect();
+        assert_eq!(seen, vec!["early", "middle", "late"]);
     }
 }

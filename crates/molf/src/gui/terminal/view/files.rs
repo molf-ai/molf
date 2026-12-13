@@ -393,7 +393,7 @@ async fn send_batch(
             }
         };
         let cancelled = cancelled.clone();
-        match upload::send(call, &item.name, size, pieces, progress, move || cancelled.get()).await {
+        match upload::send_pieces(call, &item.name, size, pieces, progress, move || cancelled.get()).await {
             Ok(path) => paths.push(upload::quoted(&path.to_string_lossy())),
             Err(Failed::Cancelled) => return Outcome::Stopped,
             Err(failed) => {

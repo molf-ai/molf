@@ -39,10 +39,9 @@ pub enum Failed {
 }
 
 /// The first `size` bytes of `source` as the pieces an upload sends, in
-/// order; a read that fails is the last thing it gives. Reading blocks, so
-/// whoever must not stand still for a slow disk — the window — runs this
-/// on another thread and hands `send` what comes out of it; the phone, on
-/// a thread of its own for the whole upload, hands it over as it is.
+/// order; a read that fails is the last thing it gives. Reading blocks:
+/// this is for whoever reads on a thread other than the one its upload is
+/// driven on, and hands `send_pieces` what comes out.
 pub fn cut(mut source: impl Read, size: u64) -> impl Iterator<Item = io::Result<Vec<u8>>> {
     let mut left = Some(size);
     std::iter::from_fn(move || {
@@ -61,16 +60,33 @@ pub fn cut(mut source: impl Read, size: u64) -> impl Iterator<Item = io::Result<
     })
 }
 
-/// Sends the `size` bytes `source` gives, piece by piece (`cut`), as `name`
-/// and answers the path the daemon
+/// Sends `size` bytes of `source` as `name` and answers the path the daemon
 /// put them at, once all of them are there. `call` puts a call on the wire
 /// to the daemon — `Client::request`, or the window's way, whose answers
 /// come in order with its other news and whose stand-in daemon in the tests
 /// has no client at all. `progress` hears the bytes the daemon has taken;
 /// `cancelled` is asked before every piece. Whatever ends
 /// it early — a refusal, a read that failed, a cancel, the future dropped —
-/// tells the daemon, which deletes what came.
+/// tells the daemon, which deletes what came. The reads are made here, on
+/// the thread that drives this: for a caller on a thread of its own, as the
+/// phone's upload is.
 pub async fn send(
+    call: impl Fn(Call) -> oneshot::Receiver<CallResult>,
+    name: &str,
+    size: u64,
+    source: &mut dyn Read,
+    progress: impl FnMut(u64),
+    cancelled: impl Fn() -> bool,
+) -> Result<PathBuf, Failed> {
+    send_pieces(call, name, size, stream::iter(cut(source, size)), progress, cancelled).await
+}
+
+/// As `send`, for a thread that must not stand still while a slow disk
+/// is read — the window's, which draws: the reading is done elsewhere, and
+/// `pieces` gives what was read, cut as `cut` cuts it, `size` bytes in
+/// all. An error among them, or their end before `size`, is a read that
+/// failed.
+pub async fn send_pieces(
     call: impl Fn(Call) -> oneshot::Receiver<CallResult>,
     name: &str,
     size: u64,

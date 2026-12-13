@@ -198,8 +198,15 @@ fn kill_if_idle_spares_a_running_program() {
         (peer.spawn_program(&common::tmp(), Some("cmd.exe"), &["/d", "/k"]), "ping -n 30 127.0.0.1", "ping");
     peer.type_line(&shell, typed);
     // Asked too early the answer is "idle", and the session would go: the
-    // shell is given time to start the program.
-    std::thread::sleep(std::time::Duration::from_secs(1));
+    // daemon is asked what runs, which ends nothing, until the shell has
+    // started the program.
+    assert!(
+        until(|| matches!(
+            peer.call(Call::RunningPrograms),
+            CallResult::RunningPrograms { count: 1, program: Some(running) } if running.eq_ignore_ascii_case(name)
+        )),
+        "the shell never started {name}"
+    );
     busy(peer.error(Call::Kill { session: shell.id, incarnation: 1, if_idle: true }), name);
     assert!(listed(&peer).contains(&shell.id), "refused, and alive");
 
@@ -218,9 +225,13 @@ fn kill_if_idle_spares_a_running_program() {
             .ok()
             .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "sh".into());
+        // Its prompt says it runs; nothing in it is a mark. The prompt is
+        // assembled by the shell, so the typed line is not what the wait
+        // finds.
         let plain = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);
-        peer.type_line(&plain, "sh -i");
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        let mut screen = peer.attach(plain.id);
+        peer.type_line(&plain, r#"PS1="nes""ted> " sh -i"#);
+        assert!(peer.wait_for_text(plain.id, &mut screen, "nested>"), "{}", common::text_of(&screen));
         busy(peer.error(Call::Kill { session: plain.id, incarnation: 1, if_idle: true }), &sh);
 
         // A script the nested shell runs keeps the session busy even when
@@ -230,12 +241,11 @@ fn kill_if_idle_spares_a_running_program() {
         let mut screen = peer.attach(scripted.id);
         peer.type_line(&scripted, r#"PS1="$(printf '\033]133;A\007')nes""ted> " sh -i"#);
         assert!(peer.wait_for_text(scripted.id, &mut screen, "nested>"), "{}", common::text_of(&screen));
-        peer.type_line(&scripted, "sh -c 'sleep 30; :'");
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        // The script says it runs, in a word its typed line does not have.
+        peer.type_line(&scripted, r#"sh -c 'echo scr""ipted; sleep 30; :'"#);
+        assert!(peer.wait_for_text(scripted.id, &mut screen, "scripted"), "{}", common::text_of(&screen));
         busy(peer.error(Call::Kill { session: scripted.id, incarnation: 1, if_idle: true }), &sh);
 
-        // The prompt is assembled by the shell, so the typed line is not
-        // what the wait finds.
         let marked = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);
         let mut screen = peer.attach(marked.id);
         peer.type_line(&marked, r#"PS1="$(printf '\033]133;A\007')nes""ted> " sh -i"#);

@@ -354,6 +354,12 @@ impl InProcess {
         self.hub.abandon_all();
     }
 
+    /// Whether every holder has been told of its session as it is now
+    /// (`Hub::noted`): what a crash from here on leaves the next daemon.
+    pub fn noted(&self) -> bool {
+        self.hub.noted()
+    }
+
     /// Stops as the master's `S` stops a worker: a test's daemon has
     /// no master to ask.
     pub fn stop(&self) {

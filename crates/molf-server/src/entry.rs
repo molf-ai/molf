@@ -256,6 +256,11 @@ impl Entry {
         !self.note_due.swap(true, Ordering::AcqRel)
     }
 
+    /// Whether a note is owed and not written yet.
+    pub fn note_owed(&self) -> bool {
+        self.note_due.load(Ordering::Acquire)
+    }
+
     /// The timer came: whatever changes from here on asks for a new note.
     pub fn note_taken(&self) {
         self.note_due.store(false, Ordering::Release);

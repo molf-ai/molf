@@ -132,6 +132,19 @@ impl Hub {
         }
     }
 
+    /// Whether every holder has its session's note as the session is now:
+    /// none is owed. Asked on the clock's thread, which writes the owed
+    /// ones, so the answer never falls between a note taken and its going.
+    /// For tests, which wait for this before they play a crash.
+    pub(crate) fn noted(&self) -> bool {
+        let entries = self.entries();
+        let (asked, answer) = std::sync::mpsc::channel();
+        self.clock.after(Duration::ZERO, move || {
+            let _ = asked.send(!entries.iter().any(|entry| entry.note_owed()));
+        });
+        answer.recv().unwrap_or(false)
+    }
+
     /// Leaves for another daemon and keeps every session for it:
     /// each holder gets the screen and the note
     /// as they are now, and is let go without a word. Clients hear

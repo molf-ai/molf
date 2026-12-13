@@ -151,7 +151,7 @@ pub fn stop(dirs: &Dirs) -> i32 {
         }
         // Started to be stopped: the master's record is whole once its
         // worker answers.
-        if let Err(error) = reach_watcher(dirs, true, None).map(|client| client.close(GOODBYE)) {
+        if let Err(error) = reach_watcher(dirs, Absent::Start, None).map(|client| client.close(GOODBYE)) {
             eprintln!("{}", no_daemon(error, Typed::Server));
             return 2;
         }
@@ -195,7 +195,7 @@ pub fn restart(dirs: &Dirs, build: &str) -> i32 {
     {
         println!("{}", t!("cli-restart-other-first", build = other));
     }
-    let reached = reach_watcher(dirs, true, Some(build)).map(|client| client.close(GOODBYE));
+    let reached = reach_watcher(dirs, Absent::Start, Some(build)).map(|client| client.close(GOODBYE));
     restarted(dirs, build, reached)
 }
 
@@ -239,7 +239,7 @@ pub fn pair(dirs: &Dirs, typed: Typed) -> i32 {
             let _ = events.send(None);
         }
     });
-    let client = match reach(dirs, true, false, None, sink) {
+    let client = match reach(dirs, Absent::Start, Part::Window, None, sink) {
         Ok(client) => client,
         Err(Reach::Daemon(NoDaemon::OtherBuild { build })) => {
             eprintln!("{}", other_build(build, None, typed));
@@ -383,14 +383,14 @@ pub fn devices(dirs: &Dirs, revoke: Option<&str>, typed: Typed) -> i32 {
 /// not running: there is nothing these commands could do with it either
 /// way.
 fn connect(dirs: &Dirs) -> Result<Arc<Client>, NoDaemon> {
-    reach_watcher(dirs, false, None)
+    reach_watcher(dirs, Absent::Report, None)
 }
 
-/// As `connect`, starting a daemon when `start` and none runs; with
-/// `bring`, one of `bring`'s build, put in the place of one of another
+/// As `connect`, with what to do when no daemon runs said by the caller;
+/// with `bring`, one of `bring`'s build, put in the place of one of another
 /// build (`daemon::ensure`'s `bring`).
-fn reach_watcher(dirs: &Dirs, start: bool, bring: Option<&str>) -> Result<Arc<Client>, NoDaemon> {
-    match reach(dirs, start, true, bring, Box::new(|_| {})) {
+fn reach_watcher(dirs: &Dirs, absent: Absent, bring: Option<&str>) -> Result<Arc<Client>, NoDaemon> {
+    match reach(dirs, absent, Part::Watcher, bring, Box::new(|_| {})) {
         Ok(client) => Ok(client),
         Err(Reach::Daemon(error)) => Err(error),
         Err(Reach::Silent) => Err(NoDaemon::NotRunning(std::io::Error::other("no hello"))),
@@ -404,18 +404,42 @@ enum Reach {
     Silent,
 }
 
-/// The daemon of this protocol, started when `start` and none runs — this same
-/// file with `daemon`, on the same directories; with `bring`, one of
-/// any other build is replaced by this one first.
-fn reach(dirs: &Dirs, start: bool, watcher: bool, bring: Option<&str>, sink: Sink) -> Result<Arc<Client>, Reach> {
+/// What a command does when no daemon runs.
+#[derive(Clone, Copy)]
+enum Absent {
+    /// Starts one: this same file with `daemon`, on the same directories.
+    Start,
+    /// Says so, and leaves none behind.
+    Report,
+}
+
+/// What a command is to the daemon it reaches.
+#[derive(Clone, Copy)]
+enum Part {
+    /// Looks and asks; no session is shown to it.
+    Watcher,
+    /// Attaches to sessions as a window does.
+    Window,
+}
+
+/// The daemon of this protocol, `absent` deciding whether one is started
+/// when none runs; with `bring`, one of any other build is replaced by
+/// this one first.
+fn reach(dirs: &Dirs, absent: Absent, part: Part, bring: Option<&str>, sink: Sink) -> Result<Arc<Client>, Reach> {
     let mut spawn = || daemon::spawn(&std::env::current_exe()?, dirs);
-    let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
+    let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = match absent {
+        Absent::Start => Some(&mut spawn),
+        Absent::Report => None,
+    };
     // Bounded: a daemon that cannot start here at all leaves the lock free,
     // and a command must come back with that rather than start it for ever.
     let wait = daemon::Wait { give_up: Some(GONE), ..Default::default() };
     let stream = daemon::ensure(dirs, molf_proto::WIRE, start, bring, false, &wait).map_err(Reach::Daemon)?;
     let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
-    let hello = if watcher { ClientHello::new(&name, Role::Watcher) } else { ClientHello::window(&name) };
+    let hello = match part {
+        Part::Watcher => ClientHello::new(&name, Role::Watcher),
+        Part::Window => ClientHello::window(&name),
+    };
     let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).map_err(|error| {
         tracing::debug!("the daemon's handshake: {error}");
         Reach::Silent

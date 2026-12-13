@@ -125,12 +125,14 @@ fn kind(interface: &Interface) -> Kind {
     }
 }
 
-/// The interface an entry names, and its port.
-fn split(entry: &str) -> (&str, Option<u16>) {
-    match entry.rsplit_once(':') {
-        Some((host, port)) => (host, port.parse().ok()),
-        None => (entry, None),
-    }
+/// The interface an entry names: what stands before its port.
+fn interface_of(entry: &str) -> &str {
+    entry.rsplit_once(':').map_or(entry, |(interface, _)| interface)
+}
+
+/// The port an entry names, if it names one.
+fn port_of(entry: &str) -> Option<u16> {
+    entry.rsplit_once(':').and_then(|(_, port)| port.parse().ok())
 }
 
 impl SettingsView {
@@ -141,10 +143,10 @@ impl SettingsView {
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return };
         let listen = daemon.settings.net.listen.clone();
-        if listen.iter().all(|entry| split(entry).1 == Some(port)) {
+        if listen.iter().all(|entry| port_of(entry) == Some(port)) {
             return;
         }
-        let moved: Vec<String> = listen.iter().map(|entry| format!("{}:{port}", split(entry).0)).collect();
+        let moved: Vec<String> = listen.iter().map(|entry| format!("{}:{port}", interface_of(entry))).collect();
         with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["net", "listen"], moved)], cx));
     }
 
@@ -162,7 +164,7 @@ impl SettingsView {
         let net = daemon.settings.net.clone();
         let font = mono(cx);
         let status = self.devices.status.clone();
-        let port = net.listen.iter().find_map(|entry| split(entry).1).unwrap_or(DEFAULT_PORT);
+        let port = net.listen.iter().find_map(|entry| port_of(entry)).unwrap_or(DEFAULT_PORT);
         let focused = self.devices.port.read(cx).focus_handle(cx).is_focused(window);
         if !focused && self.devices.port.read(cx).value() != port.to_string().as_str() {
             self.devices.port.update(cx, |input, cx| input.set_value(port.to_string(), window, cx));
@@ -399,7 +401,7 @@ fn networks(status: Option<&NetStatus>, listen: &[String]) -> Vec<Network> {
         // No phone comes in by a container's bridge: one is shown only
         // when it is already listened on.
         .filter(|interface| {
-            kind(interface) != Kind::Docker || listen.iter().any(|entry| split(entry).0 == interface.name)
+            kind(interface) != Kind::Docker || listen.iter().any(|entry| interface_of(entry) == interface.name)
         })
         .cloned()
         .collect();
@@ -413,7 +415,7 @@ fn networks(status: Option<&NetStatus>, listen: &[String]) -> Vec<Network> {
                 Kind::Docker => t!("devices-network-docker"),
                 Kind::Other => interface.name.clone(),
             };
-            let entry = listen.iter().find(|entry| split(entry).0 == interface.name).cloned();
+            let entry = listen.iter().find(|entry| interface_of(entry) == interface.name).cloned();
             // The IPv4 address is the one a person recognises; the
             // IPv6 ones only when there is nothing else.
             let v4: Vec<&str> = interface.addrs.iter().map(String::as_str).filter(|addr| !addr.contains(':')).collect();
@@ -423,7 +425,7 @@ fn networks(status: Option<&NetStatus>, listen: &[String]) -> Vec<Network> {
         .collect();
     for entry in listen {
         if !rows.iter().any(|row| row.entry.as_deref() == Some(entry.as_str())) {
-            let name = split(entry).0.to_string();
+            let name = interface_of(entry).to_string();
             rows.push(Network { name: name.clone(), label: name, addrs: String::new(), entry: Some(entry.clone()) });
         }
     }

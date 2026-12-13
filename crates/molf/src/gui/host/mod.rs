@@ -151,11 +151,15 @@ impl Shell {
             .collect()
     }
 
-    /// The host the window knows by `key`, and the name it shows: a
-    /// key no host has any more is shown as written.
-    pub fn host_by_key(&self, key: &str) -> (Option<HostId>, String) {
-        let found = self.hosts().into_iter().find(|c| self.host_key(*c) == key);
-        (found, found.map_or_else(|| key.to_string(), |c| self.host_name(c)))
+    /// The host the window knows by `key`, if it still has one.
+    pub fn host_by_key(&self, key: &str) -> Option<HostId> {
+        self.hosts().into_iter().find(|c| self.host_key(*c) == key)
+    }
+
+    /// The name shown for the host of `key`: a key no host has any more is
+    /// shown as written.
+    pub fn name_by_key(&self, key: &str) -> String {
+        self.host_by_key(key).map_or_else(|| key.to_string(), |c| self.host_name(c))
     }
 
     /// Whose daemon recognises a dictation into a session of `near`: the
@@ -165,7 +169,7 @@ impl Shell {
         let near = near.map(|c| self.host_key(c));
         let chosen = self.settings().voice.host.clone();
         let key = provider::provider(Capability::Voice, chosen.as_ref(), near.as_ref(), &self.candidates())?;
-        self.host_by_key(&key).0
+        self.host_by_key(&key)
     }
 
     /// The Runs on row: `None` while there is nothing to choose

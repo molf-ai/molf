@@ -146,9 +146,9 @@ impl SettingsView {
         let shell = shell.read(cx);
         let now = match shell.voice_choice()? {
             Choice::Automatic => t!("runs-on-automatic"),
-            Choice::There(key) => t!("runs-on-there", host = shell.host_by_key(&key).1),
-            Choice::Away(key) => t!("runs-on-away", host = shell.host_by_key(&key).1),
-            Choice::Off(key) => t!("runs-on-off", host = shell.host_by_key(&key).1),
+            Choice::There(key) => t!("runs-on-there", host = shell.name_by_key(&key)),
+            Choice::Away(key) => t!("runs-on-away", host = shell.name_by_key(&key)),
+            Choice::Off(key) => t!("runs-on-off", host = shell.name_by_key(&key)),
         };
         let named = shell.settings().voice.host.clone();
         // Stored by what the window knows the host by, shown by its name.
@@ -157,13 +157,13 @@ impl SettingsView {
             .into_iter()
             .map(|c| {
                 let serves = c.serves(Capability::Voice);
-                let name = shell.host_by_key(&c.key).1;
+                let name = shell.name_by_key(&c.key);
                 (c.key, name, serves)
             })
             .collect();
         let shown: SharedString = named
             .as_deref()
-            .map(|key| shell.host_by_key(key).1)
+            .map(|key| shell.name_by_key(key))
             .unwrap_or_else(|| t!("runs-on-automatic-choice"))
             .into();
         let picker = super::widgets::select(colors, "runs-on", 212., shown, move |mut menu, _, _| {

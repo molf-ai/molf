@@ -38,6 +38,15 @@ struct QueueCounts {
     closing: AtomicBool,
 }
 
+/// How much waits for one connection (`Outbox::stats`), in messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Queued {
+    /// Queued and not yet written.
+    pub pending: u64,
+    /// The most there ever were.
+    pub high_water: u64,
+}
+
 /// What anybody queues for one connection: replies, the list, agents. Its
 /// thread writes them out in the order queued.
 #[derive(Clone)]
@@ -76,9 +85,11 @@ impl Outbox {
         self.counts.high_water.fetch_max(pending, Ordering::AcqRel);
     }
 
-    /// Messages queued and not yet written, and the most there ever were.
-    pub fn stats(&self) -> (u64, u64) {
-        (self.counts.pending.load(Ordering::Acquire), self.counts.high_water.load(Ordering::Acquire))
+    pub fn stats(&self) -> Queued {
+        Queued {
+            pending: self.counts.pending.load(Ordering::Acquire),
+            high_water: self.counts.high_water.load(Ordering::Acquire),
+        }
     }
 
     pub fn reply(&self, id: u32, result: CallResult) {
@@ -330,7 +341,7 @@ impl Registry {
 
     /// Whether anything is still queued for some connection.
     pub fn undelivered(&self) -> bool {
-        self.clients.values().any(|client| client.outbox.stats().0 > 0)
+        self.clients.values().any(|client| client.outbox.stats().pending > 0)
     }
 
     // ------------------------------------------------------------ the GUI seat
@@ -523,14 +534,14 @@ mod tests {
                 });
             }
         });
-        assert_eq!(outbox.stats(), (400, 400));
+        assert_eq!(outbox.stats(), Queued { pending: 400, high_water: 400 });
         for remaining in (0..400).rev() {
             receiver.recv().unwrap();
             outbox.delivered(1);
-            assert_eq!(outbox.stats(), (remaining, 400));
+            assert_eq!(outbox.stats(), Queued { pending: remaining, high_water: 400 });
         }
         drop(receiver);
         outbox.update(Update::ShuttingDown);
-        assert_eq!(outbox.stats(), (0, 400));
+        assert_eq!(outbox.stats(), Queued { pending: 0, high_water: 400 });
     }
 }

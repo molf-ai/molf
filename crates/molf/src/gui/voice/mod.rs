@@ -152,8 +152,8 @@ impl Shell {
             return None;
         }
         Some(match self.voice_choice() {
-            Some(Choice::Away(key)) => NoHearer::Away(self.host_by_key(&key).1),
-            Some(Choice::Off(key)) => NoHearer::OffThere(self.host_by_key(&key).1),
+            Some(Choice::Away(key)) => NoHearer::Away(self.name_by_key(&key)),
+            Some(Choice::Off(key)) => NoHearer::OffThere(self.name_by_key(&key)),
             Some(Choice::There(_) | Choice::Automatic) | None => NoHearer::Nowhere,
         })
     }

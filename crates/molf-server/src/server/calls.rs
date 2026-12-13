@@ -22,8 +22,11 @@ impl Connection {
         let hub = self.hub.clone();
         Some(match call {
             Call::ConnectionStats => {
-                let (pending_messages, high_water_messages) = self.outbox.stats();
-                CallResult::ConnectionStats { pending_messages, high_water_messages }
+                let queued = self.outbox.stats();
+                CallResult::ConnectionStats {
+                    pending_messages: queued.pending,
+                    high_water_messages: queued.high_water,
+                }
             }
 
             // The list and what is done to a session as a whole.

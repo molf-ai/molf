@@ -18,6 +18,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use futures::{SinkExt as _, channel::mpsc};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{ClipboardEntry, Context, ExternalPaths, ImageFormat, PathPromptOptions, Window, div, prelude::*};
 use molf_client::upload::{self, Failed};
@@ -37,6 +38,12 @@ use crate::{
 /// good link is there sooner, and an entry that flashes for a moment is
 /// only noise.
 const SHOWN_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How many pieces of a file are read before the upload has taken them.
+/// The file is read on another thread (`read_aside`); this is how far that
+/// thread gets ahead, and more would only be more of the file held in
+/// memory.
+const READ_AHEAD: usize = 16;
 
 /// Batches are numbered across every terminal: the number is their entry's
 /// source in the one Activity list.
@@ -372,13 +379,7 @@ async fn send_batch(
                 view.show_sending(cx);
             }
         });
-        let mut source: Box<dyn std::io::Read> = match item.source {
-            Source::Disk(path) => match std::fs::File::open(&path) {
-                Ok(file) => Box::new(file),
-                Err(error) => Box::new(Unreadable(Some(error))),
-            },
-            Source::Bytes(bytes) => Box::new(std::io::Cursor::new(bytes)),
-        };
+        let (pieces, _reader) = read_aside(item.source, size, cx);
         let call = crate::gui::host::link::calls(host, cx);
         let progress = {
             let (this, app) = (this.clone(), cx.clone());
@@ -392,7 +393,7 @@ async fn send_batch(
             }
         };
         let cancelled = cancelled.clone();
-        match upload::send(call, &item.name, size, &mut source, progress, move || cancelled.get()).await {
+        match upload::send(call, &item.name, size, pieces, progress, move || cancelled.get()).await {
             Ok(path) => paths.push(upload::quoted(&path.to_string_lossy())),
             Err(Failed::Cancelled) => return Outcome::Stopped,
             Err(failed) => {
@@ -418,13 +419,37 @@ enum Outcome {
     NotSent { name: String, why: NotSent },
 }
 
-/// A file that would not open: its error, at the first read.
-struct Unreadable(Option<std::io::Error>);
-
-impl std::io::Read for Unreadable {
-    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-        Err(self.0.take().unwrap_or_else(|| std::io::ErrorKind::Other.into()))
-    }
+/// The pieces of a file, opened and read away from the window's thread: a
+/// file on a share or a slow stick takes its time, and read here the
+/// window would stand still for every piece of it. A file that does not
+/// open, or stops reading, is an error among the pieces — the upload ends
+/// on it as on any read that failed. The reading lasts as long as the task
+/// is held, and stops when nobody takes the pieces any more.
+fn read_aside(
+    source: Source,
+    size: u64,
+    cx: &gpui_kit::AsyncApp,
+) -> (mpsc::Receiver<std::io::Result<Vec<u8>>>, gpui_kit::Task<()>) {
+    let (mut read, pieces) = mpsc::channel(READ_AHEAD);
+    let reader = cx.background_executor().spawn(async move {
+        let source: Box<dyn std::io::Read + Send> = match source {
+            Source::Disk(path) => match std::fs::File::open(&path) {
+                Ok(file) => Box::new(file),
+                Err(error) => {
+                    // Nobody to tell: the upload was dropped meanwhile.
+                    let _ = read.send(Err(error)).await;
+                    return;
+                }
+            },
+            Source::Bytes(bytes) => Box::new(std::io::Cursor::new(bytes)),
+        };
+        for piece in upload::cut(source, size) {
+            if read.send(piece).await.is_err() {
+                break;
+            }
+        }
+    });
+    (pieces, reader)
 }
 
 /// A picture from the clipboard has no name of its own: the moment it was

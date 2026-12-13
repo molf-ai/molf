@@ -130,7 +130,7 @@ impl Inner {
             |call| client.request(call),
             name,
             size,
-            &mut reader,
+            futures::stream::iter(upload::cut(&mut reader, size)),
             |taken| self.activity(|feed| feed.sending(id, name, taken, size, Instant::now())),
             || stop.load(Ordering::Acquire),
         ));

@@ -4,11 +4,16 @@
 //! on the wire unanswered is the connection's to decide (`pace`): here they
 //! are only cut, handed over, and counted as they are answered.
 
-use std::{collections::VecDeque, io::Read, path::PathBuf};
+use std::{collections::VecDeque, io, io::Read, path::PathBuf};
 
 use molf_proto::{Call, CallError, CallResult};
 
-use futures::channel::oneshot;
+use futures::{
+    Stream, StreamExt as _,
+    channel::oneshot,
+    future::{Either, select},
+    stream,
+};
 
 pub use molf_proto::pace::PIECE;
 
@@ -33,7 +38,31 @@ pub enum Failed {
     Cancelled,
 }
 
-/// Sends `size` bytes of `source` as `name` and answers the path the daemon
+/// The first `size` bytes of `source` as the pieces an upload sends, in
+/// order; a read that fails is the last thing it gives. Reading blocks, so
+/// whoever must not stand still for a slow disk — the window — runs this
+/// on another thread and hands `send` what comes out of it; the phone, on
+/// a thread of its own for the whole upload, hands it over as it is.
+pub fn cut(mut source: impl Read, size: u64) -> impl Iterator<Item = io::Result<Vec<u8>>> {
+    let mut left = Some(size);
+    std::iter::from_fn(move || {
+        let most = left.filter(|left| *left > 0)?;
+        let mut data = vec![0; most.min(PIECE as u64) as usize];
+        Some(match source.read_exact(&mut data) {
+            Ok(()) => {
+                left = Some(most - data.len() as u64);
+                Ok(data)
+            }
+            Err(error) => {
+                left = None;
+                Err(error)
+            }
+        })
+    })
+}
+
+/// Sends the `size` bytes `source` gives, piece by piece (`cut`), as `name`
+/// and answers the path the daemon
 /// put them at, once all of them are there. `call` puts a call on the wire
 /// to the daemon — `Client::request`, or the window's way, whose answers
 /// come in order with its other news and whose stand-in daemon in the tests
@@ -45,7 +74,7 @@ pub async fn send(
     call: impl Fn(Call) -> oneshot::Receiver<CallResult>,
     name: &str,
     size: u64,
-    source: &mut dyn Read,
+    source: impl Stream<Item = io::Result<Vec<u8>>> + Unpin,
     progress: impl FnMut(u64),
     cancelled: impl Fn() -> bool,
 ) -> Result<PathBuf, Failed> {
@@ -84,7 +113,7 @@ pub async fn recording(
         other => return Err(refusal(other)),
     };
     let mut upload = Begun { call: &call, file: Some(audio) };
-    match pieces(&call, audio, size, &mut &wav[..], |_| {}, cancelled).await {
+    match pieces(&call, audio, size, stream::iter(cut(wav, size)), |_| {}, cancelled).await {
         Ok(()) => {
             upload.file = None;
             Ok(audio)
@@ -95,39 +124,60 @@ pub async fn recording(
 }
 
 /// The bytes of upload `file`, piece by piece, until the daemon has
-/// answered every one.
+/// answered every one. A piece that is not read yet does not hold up the
+/// answers to those that went: the bar moves, and a refusal is heard, while
+/// a slow disk is waited for.
 async fn pieces(
     call: &impl Fn(Call) -> oneshot::Receiver<CallResult>,
     file: u64,
     size: u64,
-    source: &mut dyn Read,
+    mut source: impl Stream<Item = io::Result<Vec<u8>>> + Unpin,
     mut progress: impl FnMut(u64),
     cancelled: impl Fn() -> bool,
 ) -> Result<(), Failed> {
+    enum Next {
+        Piece(Option<io::Result<Vec<u8>>>),
+        Answer(Result<CallResult, oneshot::Canceled>),
+    }
     let mut unanswered = VecDeque::new();
     let (mut sent, mut taken, mut told) = (0u64, 0u64, 0u64);
     while sent < size || !unanswered.is_empty() {
         if cancelled() {
             return Err(Failed::Cancelled);
         }
-        if sent < size && ((sent - taken) as usize) < AHEAD {
-            let mut data = vec![0; PIECE.min((size - sent) as usize)];
-            source.read_exact(&mut data).map_err(Failed::Read)?;
-            let length = data.len() as u64;
-            unanswered.push_back((length, call(Call::FileChunk { file, offset: sent, data })));
-            sent += length;
-            continue;
-        }
-        let Some((length, answer)) = unanswered.pop_front() else { break };
-        match answer.await {
-            Ok(CallResult::Ok) => {
+        let room = sent < size && ((sent - taken) as usize) < AHEAD;
+        let next = match (room, unanswered.front_mut()) {
+            // The piece first: a source that has it at hand is never kept
+            // waiting for an answer.
+            (true, Some((_, answer))) => match select(source.next(), answer).await {
+                Either::Left((piece, _)) => Next::Piece(piece),
+                Either::Right((answer, _)) => Next::Answer(answer),
+            },
+            (true, None) => Next::Piece(source.next().await),
+            (false, Some((_, answer))) => Next::Answer(answer.await),
+            (false, None) => break,
+        };
+        match next {
+            Next::Piece(Some(Ok(data))) => {
+                let length = data.len() as u64;
+                if length == 0 || length > size - sent {
+                    let error = io::Error::new(io::ErrorKind::InvalidData, "a piece of the wrong size");
+                    return Err(Failed::Read(error));
+                }
+                unanswered.push_back((length, call(Call::FileChunk { file, offset: sent, data })));
+                sent += length;
+            }
+            Next::Piece(Some(Err(error))) => return Err(Failed::Read(error)),
+            Next::Piece(None) => return Err(Failed::Read(io::ErrorKind::UnexpectedEof.into())),
+            Next::Answer(Ok(CallResult::Ok)) => {
+                let length = unanswered.pop_front().map_or(0, |(length, _)| length);
                 taken += length;
                 if taken - told >= PROGRESS_STEP || taken == size {
                     told = taken;
                     progress(taken);
                 }
             }
-            other => return Err(Failed::Refused(refusal(other))),
+            Next::Answer(other) => return Err(Failed::Refused(refusal(other))),
         }
     }
     Ok(())
@@ -187,6 +237,19 @@ pub fn paste_text(paths: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_is_cut_into_pieces_and_ends_at_a_failed_read() {
+        let bytes = vec![7u8; PIECE + 5];
+        let pieces: Vec<usize> = cut(&bytes[..], bytes.len() as u64).map(|piece| piece.unwrap().len()).collect();
+        assert_eq!(pieces, [PIECE, 5]);
+        assert_eq!(cut(&bytes[..], 0).count(), 0, "an empty file has no pieces");
+
+        let mut short = cut(&bytes[..], bytes.len() as u64 + 1);
+        assert!(short.next().unwrap().is_ok());
+        assert!(short.next().unwrap().is_err(), "the file ended early");
+        assert!(short.next().is_none(), "and nothing after the failure");
+    }
 
     #[test]
     fn a_path_is_quoted_only_when_a_shell_would_split_it() {

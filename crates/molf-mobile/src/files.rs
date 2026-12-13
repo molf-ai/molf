@@ -79,7 +79,9 @@ impl Inner {
     /// Batch `id`, on a thread of its own: it waits for the network.
     pub(crate) fn send_batch(self: &Arc<Self>, id: u64) {
         let inner = self.clone();
-        let _ = std::thread::Builder::new().name("send".into()).spawn(move || inner.run_batch(id));
+        if let Err(error) = std::thread::Builder::new().name("send".into()).spawn(move || inner.run_batch(id)) {
+            tracing::warn!(batch = id, "files not sent: no thread for them: {error}");
+        }
     }
 
     fn run_batch(self: &Arc<Self>, id: u64) {

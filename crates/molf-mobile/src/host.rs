@@ -700,10 +700,13 @@ impl Worker {
                 // A half-open socket on Android says it is open and is not
                 // (orca's issue 5049): the answer is what proves it.
                 let to_self = self.to_self.clone();
-                let _ = std::thread::Builder::new().name("ping".into()).spawn(move || {
+                let pinging = std::thread::Builder::new().name("ping".into()).spawn(move || {
                     let alive = !matches!(client.call_blocking(Call::ConnectionStats, PING_WAIT), CallResult::Error(_));
                     let _ = to_self.send(Msg::Link(Event::Pinged(attempt, alive)));
                 });
+                if let Err(error) = pinging {
+                    tracing::warn!(host = %self.fingerprint.short(), "the connection not checked: no thread: {error}");
+                }
             }
             Effect::Link(common::Effect::Changed) => {
                 let online = self.model.lock().link.connected();
@@ -725,7 +728,8 @@ impl Worker {
         // restart's retry landing at 2 s instead of 0.5 s (emulator,
         // 2026-10-23) was not explained by the log without it.
         tracing::info!(host = %fingerprint.short(), attempt, addrs = addrs.len(), "trying");
-        let _ = std::thread::Builder::new().name(format!("try {}", fingerprint.short())).spawn(move || {
+        let tried = to_self.clone();
+        let trying = std::thread::Builder::new().name(format!("try {}", fingerprint.short())).spawn(move || {
             let outcome = molf_tls::client_config(&identity, fingerprint)
                 .map_err(|e| Failure::Unreachable(e.to_string()))
                 .and_then(|config| connect_first(&addrs, config, &name));
@@ -736,8 +740,15 @@ impl Worker {
                     Msg::Link(common::Event::Failed(attempt, failure, SystemTime::now()).into())
                 }
             };
-            let _ = to_self.send(msg);
+            let _ = tried.send(msg);
         });
+        // A try that never started is a try that failed: unheard, the link
+        // would wait for its outcome for good.
+        if let Err(error) = trying {
+            tracing::warn!(host = %fingerprint.short(), "not tried: no thread: {error}");
+            let failure = Failure::Unreachable(format!("no thread to try on: {error}"));
+            let _ = to_self.send(Msg::Link(common::Event::Failed(attempt, failure, SystemTime::now()).into()));
+        }
     }
 
     /// Try `attempt` made a connection: its client starts, and the link

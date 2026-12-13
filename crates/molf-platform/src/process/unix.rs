@@ -227,7 +227,7 @@ impl Asks {
 
 #[cfg(not(target_os = "macos"))]
 pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new().name("input-closed".into()).spawn(move || {
+    let watching = std::thread::Builder::new().name("input-closed".into()).spawn(move || {
         loop {
             // No events asked for: `poll` reports a hang-up and an error
             // whatever is asked, and data waiting is not one of them.
@@ -243,6 +243,9 @@ pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
             }
         }
     });
+    if let Err(error) = watching {
+        tracing::warn!("the input is not watched: {error}");
+    }
 }
 
 /// macOS: `poll` with no events asked reports no hang-up on a pipe at

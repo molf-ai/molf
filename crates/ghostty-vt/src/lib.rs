@@ -24,6 +24,7 @@ mod grid;
 mod input;
 mod kitty;
 mod snapshot;
+mod unwind;
 
 pub use grid::TrackedRow;
 pub use grid::{Capture, SavedOutput};
@@ -31,6 +32,7 @@ pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
 pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, OptionAsAlt, mods};
 pub use kitty::{ImageInfo, ImagePlacement, PixelFormat, SourceRect};
 pub use snapshot::SnapshotError;
+pub use unwind::{contained, panic_is_contained};
 
 pub(crate) type Terminal = *mut c_void;
 pub(crate) type Result_ = c_int;

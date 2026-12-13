@@ -223,6 +223,10 @@ pub(crate) fn prepare(raw: Terminal) {
 /// PNG into RGBA for the engine, which has no decoder of its own. Called
 /// inside `feed`, with bytes a program sent: nothing in them is trusted,
 /// and no panic may leave here — unwinding through C takes the process.
+/// `contained` and not a bare `catch_unwind`, so that the daemon, which
+/// ends on any other panic, lives through one in the decoder: `decode`
+/// holds no lock and shares nothing, and a picture not decoded is all that
+/// is lost.
 unsafe extern "C" fn decode_png(
     _: *mut c_void,
     allocator: *const c_void,
@@ -232,7 +236,7 @@ unsafe extern "C" fn decode_png(
 ) -> bool {
     let Some(out) = (unsafe { out.as_mut() }) else { return false };
     let png = unsafe { bytes(data, len) };
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(allocator, png, out))).unwrap_or(None).is_some()
+    crate::contained(|| decode(allocator, png, out)).flatten().is_some()
 }
 
 fn decode(allocator: *const c_void, png: &[u8], out: &mut SysImage) -> Option<()> {

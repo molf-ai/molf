@@ -104,8 +104,9 @@ fn work(taken: &Mutex<Receiver<Job>>) {
         match job {
             // A job answers for its own panics; this is for what it calls
             // once it has — a waiter's code — so that the thread, one of
-            // few, outlives it.
-            Ok(job) => drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))),
+            // few, outlives it. `contained`, since in the daemon a bare
+            // `catch_unwind` is never reached (`abort_on_panic`).
+            Ok(job) => drop(molf_session::contained(job)),
             Err(_) => return,
         }
     }
@@ -170,8 +171,10 @@ impl Encoded {
             // Whoever waits is answered whatever becomes of the making: a
             // panic in it — the encoder's, on pixels a program chose —
             // left the picture "being made" for ever, and everyone who
-            // asked for it without an answer.
-            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).unwrap_or_else(|_| {
+            // asked for it without an answer. `contained` is what lets the
+            // daemon, which ends on any other panic, get as far as the
+            // answer.
+            let made = molf_session::contained(make).unwrap_or_else(|| {
                 tracing::error!(picture = key, "encoding a picture panicked");
                 Err(Missing::Failed("the encoder failed"))
             });

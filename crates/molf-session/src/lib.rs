@@ -41,6 +41,9 @@ pub use ghostty_vt::{
     Capture, CellPixels, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, ImageInfo,
     ImagePlacement, OptionAsAlt, PixelFormat, Pos, Rgb, Scroll, Scrollbar, SearchMatch, SourceRect, Span, attrs,
 };
+/// A panic that costs one piece of work and not the process, and the
+/// question a panic hook asks about it (`ghostty_vt::unwind`).
+pub use ghostty_vt::{contained, panic_is_contained};
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};

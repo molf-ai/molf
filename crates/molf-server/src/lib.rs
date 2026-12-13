@@ -512,12 +512,19 @@ impl Daemon {
 /// A hook rather than `panic = "abort"` in the profile: a profile is the
 /// whole workspace's, and the window, built from it too, need not go down
 /// for a panic in one view.
+///
+/// The hook runs before anything unwinds, `catch_unwind` or not, so a panic
+/// that is meant to be lived through has to be told to it: the few places
+/// that run a decoder or an encoder over bytes a program chose do it inside
+/// `molf_session::contained`, and those alone are let unwind.
 fn abort_on_panic() {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         // The message and the place go to the daemon's log first.
         report(info);
-        std::process::abort();
+        if !molf_session::panic_is_contained() {
+            std::process::abort();
+        }
     }));
 }
 
@@ -554,5 +561,40 @@ mod tests {
         daemon.close();
         assert_eq!(std::fs::read(store.dir(0x77).join("output.bin")).unwrap(), sealed, "the disk as it was");
         assert!(store.dir(0x77).join("record.json").is_file());
+    }
+
+    /// Says the child got past its contained panic.
+    const SURVIVED: &str = "molf: the contained panic was lived through";
+
+    /// The child of the test below, in a process of its own: the hook is
+    /// the whole process's, and a test beside this one that fails would be
+    /// an abort of them all.
+    #[test]
+    #[ignore = "run by the_daemons_hook_spares_a_contained_panic_and_no_other"]
+    fn panicking_under_the_daemons_hook() {
+        abort_on_panic();
+        assert_eq!(molf_session::contained(|| -> u8 { panic!("contained") }), None);
+        println!("{SURVIVED}");
+        panic!("not contained");
+    }
+
+    /// With the daemon's hook in place a panic inside `contained` is caught
+    /// and the process goes on — a bare `catch_unwind` there never got to
+    /// catch anything — and the next panic, outside it, is still the
+    /// process's end, and not an exit a master would take for one on
+    /// purpose.
+    #[test]
+    fn the_daemons_hook_spares_a_contained_panic_and_no_other() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "tests::panicking_under_the_daemons_hook", "--nocapture"])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(said.contains(SURVIVED), "the contained panic ended the process: {said}");
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::process::ExitStatusExt::signal(&child.status), Some(libc::SIGABRT), "{child:?}");
+        // The harness would have left with 101 for a test that only failed.
+        assert!(!child.status.success() && child.status.code() != Some(101), "{:?}", child.status);
     }
 }

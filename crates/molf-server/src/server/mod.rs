@@ -35,6 +35,7 @@ mod input;
 mod pictures;
 mod screen;
 mod socket;
+mod uploads;
 mod voice;
 
 use gate::{Gate, gate};
@@ -117,7 +118,7 @@ struct Connection {
     /// Files and recordings this client is sending, by
     /// number. An upload is the connection's: when it ends, what came of
     /// an unfinished one goes.
-    uploads: HashMap<u64, files::Incoming>,
+    uploads: HashMap<u64, uploads::Incoming>,
     /// The calls about pictures not yet answered, and the session each is
     /// about: an answer may come from another thread, by its number alone
     /// (`pictures`).

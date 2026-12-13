@@ -6,7 +6,7 @@ use molf_proto::{CallError, CallResult, VoiceFailure};
 
 use super::{
     Connection,
-    files::{Incoming, next_upload, no_upload},
+    uploads::{Incoming, Recording, next_upload, no_upload},
 };
 
 /// Recordings one connection may have on their way at once. A person
@@ -14,36 +14,6 @@ use super::{
 /// is held in memory, megabytes of it, so the count is what bounds a client
 /// that begins recordings and never ends them.
 const RECORDINGS: usize = 2;
-
-/// A recording on its way: its pieces in order, in memory — it is on a
-/// disk for nobody, and the service takes it whole.
-pub(super) struct Recording {
-    size: usize,
-    bytes: Vec<u8>,
-}
-
-impl Recording {
-    /// The next piece: where the last one ended, and within the size said
-    /// at the start, as a file's (`files::Upload::write`).
-    pub(super) fn write(&mut self, offset: u64, data: &[u8]) -> Result<(), String> {
-        if offset != self.bytes.len() as u64 {
-            return Err(format!("a piece at {offset}, where {} was expected", self.bytes.len()));
-        }
-        if self.bytes.len() + data.len() > self.size {
-            return Err(format!("more than the {} bytes announced", self.size));
-        }
-        self.bytes.extend_from_slice(data);
-        Ok(())
-    }
-
-    /// All of it, once all of it came.
-    fn finish(self) -> Result<Vec<u8>, String> {
-        if self.bytes.len() != self.size {
-            return Err(format!("{} of {} bytes came", self.bytes.len(), self.size));
-        }
-        Ok(self.bytes)
-    }
-}
 
 /// The request `voice` describes, with the key from the environment when
 /// the section leaves it null. Translated here: the settings are the
@@ -110,8 +80,7 @@ impl Connection {
             }
         }
         let audio = next_upload();
-        // Not reserved: what is held is what was sent, never what was said.
-        self.uploads.insert(audio, Incoming::Audio(Recording { size: size as usize, bytes: Vec::new() }));
+        self.uploads.insert(audio, Incoming::Audio(Recording::of(size as usize)));
         CallResult::AudioBegun { audio }
     }
 

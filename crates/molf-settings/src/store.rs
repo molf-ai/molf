@@ -4,7 +4,7 @@
 use std::{
     io,
     marker::PhantomData,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use serde_json::{Map, Value, json};

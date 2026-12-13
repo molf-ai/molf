@@ -52,7 +52,7 @@ impl Tray {
         let Some(start) = &self.start else { return };
         let mut running = self.running.lock().unwrap();
         match (on, running.is_some()) {
-            (true, false) => match start().stdin(Stdio::piped()).spawn() {
+            (true, false) => match Self::spawn(start().stdin(Stdio::piped())) {
                 Ok(mut child) => {
                     let input = child.stdin.take().expect("a piped input is the parent's to take");
                     let start = self.starts.fetch_add(1, Ordering::Relaxed);
@@ -74,6 +74,16 @@ impl Tray {
             }
             _ => {}
         }
+    }
+
+    /// Starts the helper's process. Not while a session's holder is being
+    /// started (`molf_session::spawn_guard`): on Windows the helper would
+    /// inherit the pipe that holder answers on and, living as long as the
+    /// daemon, keep it open — the session waited for its holder's line for
+    /// ever. Held for the start alone.
+    fn spawn(command: &mut Command) -> std::io::Result<Child> {
+        let _no_holder_starts = molf_session::spawn_guard();
+        command.spawn()
     }
 
     /// Waits for the helper and forgets it if it is still the one running:

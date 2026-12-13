@@ -33,7 +33,9 @@ impl DaemonLock {
     /// the daemon is closing waits, and does not name or connect to a
     /// daemon on its way out.
     pub fn clear(&self) {
-        let _ = self.file.set_len(0);
+        if let Err(error) = self.file.set_len(0) {
+            tracing::warn!("the lock's record not emptied, a reader may take this daemon for one that stays: {error}");
+        }
     }
 }
 
@@ -49,13 +51,18 @@ pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>>
         // in one line written whole: read apart, a reader could
         // pair this daemon's lock with the build the one before left
         // beside it. Until it is written, a reader sees no whole
-        // record and waits.
+        // record and waits — for as long as the lock is held, so a
+        // daemon that cannot write it does not start: the lock goes with
+        // the file, and whoever started this one hears why instead of
+        // waiting on a daemon nobody can find.
         let mut file = file;
-        let _ = file.set_len(0).and_then(|()| {
-            use std::io::{Seek, Write};
-            file.seek(std::io::SeekFrom::Start(0))?;
-            file.write_all(record(build).as_bytes())
-        });
+        file.set_len(0)
+            .and_then(|()| {
+                use std::io::{Seek, Write};
+                file.seek(std::io::SeekFrom::Start(0))?;
+                file.write_all(record(build).as_bytes())
+            })
+            .map_err(|error| std::io::Error::new(error.kind(), format!("the lock's record not written: {error}")))?;
         #[cfg(unix)]
         {
             let dir = std::fs::File::open(&dirs.runtime)?;

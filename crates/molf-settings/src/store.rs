@@ -66,10 +66,6 @@ impl<T: Document> Store<T> {
         store
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn settings(&self) -> &T {
         &self.settings
     }

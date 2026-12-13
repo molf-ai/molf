@@ -50,14 +50,6 @@ impl Edit {
     pub fn remove(path: &[&str]) -> Edit {
         Edit::new(path.iter().map(|part| part.to_string()).collect(), None)
     }
-
-    pub fn path(&self) -> &[String] {
-        &self.path
-    }
-
-    pub fn value(&self) -> Option<&Value> {
-        self.value.as_ref()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

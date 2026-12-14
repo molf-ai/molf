@@ -4,6 +4,16 @@ asked when the app first takes notifications rather than with the first one,
 which was lost while the prompt was up; Badge asked with it, without which
 System Settings shows no switch for the sound (kitty, cocoa_window.m).
 
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -278,6 +278,7 @@
+     "UNNotificationContent",
+     "UNNotificationRequest",
+     "UNNotificationResponse",
++    "UNNotificationSound",
+     "UNNotificationTrigger",
+     "UNUserNotificationCenter",
+ ]
 --- a/src/system_notifications.rs
 +++ b/src/system_notifications.rs
 @@ -29,7 +29,7 @@

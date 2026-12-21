@@ -81,8 +81,7 @@ fn main() {
                 .arg(&out)
                 .arg("--cache-dir")
                 .arg(cache.join("local"))
-                .arg("--global-cache-dir")
-                .arg(cache.join("global"))
+                .env("ZIG_GLOBAL_CACHE_DIR", cache.join("global"))
                 .status()
                 .unwrap_or_else(|e| {
                     panic!("cannot run `zig` ({e}); enter the environment with `nix develop` or set GHOSTTY_VT_LIB_DIR")

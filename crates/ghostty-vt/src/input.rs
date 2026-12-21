@@ -9,7 +9,7 @@
 use std::ffi::c_void;
 use std::os::raw::c_int;
 
-use crate::{OUT_OF_SPACE, Result_, SUCCESS, Term, Terminal};
+use crate::{BorrowedString, OUT_OF_SPACE, Result_, SUCCESS, Term, Terminal};
 
 /// Modifier bits of a key or mouse event. The values are the engine's own low
 /// four bits, which is a convenience and not a contract: nothing outside this
@@ -103,8 +103,9 @@ const MOUSE_BUTTON_SIX: c_int = 6;
 const MOUSE_BUTTON_SEVEN: c_int = 7;
 
 // GhosttyMouseEncoderOption
-const MOUSE_OPT_SIZE: c_int = 2;
-const MOUSE_OPT_ANY_BUTTON_PRESSED: c_int = 3;
+const MOUSE_OPT_SIZE: c_int = 3;
+const MOUSE_OPT_ANY_BUTTON_PRESSED: c_int = 4;
+const MOUSE_OPT_TRACK_LAST_CELL: c_int = 5;
 
 // GhosttyFocusEvent
 const FOCUS_GAINED: c_int = 0;
@@ -135,8 +136,8 @@ pub(crate) struct MousePosition {
 unsafe extern "C" {
     fn ghostty_key_encoder_new(allocator: *const c_void, encoder: *mut KeyEncoder) -> Result_;
     fn ghostty_key_encoder_free(encoder: KeyEncoder);
-    fn ghostty_key_encoder_setopt(encoder: KeyEncoder, option: c_int, value: *const c_void);
-    fn ghostty_key_encoder_setopt_from_terminal(encoder: KeyEncoder, terminal: Terminal);
+    fn ghostty_key_encoder_set(encoder: KeyEncoder, option: c_int, value: *const c_void) -> Result_;
+    fn ghostty_key_encoder_set_from_terminal(encoder: KeyEncoder, terminal: Terminal) -> Result_;
     fn ghostty_key_encoder_encode(
         encoder: KeyEncoder,
         event: KeyEventHandle,
@@ -147,18 +148,18 @@ unsafe extern "C" {
 
     fn ghostty_key_event_new(allocator: *const c_void, event: *mut KeyEventHandle) -> Result_;
     fn ghostty_key_event_free(event: KeyEventHandle);
-    fn ghostty_key_event_set_action(event: KeyEventHandle, action: c_int);
-    fn ghostty_key_event_set_key(event: KeyEventHandle, key: c_int);
-    fn ghostty_key_event_set_mods(event: KeyEventHandle, mods: u16);
-    fn ghostty_key_event_set_consumed_mods(event: KeyEventHandle, mods: u16);
-    fn ghostty_key_event_set_composing(event: KeyEventHandle, composing: bool);
-    fn ghostty_key_event_set_utf8(event: KeyEventHandle, utf8: *const u8, len: usize);
-    fn ghostty_key_event_set_unshifted_codepoint(event: KeyEventHandle, codepoint: u32);
+    fn ghostty_key_event_set_action(event: KeyEventHandle, action: c_int) -> Result_;
+    fn ghostty_key_event_set_key(event: KeyEventHandle, key: c_int) -> Result_;
+    fn ghostty_key_event_set_mods(event: KeyEventHandle, mods: u16) -> Result_;
+    fn ghostty_key_event_set_consumed_mods(event: KeyEventHandle, mods: u16) -> Result_;
+    fn ghostty_key_event_set_composing(event: KeyEventHandle, composing: bool) -> Result_;
+    fn ghostty_key_event_set_utf8(event: KeyEventHandle, utf8: BorrowedString) -> Result_;
+    fn ghostty_key_event_set_unshifted_codepoint(event: KeyEventHandle, codepoint: u32) -> Result_;
 
     fn ghostty_mouse_encoder_new(allocator: *const c_void, encoder: *mut MouseEncoder) -> Result_;
     fn ghostty_mouse_encoder_free(encoder: MouseEncoder);
-    fn ghostty_mouse_encoder_setopt(encoder: MouseEncoder, option: c_int, value: *const c_void);
-    fn ghostty_mouse_encoder_setopt_from_terminal(encoder: MouseEncoder, terminal: Terminal);
+    fn ghostty_mouse_encoder_set(encoder: MouseEncoder, option: c_int, value: *const c_void) -> Result_;
+    fn ghostty_mouse_encoder_set_from_terminal(encoder: MouseEncoder, terminal: Terminal) -> Result_;
     fn ghostty_mouse_encoder_encode(
         encoder: MouseEncoder,
         event: MouseEventHandle,
@@ -169,11 +170,11 @@ unsafe extern "C" {
 
     fn ghostty_mouse_event_new(allocator: *const c_void, event: *mut MouseEventHandle) -> Result_;
     fn ghostty_mouse_event_free(event: MouseEventHandle);
-    fn ghostty_mouse_event_set_action(event: MouseEventHandle, action: c_int);
-    fn ghostty_mouse_event_set_button(event: MouseEventHandle, button: c_int);
-    fn ghostty_mouse_event_clear_button(event: MouseEventHandle);
-    fn ghostty_mouse_event_set_mods(event: MouseEventHandle, mods: u16);
-    fn ghostty_mouse_event_set_position(event: MouseEventHandle, position: MousePosition);
+    fn ghostty_mouse_event_set_action(event: MouseEventHandle, action: c_int) -> Result_;
+    fn ghostty_mouse_event_set_button(event: MouseEventHandle, button: c_int) -> Result_;
+    fn ghostty_mouse_event_clear_button(event: MouseEventHandle) -> Result_;
+    fn ghostty_mouse_event_set_mods(event: MouseEventHandle, mods: u16) -> Result_;
+    fn ghostty_mouse_event_set_position(event: MouseEventHandle, position: MousePosition) -> Result_;
 
     fn ghostty_paste_encode(
         data: *mut u8,
@@ -188,7 +189,7 @@ unsafe extern "C" {
 
 /// `GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT`: the one encoder option the
 /// terminal's modes cannot tell, so it is set after them on every press.
-const KEY_OPT_MACOS_OPTION_AS_ALT: c_int = 6;
+const KEY_OPT_MACOS_OPTION_AS_ALT: c_int = 7;
 
 /// What the Option key is on macOS (`GhosttyOptionAsAlt`): Alt, which puts an
 /// escape before the key, or the layout's dead key and special characters,
@@ -211,11 +212,6 @@ pub(crate) struct Encoders {
     key_event: KeyEventHandle,
     mouse: MouseEncoder,
     mouse_event: MouseEventHandle,
-    /// The cell of the last mouse report, so a drag reports a cell once and
-    /// not at every pixel. The engine's encoder can keep this itself, but it
-    /// forgets on every `setopt_from_terminal` and every size it is given —
-    /// and both are needed per event, there being no notice of a mode change.
-    last_cell: Option<(u32, u32)>,
 }
 
 impl Encoders {
@@ -226,13 +222,20 @@ impl Encoders {
             key_event: std::ptr::null_mut(),
             mouse: std::ptr::null_mut(),
             mouse_event: std::ptr::null_mut(),
-            last_cell: None,
         };
         unsafe {
             assert_eq!(ghostty_key_encoder_new(std::ptr::null(), &mut encoders.key), SUCCESS, "key encoder");
             assert_eq!(ghostty_key_event_new(std::ptr::null(), &mut encoders.key_event), SUCCESS, "key event");
             assert_eq!(ghostty_mouse_encoder_new(std::ptr::null(), &mut encoders.mouse), SUCCESS, "mouse encoder");
             assert_eq!(ghostty_mouse_event_new(std::ptr::null(), &mut encoders.mouse_event), SUCCESS, "mouse event");
+            // A drag reports a cell once and not at every pixel.
+            let once = true;
+            let rc = ghostty_mouse_encoder_set(
+                encoders.mouse,
+                MOUSE_OPT_TRACK_LAST_CELL,
+                &once as *const bool as *const c_void,
+            );
+            assert_eq!(rc, SUCCESS, "a report per cell");
         }
         encoders
     }
@@ -326,9 +329,9 @@ impl Term {
         unsafe {
             // Every time, not on a change notification: there is none, and
             // reading five flags is cheaper than being one mode behind.
-            ghostty_key_encoder_setopt_from_terminal(encoders.key, self.raw);
+            ghostty_key_encoder_set_from_terminal(encoders.key, self.raw);
             // Reset by the call above, which cannot know it (encoder.h).
-            ghostty_key_encoder_setopt(
+            ghostty_key_encoder_set(
                 encoders.key,
                 KEY_OPT_MACOS_OPTION_AS_ALT,
                 &option_as_alt as *const c_int as *const c_void,
@@ -340,15 +343,13 @@ impl Term {
             ghostty_key_event_set_composing(encoders.key_event, false);
             ghostty_key_event_set_unshifted_codepoint(encoders.key_event, resolved.unshifted);
             // The event borrows the text; `text` outlives the encode below.
-            match text {
-                Some(text) => ghostty_key_event_set_utf8(encoders.key_event, text.as_ptr(), text.len()),
-                None => ghostty_key_event_set_utf8(encoders.key_event, std::ptr::null(), 0),
-            }
+            let text = text.unwrap_or_default();
+            ghostty_key_event_set_utf8(encoders.key_event, BorrowedString { ptr: text.as_ptr(), len: text.len() });
             let out = encode_with(|buf, cap, len| {
                 ghostty_key_encoder_encode(encoders.key, encoders.key_event, buf, cap, len)
             });
             // Do not leave a pointer to a dead string inside a live object.
-            ghostty_key_event_set_utf8(encoders.key_event, std::ptr::null(), 0);
+            ghostty_key_event_set_utf8(encoders.key_event, BorrowedString { ptr: std::ptr::null(), len: 0 });
             out
         }
     }
@@ -395,23 +396,14 @@ impl Term {
         // held; the event itself says whether one is.
         let pressed = button.is_some() && event.action != MouseAction::Release;
 
-        // Pixel reporting is the one format where a move inside a cell is news.
-        let cell = ((x.max(0.0) as u32) / cell_width, (y.max(0.0) as u32) / cell_height);
-        if event.action == MouseAction::Motion
-            && self.encoders.last_cell == Some(cell)
-            && !self.mode(MODE_SGR_PIXELS_MOUSE)
-        {
-            return Vec::new();
-        }
-
-        let bytes = unsafe {
-            ghostty_mouse_encoder_setopt_from_terminal(encoders.mouse, self.raw);
-            ghostty_mouse_encoder_setopt(
+        unsafe {
+            ghostty_mouse_encoder_set_from_terminal(encoders.mouse, self.raw);
+            ghostty_mouse_encoder_set(
                 encoders.mouse,
                 MOUSE_OPT_SIZE,
                 &size as *const MouseEncoderSize as *const c_void,
             );
-            ghostty_mouse_encoder_setopt(
+            ghostty_mouse_encoder_set(
                 encoders.mouse,
                 MOUSE_OPT_ANY_BUTTON_PRESSED,
                 &pressed as *const bool as *const c_void,
@@ -420,17 +412,13 @@ impl Term {
             match button {
                 Some(button) => ghostty_mouse_event_set_button(encoders.mouse_event, button),
                 None => ghostty_mouse_event_clear_button(encoders.mouse_event),
-            }
+            };
             ghostty_mouse_event_set_mods(encoders.mouse_event, (event.mods & 0x0f) as u16);
             ghostty_mouse_event_set_position(encoders.mouse_event, MousePosition { x, y });
             encode_with(|buf, cap, len| {
                 ghostty_mouse_encoder_encode(encoders.mouse, encoders.mouse_event, buf, cap, len)
             })
-        };
-        if !bytes.is_empty() {
-            self.encoders.last_cell = Some(cell);
         }
-        bytes
     }
 
     /// The paste as the program must receive it: between the bracketed-paste
@@ -474,9 +462,8 @@ impl Term {
     }
 }
 
-// GhosttyMode: the number, with the top bit set for ANSI modes. All three are DEC.
+// GhosttyMode: the number, with the top bit set for ANSI modes. Both are DEC.
 const MODE_FOCUS_EVENT: u16 = 1004;
-const MODE_SGR_PIXELS_MOUSE: u16 = 1016;
 const MODE_BRACKETED_PASTE: u16 = 2004;
 
 /// Run one of the engine's "write into my buffer" encoders. Almost every
@@ -797,6 +784,7 @@ pub(crate) mod layout {
             ("GhosttyMouseButton", "SEVEN", MOUSE_BUTTON_SEVEN),
             ("GhosttyMouseEncoderOption", "SIZE", MOUSE_OPT_SIZE),
             ("GhosttyMouseEncoderOption", "ANY_BUTTON_PRESSED", MOUSE_OPT_ANY_BUTTON_PRESSED),
+            ("GhosttyMouseEncoderOption", "TRACK_LAST_CELL", MOUSE_OPT_TRACK_LAST_CELL),
             ("GhosttyFocusEvent", "GAINED", FOCUS_GAINED),
             ("GhosttyFocusEvent", "LOST", FOCUS_LOST),
         ]

@@ -41,20 +41,20 @@ pub(crate) const SUCCESS: Result_ = 0;
 const OUT_OF_SPACE: Result_ = -3;
 
 // GhosttyTerminalOption
-const OPT_USERDATA: c_int = 0;
-const OPT_WRITE_PTY: c_int = 1;
-const OPT_BELL: c_int = 2;
-const OPT_TITLE_CHANGED: c_int = 5;
-const OPT_SIZE: c_int = 6;
-const OPT_PWD_CHANGED: c_int = 25;
-const OPT_CLIPBOARD_WRITE: c_int = 26;
-const OPT_COLOR_FOREGROUND: c_int = 11;
-const OPT_COLOR_BACKGROUND: c_int = 12;
-const OPT_COLOR_PALETTE: c_int = 14;
-const OPT_KITTY_IMAGE_STORAGE_LIMIT: c_int = 15;
-const OPT_SCROLLBACK_MAX_LINES: c_int = 28;
-const OPT_SCROLLBACK_MAX_BYTES: c_int = 27;
-const OPT_DESKTOP_NOTIFICATION: c_int = 29;
+const OPT_USERDATA: c_int = 1;
+const OPT_WRITE_PTY: c_int = 2;
+const OPT_BELL: c_int = 3;
+const OPT_TITLE_CHANGED: c_int = 6;
+const OPT_SIZE: c_int = 7;
+const OPT_PWD_CHANGED: c_int = 26;
+const OPT_CLIPBOARD_WRITE: c_int = 27;
+const OPT_COLOR_FOREGROUND: c_int = 12;
+const OPT_COLOR_BACKGROUND: c_int = 13;
+const OPT_COLOR_PALETTE: c_int = 15;
+const OPT_KITTY_IMAGE_STORAGE_LIMIT: c_int = 16;
+const OPT_SCROLLBACK_MAX_LINES: c_int = 29;
+const OPT_SCROLLBACK_MAX_BYTES: c_int = 28;
+const OPT_DESKTOP_NOTIFICATION: c_int = 30;
 
 // GhosttyTerminalData
 const DATA_COLS: c_int = 1;
@@ -78,13 +78,9 @@ struct BorrowedString {
     len: usize,
 }
 
-/// `GhosttyTerminalDesktopNotification`: two borrowed strings behind the
-/// size every growable struct of the engine starts with. Mirrored without
-/// it, the title was read from where the size is — found by the layout test,
-/// before any program had sent OSC 9 to find it the other way.
+/// `GhosttyTerminalDesktopNotification`: two borrowed strings.
 #[repr(C)]
 struct DesktopNotification {
-    size: usize,
     title: BorrowedString,
     body: BorrowedString,
 }
@@ -111,7 +107,6 @@ const CLIPBOARD_WRITE_UNSUPPORTED: c_int = 2;
 /// without an answer denies it.
 #[repr(C)]
 struct ClipboardWrite {
-    size: usize,
     location: c_int,
     contents: *const ClipboardContent,
     /// Zero asks for the clipboard to be cleared — not the same as one
@@ -138,7 +133,7 @@ unsafe extern "C" {
     fn ghostty_terminal_set(terminal: Terminal, option: c_int, value: *const c_void) -> Result_;
     fn ghostty_terminal_get(terminal: Terminal, data: c_int, out: *mut c_void) -> Result_;
     fn ghostty_terminal_vt_write(terminal: Terminal, data: *const u8, len: usize);
-    fn ghostty_terminal_scroll_viewport(terminal: Terminal, behavior: ScrollViewport);
+    fn ghostty_terminal_scroll_viewport(terminal: Terminal, behavior: ScrollViewport) -> Result_;
     fn ghostty_terminal_resize(
         terminal: Terminal,
         cols: u16,
@@ -340,8 +335,10 @@ impl Term {
         let rc =
             unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_LINES, &lines as *const usize as *const c_void) };
         assert_eq!(rc, SUCCESS, "set scrollback lines");
-        let rc = unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_BYTES, std::ptr::null()) };
-        assert_eq!(rc, SUCCESS, "clear scrollback bytes");
+        let unlimited = usize::MAX;
+        let rc =
+            unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_BYTES, &unlimited as *const usize as *const c_void) };
+        assert_eq!(rc, SUCCESS, "no limit of scrollback bytes");
 
         kitty::prepare(raw);
         Self {
@@ -543,7 +540,8 @@ impl Term {
             Scroll::By(delta) => ScrollViewport { tag: SCROLL_DELTA, value: ScrollValue { delta: delta as isize } },
             Scroll::Row(row) => ScrollViewport { tag: SCROLL_ROW, value: ScrollValue { row: row as usize } },
         };
-        unsafe { ghostty_terminal_scroll_viewport(self.raw, behavior) };
+        let rc = unsafe { ghostty_terminal_scroll_viewport(self.raw, behavior) };
+        debug_assert_eq!(rc, SUCCESS, "ghostty_terminal_scroll_viewport");
     }
 
     /// Guards against the layout drifting under us again: the engine's header
@@ -741,7 +739,7 @@ const RS_DATA_CURSOR_VIEWPORT_HAS_VALUE: c_int = 14;
 const RS_DATA_CURSOR_VIEWPORT_X: c_int = 15;
 const RS_DATA_CURSOR_VIEWPORT_Y: c_int = 16;
 
-// GhosttyRenderStateCursorVisualStyle
+// GhosttyCursorStyle
 const CURSOR_STYLE_BAR: c_int = 0;
 const CURSOR_STYLE_UNDERLINE: c_int = 2;
 
@@ -769,36 +767,38 @@ struct Buffer {
     len: usize,
 }
 
-/// `GhosttyStyleColor`. The value is a union of a palette index, an RGB
-/// triple and eight bytes of padding. The render state would hand the
-/// viewport's colours out resolved, which is what must not happen
-/// (`grid::Colours`).
+/// `GhosttyStyleColor`. The value is a union of a palette index and an RGB
+/// triple, both from its first byte on. The render state would hand the
+/// colours out resolved, which is what must not happen (`grid::Colours`).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct StyleColor {
-    tag: c_int,
-    value: u64,
+    tag: u8,
+    value: [u8; 3],
 }
 
-/// `GhosttyStyle`, read for its colours and flags.
+/// `GhosttyStyle`, a frozen layout of sixteen bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Style {
-    size: usize,
     fg_color: StyleColor,
     bg_color: StyleColor,
     underline_color: StyleColor,
-    bold: bool,
-    italic: bool,
-    faint: bool,
-    blink: bool,
-    inverse: bool,
-    invisible: bool,
-    strikethrough: bool,
-    overline: bool,
-    /// `GHOSTTY_SGR_UNDERLINE_*`: zero is none, the rest are kinds of line.
-    underline: c_int,
+    /// Bits of `STYLE_*`.
+    flags: u16,
+    reserved: u16,
 }
+
+// GhosttyStyleFlags. Macros in the header, so not in the engine's manifest:
+// `tests::the_style_bits_are_the_engines` holds them to what it does.
+const STYLE_BOLD: u16 = 1 << 0;
+const STYLE_ITALIC: u16 = 1 << 1;
+const STYLE_FAINT: u16 = 1 << 2;
+const STYLE_INVERSE: u16 = 1 << 4;
+const STYLE_INVISIBLE: u16 = 1 << 5;
+const STYLE_STRIKETHROUGH: u16 = 1 << 6;
+/// The kind of underline, three bits: zero is none.
+const STYLE_UNDERLINE: u16 = 0x7 << 8;
 
 unsafe extern "C" {
     fn ghostty_render_state_new(allocator: *const c_void, state: *mut RenderState) -> Result_;
@@ -1028,14 +1028,14 @@ impl Renderer {
                     }
 
                     // Most cells of most screens have no style at all, and a
-                    // flag is cheaper to ask for than seventy-two bytes.
+                    // flag is cheaper to ask for than the style.
                     let mut styled = false;
                     ghostty_render_state_row_cells_get(
                         self.cells,
                         CELLS_DATA_HAS_STYLING,
                         &mut styled as *mut bool as *mut c_void,
                     );
-                    let mut style = Style { size: std::mem::size_of::<Style>(), ..Style::default() };
+                    let mut style = Style::default();
                     let styled = styled
                         && ghostty_render_state_row_cells_get(
                             self.cells,
@@ -1115,21 +1115,21 @@ impl Renderer {
 /// named rather than resolved, since each client has its own.
 fn apply_style(style: &Style, mut fg: Option<Colour>, mut bg: Option<Colour>) -> (u8, Option<Colour>, Option<Colour>) {
     let mut attrs = 0u8;
-    for (on, bit) in [
-        (style.bold, attrs::BOLD),
-        (style.italic, attrs::ITALIC),
-        (style.underline != 0, attrs::UNDERLINE),
-        (style.strikethrough, attrs::STRIKETHROUGH),
-        (style.faint, attrs::FAINT),
+    for (flag, bit) in [
+        (STYLE_BOLD, attrs::BOLD),
+        (STYLE_ITALIC, attrs::ITALIC),
+        (STYLE_UNDERLINE, attrs::UNDERLINE),
+        (STYLE_STRIKETHROUGH, attrs::STRIKETHROUGH),
+        (STYLE_FAINT, attrs::FAINT),
     ] {
-        if on {
+        if style.flags & flag != 0 {
             attrs |= bit;
         }
     }
-    if style.inverse {
+    if style.flags & STYLE_INVERSE != 0 {
         (fg, bg) = (Some(bg.unwrap_or(Colour::Background)), Some(fg.unwrap_or(Colour::Foreground)));
     }
-    if style.invisible {
+    if style.flags & STYLE_INVISIBLE != 0 {
         fg = Some(bg.unwrap_or(Colour::Background));
     }
     (attrs, fg, bg)

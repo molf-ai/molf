@@ -19,8 +19,8 @@
 
 use std::os::raw::c_int;
 
-use super::{Selection, SelectionFormatOptions, ghostty_terminal_selection_format_alloc};
-use crate::{Pos, SUCCESS, SnapshotError, Term, ghostty_free};
+use super::Selection;
+use crate::{Pos, SnapshotError, Term};
 
 // GhosttyFormatterFormat
 const FORMAT_VT: c_int = 1;
@@ -113,25 +113,7 @@ impl Term {
         ) else {
             return Vec::new();
         };
-        let selection = Selection { size: std::mem::size_of::<Selection>(), start, end: last, rectangle: false };
-        let options = SelectionFormatOptions {
-            size: std::mem::size_of::<SelectionFormatOptions>(),
-            emit: FORMAT_VT,
-            unwrap,
-            trim: true,
-            selection: &selection,
-        };
-        let (mut ptr, mut len) = (std::ptr::null_mut::<u8>(), 0usize);
-        let rc =
-            unsafe { ghostty_terminal_selection_format_alloc(self.raw, std::ptr::null(), options, &mut ptr, &mut len) };
-        if rc != SUCCESS {
-            return Vec::new();
-        }
-        let out = unsafe { crate::bytes(ptr, len) }.to_vec();
-        if !ptr.is_null() {
-            unsafe { ghostty_free(std::ptr::null(), ptr, len) };
-        }
-        out
+        self.format(&Selection { start, end: last, rectangle: false }, FORMAT_VT, unwrap).unwrap_or_default()
     }
 
     /// The line each row falls on when rows from `first` are joined over

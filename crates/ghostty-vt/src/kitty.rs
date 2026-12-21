@@ -22,7 +22,7 @@ use std::{
 };
 
 use crate::{
-    DATA_SCROLLBAR, RawScrollbar, Result_, SUCCESS, Term, Terminal, bytes, cell_pixels, ghostty_free,
+    BorrowedString, DATA_SCROLLBAR, RawScrollbar, Result_, SUCCESS, Term, Terminal, bytes, cell_pixels, ghostty_free,
     ghostty_terminal_get,
 };
 
@@ -49,8 +49,7 @@ const PLACEMENT_Z: c_int = 12;
 const IMAGE_WIDTH: c_int = 3;
 const IMAGE_HEIGHT: c_int = 4;
 const IMAGE_FORMAT: c_int = 5;
-const IMAGE_DATA_PTR: c_int = 7;
-const IMAGE_DATA_LEN: c_int = 8;
+const IMAGE_PIXELS: c_int = 7;
 const IMAGE_GENERATION: c_int = 9;
 
 // GhosttyKittyImageFormat. PNG, 2, is never what a kept picture is: the
@@ -61,7 +60,7 @@ const FORMAT_GRAY_ALPHA: c_int = 3;
 const FORMAT_GRAY: c_int = 4;
 
 // GhosttySysOption
-const SYS_DECODE_PNG: c_int = 1;
+const SYS_DECODE_PNG: c_int = 2;
 
 /// `GhosttyKittyGraphicsPlacementRenderInfo`, a sized struct: everything
 /// about where one placement is drawn, in one call.
@@ -374,14 +373,14 @@ impl Term {
                 continue;
             }
             let mut key = 0u64;
-            let mut pixels: *const u8 = std::ptr::null();
+            let mut pixels = BorrowedString { ptr: std::ptr::null(), len: 0 };
             let whole = unsafe {
                 ghostty_kitty_graphics_image_get(image, IMAGE_GENERATION, &mut key as *mut u64 as *mut c_void)
                     == SUCCESS
                     && ghostty_kitty_graphics_image_get(
                         image,
-                        IMAGE_DATA_PTR,
-                        &mut pixels as *mut *const u8 as *mut c_void,
+                        IMAGE_PIXELS,
+                        &mut pixels as *mut BorrowedString as *mut c_void,
                     ) == SUCCESS
             };
             if whole && key != 0 {
@@ -466,15 +465,14 @@ impl Term {
         // By its placements: the engine finds a picture by the number the
         // program gave it, and that number is not what a client holds.
         let standing = std::iter::from_fn(|| self.next_standing(graphics)).find(|standing| standing.key == key)?;
-        let (mut width, mut height, mut format, mut len) = (0u32, 0u32, 0 as c_int, 0usize);
-        let mut pixels: *const u8 = std::ptr::null();
+        let (mut width, mut height, mut format) = (0u32, 0u32, 0 as c_int);
+        let mut pixels = BorrowedString { ptr: std::ptr::null(), len: 0 };
         let read_all = unsafe {
             let get = |data: c_int, out: *mut c_void| ghostty_kitty_graphics_image_get(standing.image, data, out);
             get(IMAGE_WIDTH, &mut width as *mut u32 as *mut c_void) == SUCCESS
                 && get(IMAGE_HEIGHT, &mut height as *mut u32 as *mut c_void) == SUCCESS
                 && get(IMAGE_FORMAT, &mut format as *mut c_int as *mut c_void) == SUCCESS
-                && get(IMAGE_DATA_LEN, &mut len as *mut usize as *mut c_void) == SUCCESS
-                && get(IMAGE_DATA_PTR, &mut pixels as *mut *const u8 as *mut c_void) == SUCCESS
+                && get(IMAGE_PIXELS, &mut pixels as *mut BorrowedString as *mut c_void) == SUCCESS
         };
         let format = match format {
             FORMAT_RGB => PixelFormat::Rgb,
@@ -485,10 +483,10 @@ impl Term {
         };
         // What the engine promises of a kept picture, checked all the
         // same: whoever takes these bytes cuts them by this size.
-        if !read_all || len != width as usize * height as usize * format.bytes_per_pixel() {
+        if !read_all || pixels.len != width as usize * height as usize * format.bytes_per_pixel() {
             return None;
         }
-        Some(read(ImageInfo { width, height, format }, unsafe { bytes(pixels, len) }))
+        Some(read(ImageInfo { width, height, format }, unsafe { bytes(pixels.ptr, pixels.len) }))
     }
 }
 
@@ -540,8 +538,7 @@ pub(crate) mod layout {
             ("GhosttyKittyGraphicsImageData", "WIDTH", IMAGE_WIDTH),
             ("GhosttyKittyGraphicsImageData", "HEIGHT", IMAGE_HEIGHT),
             ("GhosttyKittyGraphicsImageData", "FORMAT", IMAGE_FORMAT),
-            ("GhosttyKittyGraphicsImageData", "DATA_PTR", IMAGE_DATA_PTR),
-            ("GhosttyKittyGraphicsImageData", "DATA_LEN", IMAGE_DATA_LEN),
+            ("GhosttyKittyGraphicsImageData", "PIXELS", IMAGE_PIXELS),
             ("GhosttyKittyGraphicsImageData", "GENERATION", IMAGE_GENERATION),
             ("GhosttyKittyImageFormat", "RGB", FORMAT_RGB),
             ("GhosttyKittyImageFormat", "RGBA", FORMAT_RGBA),

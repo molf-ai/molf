@@ -91,11 +91,9 @@ mod layout {
             ("GhosttyClipboardWrite", "reply", std::mem::offset_of!(ClipboardWrite, reply)),
             ("GhosttyClipboardWriteReply", "result", std::mem::offset_of!(ClipboardWriteReply, result)),
             ("GhosttyClipboardWriteReply", "remember", std::mem::offset_of!(ClipboardWriteReply, remember)),
-            ("GhosttyStyle", "bold", std::mem::offset_of!(Style, bold)),
-            ("GhosttyStyle", "inverse", std::mem::offset_of!(Style, inverse)),
-            ("GhosttyStyle", "invisible", std::mem::offset_of!(Style, invisible)),
-            ("GhosttyStyle", "strikethrough", std::mem::offset_of!(Style, strikethrough)),
-            ("GhosttyStyle", "underline", std::mem::offset_of!(Style, underline)),
+            ("GhosttyStyleColor", "value", std::mem::offset_of!(StyleColor, value)),
+            ("GhosttyStyle", "bg_color", std::mem::offset_of!(Style, bg_color)),
+            ("GhosttyStyle", "flags", std::mem::offset_of!(Style, flags)),
         ];
         offsets.extend(grid::layout::offsets());
         offsets.extend(kitty::layout::offsets());
@@ -156,8 +154,8 @@ mod layout {
             ("GhosttyRenderStateData", "CURSOR_VIEWPORT_HAS_VALUE", RS_DATA_CURSOR_VIEWPORT_HAS_VALUE),
             ("GhosttyRenderStateData", "CURSOR_VIEWPORT_X", RS_DATA_CURSOR_VIEWPORT_X),
             ("GhosttyRenderStateData", "CURSOR_VIEWPORT_Y", RS_DATA_CURSOR_VIEWPORT_Y),
-            ("GhosttyRenderStateCursorVisualStyle", "BAR", CURSOR_STYLE_BAR),
-            ("GhosttyRenderStateCursorVisualStyle", "UNDERLINE", CURSOR_STYLE_UNDERLINE),
+            ("GhosttyCursorStyle", "BAR", CURSOR_STYLE_BAR),
+            ("GhosttyCursorStyle", "UNDERLINE", CURSOR_STYLE_UNDERLINE),
             ("GhosttyRenderStateRowData", "CELLS", ROW_DATA_CELLS),
             ("GhosttyRenderStateRowCellsData", "RAW", CELLS_DATA_RAW),
             ("GhosttyRenderStateRowCellsData", "STYLE", CELLS_DATA_STYLE),
@@ -657,6 +655,35 @@ mod frames {
 
     /// The frame's colours are the program's own, and nothing while the
     /// program has set none — whatever the engine was told the theme is.
+    /// The bits are macros in the header, and the manifest does not have
+    /// them: each is asked for alone and must come back as itself.
+    #[test]
+    fn the_style_bits_are_the_engines() {
+        for (sgr, expected) in [
+            (1, attrs::BOLD),
+            (2, attrs::FAINT),
+            (3, attrs::ITALIC),
+            (4, attrs::UNDERLINE),
+            (5, 0),
+            (9, attrs::STRIKETHROUGH),
+            (21, attrs::UNDERLINE),
+            (53, 0),
+        ] {
+            let mut term = term();
+            term.feed(format!("\x1b[{sgr}mx").as_bytes());
+            let span = &frame_of(&term).rows[0][0];
+            assert_eq!((span.attrs, span.fg, span.bg), (expected, None, None), "SGR {sgr}");
+        }
+        for (sgr, fg, bg) in
+            [(7, Some(Colour::Background), Some(Colour::Foreground)), (8, Some(Colour::Background), None)]
+        {
+            let mut term = term();
+            term.feed(format!("\x1b[{sgr}mx").as_bytes());
+            let span = &frame_of(&term).rows[0][0];
+            assert_eq!((span.attrs, span.fg, span.bg), (0, fg, bg), "SGR {sgr}");
+        }
+    }
+
     #[test]
     fn the_frame_carries_only_the_programs_own_default_colours() {
         let mut term = term();

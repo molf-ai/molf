@@ -110,9 +110,9 @@ const CELL_CONTENT_CODEPOINT_GRAPHEME: c_int = 1;
 const CELL_CONTENT_BG_COLOR_PALETTE: c_int = 2;
 const CELL_CONTENT_BG_COLOR_RGB: c_int = 3;
 
-// GhosttyStyleColorTag
-const STYLE_COLOR_PALETTE: c_int = 1;
-const STYLE_COLOR_RGB: c_int = 2;
+// GhosttyStyleColorTag, a byte in the struct.
+const STYLE_COLOR_PALETTE: u8 = 1;
+const STYLE_COLOR_RGB: u8 = 2;
 
 // GhosttyTerminalData: each colour as it stands, a program's override
 // included, and the default under it.
@@ -167,7 +167,6 @@ impl Point {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct GridRef {
-    size: usize,
     node: *mut c_void,
     x: u16,
     y: u16,
@@ -175,28 +174,29 @@ pub(crate) struct GridRef {
 
 impl GridRef {
     fn empty() -> Self {
-        Self { size: std::mem::size_of::<Self>(), node: std::ptr::null_mut(), x: 0, y: 0 }
+        Self { node: std::ptr::null_mut(), x: 0, y: 0 }
     }
 }
 
 /// `GhosttySelection`.
 #[repr(C)]
 pub(crate) struct Selection {
-    size: usize,
     start: GridRef,
     end: GridRef,
     rectangle: bool,
 }
 
-/// `GhosttyTerminalSelectionFormatOptions`.
-#[repr(C)]
-pub(crate) struct SelectionFormatOptions {
-    size: usize,
-    emit: c_int,
-    unwrap: bool,
-    trim: bool,
-    selection: *const Selection,
-}
+type Formatter = *mut c_void;
+
+// GhosttyFormatterOption. Trimming is on unless told otherwise.
+const FORMATTER_OPT_EMIT: c_int = 1;
+const FORMATTER_OPT_UNWRAP: c_int = 2;
+const FORMATTER_OPT_SELECTION: c_int = 4;
+const FORMATTER_OPT_EXTRAS: c_int = 5;
+
+/// `GHOSTTY_FORMATTER_EXTRAS_NONE`: the text and its styles, and nothing of
+/// the terminal around them.
+const FORMATTER_EXTRAS_NONE: u32 = 0;
 
 unsafe extern "C" {
     fn ghostty_terminal_grid_ref(terminal: Terminal, point: Point, out_ref: *mut GridRef) -> Result_;
@@ -230,10 +230,16 @@ unsafe extern "C" {
     ) -> Result_;
     fn ghostty_row_get(row: u64, data: c_int, out: *mut c_void) -> Result_;
 
-    fn ghostty_terminal_selection_format_alloc(
-        terminal: Terminal,
+    fn ghostty_formatter_terminal_new(
         allocator: *const c_void,
-        options: SelectionFormatOptions,
+        formatter: *mut Formatter,
+        terminal: Terminal,
+    ) -> Result_;
+    fn ghostty_formatter_free(formatter: Formatter);
+    fn ghostty_formatter_set(formatter: Formatter, option: c_int, value: *const c_void) -> Result_;
+    fn ghostty_formatter_format_alloc(
+        formatter: Formatter,
+        allocator: *const c_void,
         out_ptr: *mut *mut u8,
         out_len: *mut usize,
     ) -> Result_;
@@ -367,30 +373,40 @@ impl Term {
         let (start, end) = if start <= end { (start, end) } else { (end, start) };
         let last_col = cols.saturating_sub(1);
         let selection = Selection {
-            size: std::mem::size_of::<Selection>(),
             start: self.grid_ref(Pos { row: start.row, col: start.col.min(last_col) })?,
             end: self.grid_ref(Pos { row: end.row, col: end.col.min(last_col) })?,
             rectangle: false,
         };
-        let options = SelectionFormatOptions {
-            size: std::mem::size_of::<SelectionFormatOptions>(),
-            emit: FORMAT_PLAIN,
-            unwrap: true,
-            trim: true,
-            selection: &selection,
-        };
-        let mut ptr: *mut u8 = std::ptr::null_mut();
-        let mut len = 0usize;
-        let rc =
-            unsafe { ghostty_terminal_selection_format_alloc(self.raw, std::ptr::null(), options, &mut ptr, &mut len) };
-        if rc != SUCCESS {
+        let text = self.format(&selection, FORMAT_PLAIN, true)?;
+        Some(String::from_utf8_lossy(&text).into_owned())
+    }
+
+    /// What a selection holds, blanks at the end of its lines left out;
+    /// `unwrap` joins rows over soft wraps into the lines they are.
+    fn format(&self, selection: &Selection, emit: c_int, unwrap: bool) -> Option<Vec<u8>> {
+        let mut formatter: Formatter = std::ptr::null_mut();
+        if unsafe { ghostty_formatter_terminal_new(std::ptr::null(), &mut formatter, self.raw) } != SUCCESS {
             return None;
         }
-        let text = String::from_utf8_lossy(unsafe { crate::bytes(ptr, len) }).into_owned();
+        let (mut ptr, mut len) = (std::ptr::null_mut::<u8>(), 0usize);
+        let formatted = unsafe {
+            let set = |option: c_int, value: *const c_void| ghostty_formatter_set(formatter, option, value) == SUCCESS;
+            let formatted = set(FORMATTER_OPT_EMIT, &emit as *const c_int as *const c_void)
+                && set(FORMATTER_OPT_UNWRAP, &unwrap as *const bool as *const c_void)
+                && set(FORMATTER_OPT_SELECTION, selection as *const Selection as *const c_void)
+                && set(FORMATTER_OPT_EXTRAS, &FORMATTER_EXTRAS_NONE as *const u32 as *const c_void)
+                && ghostty_formatter_format_alloc(formatter, std::ptr::null(), &mut ptr, &mut len) == SUCCESS;
+            ghostty_formatter_free(formatter);
+            formatted
+        };
+        if !formatted {
+            return None;
+        }
+        let out = unsafe { crate::bytes(ptr, len) }.to_vec();
         if !ptr.is_null() {
             unsafe { ghostty_free(std::ptr::null(), ptr, len) };
         }
-        Some(text)
+        Some(out)
     }
 
     /// Case-insensitive substring search through history and screen, wrapping
@@ -629,7 +645,7 @@ impl Term {
                     text.push(' ');
                 }
 
-                let mut style = Style { size: std::mem::size_of::<Style>(), ..Style::default() };
+                let mut style = Style::default();
                 let styled = styled && unsafe { ghostty_grid_ref_style(&grid_ref, &mut style) } == SUCCESS;
                 let style = styled.then_some(&style);
                 let (fg, bg) = colours.cell(cell, tag, style);
@@ -842,13 +858,11 @@ impl Colours {
         }
     }
 
-    /// A style colour, whose value is a union: a palette index or an RGB
-    /// triple, both from its first byte on.
     fn style(&self, colour: &StyleColor) -> Option<Colour> {
-        let bytes = colour.value.to_ne_bytes();
+        let [r, g, b] = colour.value;
         match colour.tag {
-            STYLE_COLOR_PALETTE => Some(self.entry(bytes[0])),
-            STYLE_COLOR_RGB => Some(Colour::Rgb(Rgb { r: bytes[0], g: bytes[1], b: bytes[2] })),
+            STYLE_COLOR_PALETTE => Some(self.entry(r)),
+            STYLE_COLOR_RGB => Some(Colour::Rgb(Rgb { r, g, b })),
             _ => None,
         }
     }
@@ -934,7 +948,6 @@ pub(crate) mod layout {
             ("GhosttyPoint", std::mem::size_of::<Point>()),
             ("GhosttyGridRef", std::mem::size_of::<GridRef>()),
             ("GhosttySelection", std::mem::size_of::<Selection>()),
-            ("GhosttyTerminalSelectionFormatOptions", std::mem::size_of::<SelectionFormatOptions>()),
         ]
     }
 
@@ -947,11 +960,6 @@ pub(crate) mod layout {
             ("GhosttyGridRef", "y", std::mem::offset_of!(GridRef, y)),
             ("GhosttySelection", "end", std::mem::offset_of!(Selection, end)),
             ("GhosttySelection", "rectangle", std::mem::offset_of!(Selection, rectangle)),
-            (
-                "GhosttyTerminalSelectionFormatOptions",
-                "selection",
-                std::mem::offset_of!(SelectionFormatOptions, selection),
-            ),
         ]
     }
 
@@ -961,6 +969,10 @@ pub(crate) mod layout {
             ("GhosttyPointTag", "VIEWPORT", POINT_VIEWPORT),
             ("GhosttyPointTag", "SCREEN", POINT_SCREEN),
             ("GhosttyFormatterFormat", "PLAIN", FORMAT_PLAIN),
+            ("GhosttyFormatterOption", "EMIT", FORMATTER_OPT_EMIT),
+            ("GhosttyFormatterOption", "UNWRAP", FORMATTER_OPT_UNWRAP),
+            ("GhosttyFormatterOption", "SELECTION", FORMATTER_OPT_SELECTION),
+            ("GhosttyFormatterOption", "EXTRAS", FORMATTER_OPT_EXTRAS),
             ("GhosttyRowData", "WRAP", ROW_DATA_WRAP),
             ("GhosttyRowData", "HYPERLINK", ROW_DATA_HYPERLINK),
             ("GhosttyRowData", "SEMANTIC_PROMPT", ROW_DATA_SEMANTIC_PROMPT),
@@ -975,8 +987,8 @@ pub(crate) mod layout {
             ("GhosttyCellContentTag", "BG_COLOR_RGB", CELL_CONTENT_BG_COLOR_RGB),
             ("GhosttyCellData", "COLOR_PALETTE", CELL_DATA_COLOR_PALETTE),
             ("GhosttyCellData", "COLOR_RGB", CELL_DATA_COLOR_RGB),
-            ("GhosttyStyleColorTag", "PALETTE", STYLE_COLOR_PALETTE),
-            ("GhosttyStyleColorTag", "RGB", STYLE_COLOR_RGB),
+            ("GhosttyStyleColorTag", "PALETTE", c_int::from(STYLE_COLOR_PALETTE)),
+            ("GhosttyStyleColorTag", "RGB", c_int::from(STYLE_COLOR_RGB)),
             ("GhosttyTerminalData", "COLOR_FOREGROUND", DATA_COLOR_FOREGROUND),
             ("GhosttyTerminalData", "COLOR_BACKGROUND", DATA_COLOR_BACKGROUND),
             ("GhosttyTerminalData", "COLOR_PALETTE", DATA_COLOR_PALETTE),

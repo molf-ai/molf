@@ -12,13 +12,13 @@ use std::os::raw::c_int;
 
 use crate::{Result_, SUCCESS, Term, Terminal, ghostty_free};
 
-pub(crate) const OPT_CONTINUATION_MAX_BYTES: c_int = 31;
+pub(crate) const OPT_CONTINUATION_MAX_BYTES: c_int = 32;
 /// How much of an unfinished escape sequence a terminal keeps for a
 /// snapshot. Without it a sequence cut by a checkpoint is lost, and what
 /// follows it is read as text; 64 KiB covers every sequence but an image.
 pub(crate) const CONTINUATION_LIMIT: usize = 64 * 1024;
-const DECODER_OPT_MAX_CONTINUATION_BYTES: c_int = 0;
-const DECODER_OPT_RETAIN_CONTINUATION: c_int = 1;
+const DECODER_OPT_MAX_CONTINUATION_BYTES: c_int = 1;
+const DECODER_OPT_RETAIN_CONTINUATION: c_int = 2;
 
 /// The commit libghostty-vt was built from (`build.rs`, `vendor/ghostty.toml`).
 const ENGINE: &str = env!("GHOSTTY_REV");

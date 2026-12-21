@@ -47,8 +47,8 @@ const DOWNLOADS: &[Download] = &[
     // same Zig the dev shell has.
     Download {
         file: "zig.zip",
-        url: "https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip",
-        sha256: Some("68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e"),
+        url: "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
+        sha256: Some("b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"),
     },
     Download {
         file: "rustup-init.exe",

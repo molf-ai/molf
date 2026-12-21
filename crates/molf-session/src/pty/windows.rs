@@ -256,7 +256,7 @@ fn environment(id: PtyId, launch: &Launch) -> Vec<(OsString, OsString)> {
         env.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
         env.push((name.into(), value.into()));
     };
-    for (name, value) in default_env(id).iter().chain(&launch.env) {
+    for (name, value) in default_env(id, launch.image_storage > 0).iter().chain(&launch.env) {
         set(name, value);
     }
     env.retain(|(name, _)| !launch.unset.iter().any(|unset| name.eq_ignore_ascii_case(unset.as_str())));

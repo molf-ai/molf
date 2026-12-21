@@ -22,9 +22,10 @@ pub use held::{HoldPlace, Pending};
 
 use crate::PtyId;
 
-/// What every program in a session finds in its environment.
-fn default_env(id: PtyId) -> Vec<(String, String)> {
-    vec![
+/// What every program in a session finds in its environment; `pictures` is
+/// whether the session keeps any.
+fn default_env(id: PtyId, pictures: bool) -> Vec<(String, String)> {
+    let mut env = vec![
         // No terminfo of our own ships, so the name every program knows.
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
@@ -39,5 +40,12 @@ fn default_env(id: PtyId) -> Vec<(String, String)> {
         // whole. `FORCE_HYPERLINK=0` in the shell's profile turns it off.
         ("FORCE_HYPERLINK".to_string(), "1".to_string()),
         ("MOLF_SESSION".to_string(), id.0.to_string()),
-    ]
+    ];
+    // Claude Code asks whether the terminal shows pictures, then heeds the
+    // answer only from terminals it knows by name. Not on Windows: whether
+    // its pictures get through ConPTY has not been tried.
+    if pictures && cfg!(unix) {
+        env.push(("CLAUDE_CODE_FORCE_TERMINAL_IMAGES".to_string(), "1".to_string()));
+    }
+    env
 }

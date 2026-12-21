@@ -1775,6 +1775,10 @@ mod images {
             }
         );
         assert_eq!(text_of(&frame_of(&term))[1..4], ["a     b"; 3]);
+        let copied = term.read_text(Pos { row: 0, col: 0 }, Pos { row: 3, col: 79 }).unwrap();
+        assert_eq!(copied, "one\na     b\na     b\na     b");
+        let picture_only = term.read_text(Pos { row: 1, col: 0 }, Pos { row: 1, col: 5 }).unwrap();
+        assert_eq!(picture_only, "a", "no blanks at the end of a line");
         assert_eq!(term.pictures(), [placement.image]);
         assert_eq!(term.image(placement.image, |_, bytes| bytes.to_vec()), Some(rgba(40, 60)));
     }

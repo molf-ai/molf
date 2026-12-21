@@ -18,6 +18,8 @@ const RED: &str = "/wAA/w==";
 /// premultiplied.
 const HALF_GREEN: &str = "AIAAgA==";
 const BLUE: &str = "AAD//w==";
+/// 100 by 80 pixels of orange, a PNG.
+const ORANGE: &str = "iVBORw0KGgoAAAANSUhEUgAAAGQAAABQCAIAAABga0e4AAAAeUlEQVR42u3QMQ0AAAgDsEnHObMAf5MqaHbCkQJZsmTJkoUCWbJkyZKFAlmyZMmShQJZsmTJkoUCWbJkyZKFAlmyZMmShQJZsmTJkoUCWbJkyZKFAlmyZMmShQJZsmTJkoUCWbJkyZKFAlmyZMmShQJZsmTJkoWChwKk58NzpbcwugAAAABJRU5ErkJggg==";
 
 #[test]
 fn pictures() {
@@ -57,6 +59,47 @@ fn pictures() {
     let out = live::app::target_dir().join("live-out").join("pictures");
     std::fs::create_dir_all(&out).expect("the target directory is writable");
     assert!(app.x.screenshot(&out.join("drawn.png")), "no picture of the display");
+}
+
+/// A picture as Claude Code draws it: sent without a place, then stood
+/// where the program prints placeholder cells in its colour. Claude Code
+/// does so at all only when the environment says it may.
+#[test]
+fn pictures_by_placeholders() {
+    let app = App::launch();
+    let session = app.front_session();
+    let mark = format!("u-{}", nonce());
+    // U+10EEEE, and on the first of a row the diacritic of its number; the
+    // rest of the row counts on from there.
+    let rows: String = ["\\314\\205", "\\314\\215", "\\314\\216", "\\314\\220"]
+        .map(|number| {
+            let cell = "\\364\\216\\273\\256";
+            format!("  \\033[38;5;9m{cell}{number}{}\\033[m|\\n", cell.repeat(9))
+        })
+        .concat();
+    app.command(&format!(
+        "clear; printf '\\033_Ga=T,U=1,f=100,i=9,c=10,r=4,q=2;{ORANGE}\\033\\\\{rows}{mark}-%s\\n' $CLAUDE_CODE_FORCE_TERMINAL_IMAGES"
+    ));
+    let mark = format!("{mark}-1");
+    app.wait_screen(session, "the picture drawn", |screen| screen.lines().any(|line| line.trim() == mark));
+
+    let placed = wait_until("one whole picture on the screen", SOON, || {
+        app.observer().pictures(session).filter(|pictures| pictures.len() == 1)
+    });
+    // On the ten cells by four after the indent, or centred in them.
+    assert_eq!(placed[0].z, -1);
+    assert!((2..12).contains(&placed[0].col), "column {}", placed[0].col);
+    let (cell, size) = (placed[0].cell, placed[0].size);
+    let (box_width, box_height) = (10 * u32::from(cell.0), 4 * u32::from(cell.1));
+    assert!(size.0 <= box_width + 1 && size.1 <= box_height + 1, "{size:?} in {box_width}x{box_height}");
+    assert!(size.0 + 1 >= box_width || size.1 + 1 >= box_height, "{size:?} fills {box_width}x{box_height}");
+    let screen = app.screen(session).unwrap_or_default();
+    assert!(!screen.contains('\u{10eeee}'), "placeholders among the text:\n{screen}");
+
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let out = live::app::target_dir().join("live-out").join("pictures");
+    std::fs::create_dir_all(&out).expect("the target directory is writable");
+    assert!(app.x.screenshot(&out.join("placeholders.png")), "no picture of the display");
 }
 
 /// A picture opens like a link: `ctrl`+click on it lays the viewer

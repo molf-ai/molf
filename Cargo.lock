@@ -4850,7 +4850,6 @@ dependencies = [
 name = "molf-session"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "ghostty-vt",
  "libc",
  "molf-hold",

@@ -235,7 +235,9 @@ pub(super) fn split(held: Held) -> Split {
 /// shell's): what identifies the session, then the launch's own.
 #[cfg(unix)]
 pub(super) fn session_env(id: PtyId, launch: &Launch, command: &mut Command) {
-    command.envs(super::default_env(id)).envs(launch.env.iter().map(|(key, value)| (key, value)));
+    command
+        .envs(super::default_env(id, launch.image_storage > 0))
+        .envs(launch.env.iter().map(|(key, value)| (key, value)));
     for name in &launch.unset {
         command.env_remove(name);
     }

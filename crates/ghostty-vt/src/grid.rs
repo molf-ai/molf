@@ -12,7 +12,7 @@ use std::os::raw::c_int;
 
 use crate::{
     Colour, DATA_ACTIVE_SCREEN, DATA_COLOR_PALETTE_DEFAULT, Result_, Rgb, SUCCESS, Scroll, Style, StyleColor, Term,
-    Terminal, ghostty_free, ghostty_terminal_get,
+    Terminal, ghostty_free, ghostty_terminal_get, kitty::PLACEHOLDER,
 };
 
 mod output;
@@ -228,6 +228,7 @@ unsafe extern "C" {
     ) -> Result_;
     fn ghostty_row_get(row: u64, data: c_int, out: *mut c_void) -> Result_;
 
+    fn ghostty_unicode_codepoint_width(codepoint: u32) -> u8;
     fn ghostty_formatter_terminal_new(
         allocator: *const c_void,
         formatter: *mut Formatter,
@@ -350,6 +351,25 @@ struct Line {
     cells: Vec<(usize, Pos, u16)>,
 }
 
+/// A blank for every placeholder of a picture and the diacritics that
+/// number it, and none at the end of a line.
+fn without_pictures(text: &str) -> String {
+    let clean = |line: &str| {
+        let mut in_placeholder = false;
+        let blanked = line.chars().filter_map(|c| {
+            if c == PLACEHOLDER {
+                in_placeholder = true;
+                return Some(' ');
+            }
+            in_placeholder &= unsafe { ghostty_unicode_codepoint_width(u32::from(c)) } == 0;
+            (!in_placeholder).then_some(c)
+        });
+        let blanked: String = blanked.collect();
+        if line.contains(PLACEHOLDER) { blanked.trim_end().to_string() } else { blanked }
+    };
+    text.split('\n').map(clean).collect::<Vec<_>>().join("\n")
+}
+
 impl Term {
     /// A counter that moves whenever absolute row numbers stop meaning what
     /// they meant: a resize, a cleared scrollback, a switch between the
@@ -365,7 +385,7 @@ impl Term {
     /// row is outside what the terminal holds. A column past the right edge
     /// means "to the end of the row". Soft-wrapped rows come back as the one
     /// line they are, and trailing blanks of a line are dropped — what a
-    /// clipboard wants.
+    /// clipboard wants. A picture placed by placeholders reads as blanks.
     pub fn read_text(&self, start: Pos, end: Pos) -> Option<String> {
         let (cols, _) = self.size();
         let (start, end) = if start <= end { (start, end) } else { (end, start) };
@@ -376,7 +396,8 @@ impl Term {
             rectangle: false,
         };
         let text = self.format(&selection, FORMAT_PLAIN, true)?;
-        Some(String::from_utf8_lossy(&text).into_owned())
+        let text = String::from_utf8_lossy(&text);
+        Some(if text.contains(PLACEHOLDER) { without_pictures(&text) } else { text.into_owned() })
     }
 
     /// What a selection holds, blanks at the end of its lines left out;

@@ -4,7 +4,7 @@
 //! either with OSC 52. Layer 2 has no X server and no second program to
 //! read a selection back.
 
-use live::{SOON, app::App, named, nonce, role, wait_until};
+use live::{SOON, app::App, nonce, wait_until};
 
 #[test]
 fn clipboard() {
@@ -19,11 +19,8 @@ fn clipboard() {
     app.wait_screen(session, "the word on the first row", |s| s.lines().next().is_some_and(|l| l.starts_with(&word)));
 
     // A double click on the word's third cell.
-    let info = app.observer().session(session).unwrap();
-    let terminal = app.locate(1, &named(role::TERMINAL, "Terminal"));
-    let cell = (terminal.width as i32 / info.cols as i32, terminal.height as i32 / info.rows as i32);
-    app.x.focus(app.main_window());
-    app.x.move_to(terminal.x + cell.0 * 3 + cell.0 / 2, terminal.y + cell.1 / 2);
+    let (x, y) = app.cell(session, 3, 0);
+    app.x.move_to(x, y);
     app.x.click(1, 2);
     wait_until("the word in PRIMARY", SOON, || (app.x.selection("primary") == word).then_some(()));
 
@@ -39,7 +36,8 @@ fn clipboard() {
     // PRIMARY, pasted with the middle button.
     let middle = format!("middle{}", nonce());
     app.x.set_selection("primary", &middle);
-    app.x.move_to(terminal.x + terminal.width as i32 / 2, terminal.y + terminal.height as i32 / 2);
+    let (x, y) = app.cell(session, 20, 10);
+    app.x.move_to(x, y);
     app.x.click(2, 1);
     app.wait_screen(session, "PRIMARY pasted", |s| s.contains(&middle));
 

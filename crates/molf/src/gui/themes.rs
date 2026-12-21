@@ -55,7 +55,15 @@ pub fn available(cx: &App) -> Vec<(SharedString, ThemeMode)> {
 
 /// Install the two named themes and pick the mode. Fonts are ours on top of
 /// any theme: the families travel inside the binary.
-pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) {
+pub fn apply(settings: &Appearance, cx: &mut App) {
+    // A mode the person chose is the title bar's too, which on macOS is the
+    // system's to draw; `None` hands it back to the desktop. Before the
+    // desktop is asked what it is in: a mode still forced would answer for it.
+    cx.set_window_appearance(match settings.mode {
+        Mode::System => None,
+        Mode::Light => Some(WindowAppearance::Light),
+        Mode::Dark => Some(WindowAppearance::Dark),
+    });
     let (light, dark) = {
         let registry = ThemeRegistry::global(cx);
         let light = registry
@@ -74,7 +82,7 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
     theme.light_theme = light;
     theme.dark_theme = dark;
     let mode = match settings.mode {
-        Mode::System => ThemeMode::from(appearance),
+        Mode::System => ThemeMode::from(cx.window_appearance()),
         Mode::Light => ThemeMode::Light,
         Mode::Dark => ThemeMode::Dark,
     };

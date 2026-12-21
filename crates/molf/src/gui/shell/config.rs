@@ -146,8 +146,7 @@ impl Shell {
     /// every terminal: each screen is painted here, in this window's
     /// theme, whatever another window watching it shows.
     pub fn apply_appearance(&mut self, cx: &mut Context<Self>) {
-        let appearance = cx.window_appearance();
-        crate::gui::themes::apply(&self.settings().appearance, appearance, cx);
+        crate::gui::themes::apply(&self.settings().appearance, cx);
         let look = self.look(cx);
         for (view, _) in self.views.values() {
             view.update(cx, |view, cx| view.set_look(look.clone(), cx));

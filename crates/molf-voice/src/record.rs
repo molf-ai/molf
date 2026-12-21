@@ -385,7 +385,7 @@ mod tests {
             let seconds = bytes.len() as f32 / 2.0 / SAMPLE_RATE as f32;
             assert!((seconds - 1.0).abs() < 0.01, "{rate}: {seconds} s");
             // The tone survives: its loudness stays where it was.
-            let samples: Vec<i16> = bytes.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect();
+            let samples: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&pair| i16::from_le_bytes(pair)).collect();
             let middle = &samples[2000..14000];
             assert!((rms(middle) - rms(&input)).abs() < 0.02, "{rate}: {} vs {}", rms(middle), rms(&input));
         }

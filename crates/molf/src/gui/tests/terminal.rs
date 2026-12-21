@@ -27,7 +27,6 @@ fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     assert!(!bell(2, cx), "the tab being looked at only flashes");
     assert!(bell(1, cx), "the tab behind has a dot");
     cx.simulate_keystrokes(window, "ctrl-1");
-    cx.run_until_parked();
     assert!(!bell(1, cx), "looked at, the dot goes");
 }
 
@@ -121,20 +120,15 @@ fn a_link_opens_while_the_program_has_the_mouse(cx: &mut TestAppContext) {
         cx.update(|cx| shell::shell(cx).read(cx).view(SessionId::new(0, 1)).expect("a view").read(cx).mice.get())
     };
     let modifier = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
-    let mut vcx = VisualTestContext::from_window(window, cx);
 
-    let link = at(text.find("example").unwrap() as u16, &mut vcx);
-    vcx.simulate_mouse_down(link, MouseButton::Left, modifier);
-    vcx.simulate_mouse_up(link, MouseButton::Left, modifier);
-    vcx.run_until_parked();
-    assert_eq!(vcx.opened_url().as_deref(), Some("https://example.com"));
-    assert_eq!(mice(&mut vcx), 0, "the program heard nothing of it");
+    let link = at(text.find("example").unwrap() as u16, cx);
+    click_at(cx, window, link, modifier);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
+    assert_eq!(mice(cx), 0, "the program heard nothing of it");
 
-    let word = at(1, &mut vcx);
-    vcx.simulate_mouse_down(word, MouseButton::Left, modifier);
-    vcx.simulate_mouse_up(word, MouseButton::Left, modifier);
-    vcx.run_until_parked();
-    assert_eq!(mice(&mut vcx), 2, "off the link, press and release are the program's");
+    let word = at(1, cx);
+    click_at(cx, window, word, modifier);
+    assert_eq!(mice(cx), 2, "off the link, press and release are the program's");
 }
 
 /// Whether a session's view takes screens, and how often it let go of them
@@ -162,10 +156,8 @@ fn a_tab_out_of_sight_lets_go_of_its_screens(cx: &mut TestAppContext) {
 
     // Back and forth within the grace: nothing is let go.
     cx.simulate_keystrokes(window, "ctrl-1");
-    cx.run_until_parked();
     wait(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-2");
-    cx.run_until_parked();
     wait(cx, 2);
     assert_eq!(on_view(cx, 1), (false, 0), "a glance away keeps the screens");
     assert_eq!(on_view(cx, 2), (true, 0));
@@ -175,7 +167,6 @@ fn a_tab_out_of_sight_lets_go_of_its_screens(cx: &mut TestAppContext) {
     assert_eq!(on_view(cx, 2), (true, 0), "the tab on view keeps them");
 
     cx.simulate_keystrokes(window, "ctrl-1");
-    cx.run_until_parked();
     assert_eq!(on_view(cx, 1), (true, 1), "shown again, it takes them");
 }
 

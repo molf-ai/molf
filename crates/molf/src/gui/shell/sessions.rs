@@ -395,8 +395,8 @@ impl Shell {
         }
     }
 
-    /// The desktop's clicks come from wherever it hears them — a thread of
-    /// its own on Linux; they enter GPUI here.
+    /// The desktop's clicks come from wherever it hears them — a background
+    /// task on Linux; they enter GPUI here.
     pub(in crate::gui) fn connect_desktop(&mut self, cx: &mut Context<Self>) {
         let (sender, mut clicks) = futures::channel::mpsc::unbounded();
         self.desktop = Desktop::connect(

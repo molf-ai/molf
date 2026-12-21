@@ -76,11 +76,10 @@ fn a_rows_buttons_stand_under_its_words(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     say(cx, crate::gui::table::LOCAL, vec![not_written()]);
     press(cx, window, "activity");
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let words = vcx.debug_bounds("activity-0").expect("the row");
-    for selector in ["activity-0-act-0", "activity-0-act-1"] {
-        let button = vcx.debug_bounds(selector).expect("its button");
-        assert!(button.top() >= words.bottom(), "{selector} is under the words");
+    let words = bounds(cx, window, "activity-0");
+    for id in ["activity-0-act-0", "activity-0-act-1"] {
+        let button = bounds(cx, window, id);
+        assert!(button.top() >= words.bottom(), "{id} is under the words");
     }
 }
 
@@ -99,8 +98,8 @@ fn show_setting_opens_devices_on_the_row(cx: &mut TestAppContext) {
     press(cx, window, "activity-0-act-0");
     assert!(!has(cx, window, "activity-list"), "the list makes way");
     let settings = settings_window(cx);
-    let title = VisualTestContext::from_window(settings, cx)
-        .update(|_, cx| shell::shell(cx).read(cx).settings_window().map(|(_, view)| view.read(cx).section()));
+    let title =
+        act(cx, settings, |_, cx| shell::shell(cx).read(cx).settings_window().map(|(_, view)| view.read(cx).section()));
     assert_eq!(title, Some(crate::gui::settings::Section::Devices));
     assert!(has(cx, settings, "setting-pointed"), "the row is marked");
     assert!(has(cx, settings, "status-net-listen-wlan0:7600-0"), "the reason is under the row");

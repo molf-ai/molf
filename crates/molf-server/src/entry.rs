@@ -648,6 +648,7 @@ impl Entry {
     /// the foreground process up only then. Apart from `agent_reported`
     /// because the look-up reads the process table, which is not done under
     /// the lock; the record decides again there.
+    #[cfg(unix)]
     pub fn agent_wants_process(&self, report: &ProgramStatus) -> bool {
         self.meta.lock().unwrap().agent.wants_process(report)
     }

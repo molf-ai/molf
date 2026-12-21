@@ -20,7 +20,10 @@ use std::{
 
 use futures::{SinkExt as _, channel::mpsc};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{ClipboardEntry, Context, ExternalPaths, ImageFormat, PathPromptOptions, Window, div, prelude::*};
+use gpui_kit::{
+    ClipboardEntry, Context, ExternalPaths, ImageFormat, PathPromptOptions, TestSupportExt as _, Window, div,
+    prelude::*,
+};
 use molf_client::upload::{self, Failed};
 use molf_core::activity::{Act, Kind, NotSent, Progress, Scope, What};
 use molf_proto::InputEvent;
@@ -343,7 +346,7 @@ impl TerminalView {
         Some(
             div()
                 .id("drop-hint")
-                .debug_selector(|| "drop-hint".into())
+                .test_support()
                 .absolute()
                 .inset_0()
                 .invisible()

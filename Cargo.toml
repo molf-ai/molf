@@ -14,12 +14,15 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-# GPUI comes through GPUI Kit: `gpui-kit` pins the `gpui-pre` snapshot of
-# Zed's crates its components are built against, and re-exports GPUI, the
-# platform, Base, Component and the icon set. Listing GPUI beside it would be a
-# second copy of GPUI that shares no type with the first. Exact: a snapshot may
-# change GPUI's API, and the Kit itself pins it the same way.
-gpui-kit = { version = "=0.7.1", default-features = false }
+# GPUI is Zed's own, from crates.io, and comes through GPUI Kit: the Kit pins
+# the GPUI release its components are built against and re-exports GPUI, the
+# platform, Base, Component and the icon set, so one line decides them all.
+# Listing GPUI beside it would only be a second pin to keep equal. Exact: a
+# minor release of the Kit may bring a GPUI with another API, and the patches
+# below are cut against one version. `gpui-pre` is the Kit's name for that
+# official GPUI, a leftover of its snapshots; `x11` is the X11 backend beside
+# Wayland.
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
 
 ghostty-vt = { path = "crates/ghostty-vt" }
 molf-layout = { path = "crates/molf-layout" }
@@ -43,49 +46,49 @@ serde_bytes = "0.11"
 schemars = "1"
 jsonc-parser = { version = "0.34", features = ["serde", "serde_json", "cst"] }
 serde_path_to_error = "0.1"
-notify = "8.2"
+notify = "9"
 futures = "0.3"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 libc = "0.2"
 # The Win32 API, on Windows only. The version Cargo.lock
-# already carries for GPUI, `uds_windows` and `cpal`; each crate names the
+# already carries for `notify` and `async-io`; each crate names the
 # features it calls.
-windows-sys = "0.61"
+windows-sys = "0.101"
 # AF_UNIX on Windows: the same socket, readiness and half-close as on Unix,
 # which the ssh proxy's relay rests on.
 uds_windows = "1.2"
 # D-Bus on Linux: pure Rust, so the static `molf-server` stays static;
-# async-io rather than a tokio runtime of its own, as GPUI drives it.
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+# its own small runtime rather than tokio, as GPUI drives it.
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
 # The microphone. From master until 0.19 is released: the PipeWire host's
 # capture fixes (buffer offset, detection without XDG_RUNTIME_DIR) are not
 # released yet. `pipewire` is the host on Linux; ALSA stays as cpal's
 # fallback. macOS is CoreAudio and needs no feature.
-cpal = { git = "https://github.com/RustAudio/cpal", rev = "79275c2313da30e9f8b1ad8168385d091a2c9ada", features = ["pipewire"] }
+cpal = { git = "https://github.com/RustAudio/cpal", rev = "371bcadeaae13d0f8f05a78da10f324c745fa83c", features = ["pipewire"] }
 # Diagnostics: every crate emits `tracing` events, the binary alone
 # installs the subscriber. No `env-filter`: `Targets` parses the same
 # `crate=level` syntax without the regex stack behind it.
 tracing = "0.1"
 tracing-subscriber = "0.3"
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 # Crates built with patches of our own: vendor/patches/ holds the
 # patches and the pins, vendor/patch-crates.sh puts the patched crate here
-# (the dev shell runs it), flake.nix does the same for the package.
-# gpui-pre-macos: closing a window aborts on Touch Bar Macs (zed#65186).
-# gpui-pre, gpui-pre-macos, gpui-pre-windows, gpui-component: a system
+# (the dev shell runs it), nix/package.nix does the same for the package.
+# gpui_platform_macos: closing a window aborts on Touch Bar Macs (gpui#163).
+# gpui, gpui_platform_macos, gpui_platform_windows, gpui-component: a system
 # notification says whether it sounds.
-# gpui-pre-linux: files copied in a file manager are files, not text.
+# gpui_platform_linux: files copied in a file manager are files, not text.
 [patch.crates-io]
-gpui-pre = { path = "vendor/crates/gpui-pre" }
-gpui-pre-linux = { path = "vendor/crates/gpui-pre-linux" }
-gpui-pre-macos = { path = "vendor/crates/gpui-pre-macos" }
-gpui-pre-windows = { path = "vendor/crates/gpui-pre-windows" }
+gpui = { path = "vendor/crates/gpui" }
+gpui_platform_linux = { path = "vendor/crates/gpui_platform_linux" }
+gpui_platform_macos = { path = "vendor/crates/gpui_platform_macos" }
+gpui_platform_windows = { path = "vendor/crates/gpui_platform_windows" }
 gpui-component = { path = "vendor/crates/gpui-component" }
 
-[profile.dev.package.gpui-pre]
+[profile.dev.package.gpui]
 opt-level = 3
-[profile.dev.package.gpui-pre-platform]
+[profile.dev.package.gpui_platform]
 opt-level = 3
 
 [profile.release]

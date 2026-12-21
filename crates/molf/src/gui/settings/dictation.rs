@@ -18,7 +18,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*,
+    Subscription, TestSupportExt as _, Window, div, prelude::*,
 };
 use molf_core::provider::{Capability, Choice};
 use molf_proto::CallResult;
@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use super::{
     Section, SettingsView, daemon_set, mono,
-    widgets::{Colors, caption_text, card, chip, choice, letter, row, segmented, select_tall, stacked_row, switch},
+    widgets::{Colors, caption_text, card, chip, choice, letter, row, segmented, select_drawn, stacked_row, switch},
     with_shell,
 };
 use crate::errors::describe_recording;
@@ -182,7 +182,6 @@ impl SettingsView {
             }
             menu
         });
-        let picker = div().debug_selector(|| "runs-on".into()).child(picker);
         Some(self.keyed(
             ConfigFile::Settings,
             &["voice", "host"],
@@ -508,7 +507,6 @@ impl SettingsView {
                                 .font_family(font.clone())
                                 .text_sm()
                                 .text_color(colors.strong)
-                                .debug_selector(|| "try-text".into())
                                 .child(SharedString::from(text.clone())),
                         ),
                 )
@@ -631,7 +629,7 @@ fn runs_on_elsewhere(colors: Colors, cx: &mut Context<SettingsView>) -> AnyEleme
         .child(
             div()
                 .id("go-runs-on")
-                .debug_selector(|| "go-runs-on".into())
+                .test_support()
                 .cursor_pointer()
                 .text_color(colors.accent)
                 .on_click(cx.listener(|view, _, _, cx| view.go(Section::Microphone, cx)))
@@ -653,7 +651,7 @@ fn model_picker(colors: Colors, model: &str) -> impl IntoElement + use<> {
         ),
     );
     let current = model.clone();
-    select_tall(colors, "speech-model", 340., 40., shown, move |mut menu, _, _| {
+    select_drawn(colors, "speech-model", 340., 40., model.clone().into(), shown, move |mut menu, _, _| {
         menu = menu.label(t!("settings-provider-google"));
         for id in &models {
             let picked = id.clone();

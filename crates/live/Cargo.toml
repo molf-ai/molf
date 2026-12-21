@@ -21,7 +21,6 @@ path = "tests/live/main.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-libc.workspace = true
 # State is read the way the product writes it: a change of format is a compile
 # error or a failed parse here, not a test that quietly asserts on nothing.
 molf-client.workspace = true
@@ -29,21 +28,25 @@ molf-proto.workspace = true
 molf-layout.workspace = true
 molf-platform.workspace = true
 
+# Signals to what a test started.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 # Linux: the display, the buses and the accessibility tree.
 [target.'cfg(target_os = "linux")'.dependencies]
 # One API over AT-SPI with selectors and a tree dump, rather than atspi by
 # hand. `testing` opens
 # `create_provider`: a provider per test, each on its own bus, instead of the
 # process-wide singleton that would tie every test to the first bus it saw.
-xa11y = { version = "0.15", features = ["testing"] }
+xa11y = { version = "0.17", features = ["testing"] }
 # The accessibility flags and the stand-in notification server, on the test's
-# own bus. The same major as xa11y's, so one copy is built.
-zbus = "5"
+# own bus.
+zbus.workspace = true
 
 # Windows: the same xa11y over UI Automation and
 # `SendInput`; the desktop's windows through the Win32 API.
 [target.'cfg(windows)'.dependencies]
-xa11y = { version = "0.15", features = ["testing"] }
+xa11y = { version = "0.17", features = ["testing"] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_UI_Input_KeyboardAndMouse",

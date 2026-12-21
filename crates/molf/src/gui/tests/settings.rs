@@ -8,15 +8,11 @@ use super::*;
 fn the_settings_window_is_one_window(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     cx.simulate_keystrokes(window, "ctrl-,");
-    cx.run_until_parked();
     assert_eq!(cx.windows().len(), 2);
     cx.simulate_keystrokes(window, "ctrl-,");
-    cx.run_until_parked();
     assert_eq!(cx.windows().len(), 2, "a second settings window");
     let settings = settings_window(cx);
-    let mut vcx = VisualTestContext::from_window(settings, cx);
-    let title = vcx.debug_bounds("settings-page-title");
-    assert!(title.is_some());
+    assert!(has(cx, settings, "settings-page-title"));
     cx.update(|cx| {
         let _ = settings.update(cx, |_, window, cx| crate::gui::settings::close_for_tests(window, cx));
     });
@@ -47,7 +43,7 @@ fn a_switch_writes_settings_json(cx: &mut TestAppContext) {
     assert!(text.contains("\"copy_on_select\": true"), "{text}");
     assert!(cx.update(|cx| shell::shell(cx).read(cx).settings().terminal.copy_on_select));
     // The segmented choice of the cursor, the same way.
-    press(cx, settings, "cursor-shape-1");
+    press(cx, settings, ("cursor-shape", 1usize));
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("\"cursor\": \"bar\""), "{text}");
 }
@@ -93,9 +89,8 @@ fn a_command_gets_new_keys_and_its_old_ones_back(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let settings = open_settings(cx, window, "nav-keyboard");
     // The first row is "New terminal".
-    press(cx, settings, "keys-change-0");
+    press(cx, settings, ("keys-change", 0usize));
     cx.simulate_keystrokes(settings, "ctrl-alt-t");
-    cx.run_until_parked();
     let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().keymap_file());
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(text.contains("\"ctrl-alt-t\": \"workspace::NewTerminal\""), "{text}");
@@ -106,7 +101,7 @@ fn a_command_gets_new_keys_and_its_old_ones_back(cx: &mut TestAppContext) {
     });
     assert_eq!(keys, ["ctrl-alt-t"]);
 
-    press(cx, settings, "keys-reset-0");
+    press(cx, settings, ("keys-reset", 0usize));
     let keys = cx.update(|cx| {
         let loaded = shell::shell(cx).read(cx).keymap().loaded().clone();
         crate::gui::settings::keys_for_tests(&loaded, "workspace::NewTerminal")
@@ -119,9 +114,8 @@ fn a_command_gets_new_keys_and_its_old_ones_back(cx: &mut TestAppContext) {
 fn a_taken_key_asks_first(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let settings = open_settings(cx, window, "nav-keyboard");
-    press(cx, settings, "keys-change-0");
+    press(cx, settings, ("keys-change", 0usize));
     cx.simulate_keystrokes(settings, "ctrl-shift-d");
-    cx.run_until_parked();
     let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().keymap_file());
     assert!(!path.exists(), "saved without asking");
     assert!(has(cx, settings, "keys-recording"));

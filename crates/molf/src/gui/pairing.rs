@@ -16,7 +16,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, ClipboardItem, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window, canvas, div, fill, prelude::*, px, rgb,
+    Styled as _, TestSupportExt as _, Window, canvas, div, fill, prelude::*, px, rgb,
 };
 use molf_proto::{Call, CallResult, ErrorCode, PairingClosedReason};
 
@@ -51,13 +51,12 @@ impl EventEmitter<()> for PairingView {}
 /// `daemon::PairPhone`: the settings window at Devices, and the
 /// dialog over it.
 pub fn pair_phone(cx: &mut App) {
-    super::settings::open(Some(super::settings::Section::Devices), cx);
-    // The window opens once the handler asking is over: the dialog
-    // goes over it after that.
-    cx.defer(|cx| {
-        let Some((handle, _)) = shell::shell(cx).read(cx).settings_window() else { return };
-        let _ = handle.update(cx, |_, window, cx| open_pairing(window, cx));
-    });
+    super::settings::open_and(
+        Some(super::settings::Section::Devices),
+        None,
+        |_, window, cx| open_pairing(window, cx),
+        cx,
+    );
 }
 
 pub fn open_pairing(window: &mut Window, cx: &mut App) {
@@ -197,7 +196,7 @@ impl PairingView {
                 h_flex().child(
                     h_flex()
                         .id("pair-help")
-                        .debug_selector(|| "pair-help".into())
+                        .test_support()
                         .gap(rems_from_px(6.))
                         .items_center()
                         .cursor_pointer()
@@ -225,7 +224,7 @@ impl PairingView {
                         // whatever was answered.
                         .when(cfg!(windows), |this| this.child(t!("pair-reach-firewall")))
                         .child(h_flex().gap_4().font_family(mono.clone()).text_color(strong).children(
-                            addrs.iter().map(|addr| div().debug_selector(|| "pair-addr".into()).child(addr.clone())),
+                            addrs.iter().map(|addr| div().id("pair-addr").test_support().child(addr.clone())),
                         ))
                         .child(
                             h_flex()
@@ -286,7 +285,7 @@ fn done(name: Option<&str>, cx: &App) -> impl IntoElement + use<> {
                 .justify_center()
                 .child(Icon::new(Glyph::Check).size_6().text_color(success)),
         )
-        .child(div().text_size(rems_from_px(15.)).text_color(strong).debug_selector(|| "pair-paired".into()).child(
+        .child(div().text_size(rems_from_px(15.)).text_color(strong).id("pair-paired").test_support().child(
             match name {
                 Some(name) => t!("pair-paired-name", name = name),
                 None => t!("pair-paired"),
@@ -330,7 +329,8 @@ impl Render for PairingView {
                                             .bg(danger.opacity(0.12))
                                             .text_color(danger)
                                             .text_size(rems_from_px(13.))
-                                            .debug_selector(|| "pair-failed".into())
+                                            .id("pair-failed")
+                                            .test_support()
                                             .child(t!("pair-failed")),
                                     )
                                 }),
@@ -340,7 +340,7 @@ impl Render for PairingView {
                                 .flex_none()
                                 .items_center()
                                 .gap_2()
-                                .child(div().debug_selector(|| "pair-qr".into()).child(Self::qr(link)))
+                                .child(div().id("pair-qr").test_support().child(Self::qr(link)))
                                 .child(div().text_xs().text_color(muted).child(t!("pair-fresh"))),
                         ),
                 )
@@ -348,13 +348,9 @@ impl Render for PairingView {
                 .into_any_element(),
             State::Paired { name } => done(name.as_deref(), cx).into_any_element(),
             State::Refused(text) => {
-                div().text_sm().debug_selector(|| "pair-refused".into()).child(text.clone()).into_any_element()
+                div().text_sm().id("pair-refused").test_support().child(text.clone()).into_any_element()
             }
         };
-        let id = if paired { "pair-done" } else { "pair-cancel" };
-        v_flex()
-            .gap_4()
-            .child(body)
-            .child(h_flex().justify_end().child(div().debug_selector(move || id.into()).child(footer)))
+        v_flex().gap_4().child(body).child(h_flex().justify_end().child(footer))
     }
 }

@@ -107,6 +107,33 @@ nix build        # the package; on macOS, molf.app
 Diagnostics go through `tracing`; raise the level with
 `MOLF_LOG=molf_server=debug`.
 
+## Tests
+
+```sh
+cargo test --workspace --exclude live   # the crates, and the window on GPUI's test platform
+cargo xtask live [filter]               # the built application on a display of its own (Linux)
+cargo xtask mobile-live                 # the Android app in an emulator
+```
+
+The window's own tests are in `crates/molf/src/gui/tests`. They press and
+read elements by id: GPUI Kit's controls are found by theirs, an element of
+ours by `.id(..).test_support()`. The live scenarios are in
+`crates/live/tests/live`. They click with a real pointer on what the
+accessibility tree names, so a control needs a role and a name there.
+`MOLF_LIVE_SHOTS=<dir>` leaves pictures of the display.
+
+To look at a change, or let an agent look, drive a running window by
+commands, one a line, each answered with a line of JSON
+([the protocol](https://github.com/longbridge/gpui-kit/blob/main/website/docs/driver.md)):
+
+```sh
+printf 'find role:button\nclick label:Settings\nwindows\n' |
+  GPUI_KIT_DRIVER=stdin cargo run -p molf --features driver
+```
+
+Its `screenshot` works on macOS and Windows: GPUI 0.3 does not read a window
+back on Linux.
+
 ## Layout of the code
 
 | Crate | What it is |

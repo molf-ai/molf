@@ -32,8 +32,8 @@ impl WindowView {
             .xsmall()
             .accessibility_label(t!("cmd-settings-open"))
             .tooltip_with_action(t!("cmd-settings-open"), &settings_actions::Open, None)
+            .flex_none()
             .on_click(|_, window, cx| window.dispatch_action(Box::new(settings_actions::Open), cx));
-        let settings = div().flex_none().debug_selector(|| "open-settings".into()).child(settings);
         // The list has no key of its own to show it, so without this
         // button a window whose list is folded — every moved-out window
         // — gives no hint that there is one.

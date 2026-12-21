@@ -4,10 +4,12 @@
 //! except Option
 //! as Alt on a Mac, which the daemon's engine reads.
 
+use crate::gui::control::control_with_id;
 use crate::gui::problems::ConfigFile;
 use gpui_kit::component::{Sizable as _, ThemeMode, ThemeRegistry, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::*, px,
+    AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, Role, SharedString, Styled as _, Toggled, div,
+    prelude::*, px,
 };
 use molf_settings::{
     Edit,
@@ -17,7 +19,7 @@ use molf_settings::{
 
 use super::{
     SettingsView, daemon_set, mono,
-    widgets::{self, Colors, card, choice, note, row, section, segmented, select, stepper, switch},
+    widgets::{self, Colors, card, choice, note, row, section, segmented, select, select_drawn, stepper, switch},
     with_shell,
 };
 use crate::{
@@ -50,7 +52,7 @@ impl SettingsView {
                 .map(|(name, _)| name.clone())
                 .collect();
             let shown = h_flex().gap_2().items_center().child(swatches(&current, colors, cx)).child(current.clone());
-            select(colors, id, 260., shown, move |mut menu, _, _| {
+            select_drawn(colors, id, 260., 32., current.clone().into(), shown, move |mut menu, _, _| {
                 for name in &names {
                     let key = if dark { "dark" } else { "light" };
                     let picked = name.to_string();
@@ -405,9 +407,9 @@ impl SettingsView {
         let radios =
             options.into_iter().enumerate().map(|(index, (value, label, about))| {
                 let on = agent.notify == value;
-                h_flex()
-                    .id(("notify", index))
-                    .debug_selector(move || format!("notify-{index}"))
+                control_with_id(("notify", index), Role::RadioButton, label.clone())
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .flex()
                     .min_h(rems_from_px(56.))
                     .px_4()
                     .py(rems_from_px(10.))
@@ -551,10 +553,12 @@ fn font_picker(colors: Colors, current: String, font: SharedString, cx: &App) ->
     families.dedup();
     families.retain(|name| name != crate::gui::fonts::MONO_FAMILY);
     families.insert(0, crate::gui::fonts::MONO_FAMILY.to_string());
-    select(
+    select_drawn(
         colors,
         "font-family",
         200.,
+        32.,
+        current.clone().into(),
         div().font_family(font.clone()).child(current.clone()),
         move |mut menu, _, _| {
             for family in &families {
@@ -591,9 +595,8 @@ fn cursor_shapes(colors: Colors, current: Cursor, font: SharedString) -> impl In
             .map(|(index, (shape, label, w, h))| {
                 let on = current == shape;
                 let fg = if on { colors.strong } else { colors.description };
-                div()
-                    .id(("cursor-shape", index))
-                    .debug_selector(move || format!("cursor-shape-{index}"))
+                control_with_id(("cursor-shape", index), Role::RadioButton, label.clone())
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
                     .h(rems_from_px(30.))
                     .px(rems_from_px(10.))
                     .flex()

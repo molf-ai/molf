@@ -20,7 +20,7 @@ pub(crate) fn background(emulator: &Emulator, out: &Path, workspace: &Path) -> R
     let term = desk.spawn(&folder, Some("term"))?;
     emulator.wait_for_text("term")?;
     emulator.tap_text("term")?;
-    emulator.wait_for_tag("TerminalView")?;
+    emulator.wait_for_tag("terminal")?;
     desk.type_line(&term, "echo before-home")?;
     emulator.wait_for_text("before-home")?;
 
@@ -68,7 +68,7 @@ pub(crate) fn background(emulator: &Emulator, out: &Path, workspace: &Path) -> R
     // The row, not the notification: the heads-up first, over it.
     emulator.wait_out_heads_up("term")?;
     emulator.tap_text("term")?;
-    emulator.wait_for_tag("TerminalView")?;
+    emulator.wait_for_tag("terminal")?;
     desk.wait_for_sessions("seen", |list| list.iter().any(|s| s.agent.as_ref().is_some_and(|a| a.seen)))?;
     emulator.wait_for_no_notification("android.title=String (term)")?;
     for gate in ["2", "3", "4"] {

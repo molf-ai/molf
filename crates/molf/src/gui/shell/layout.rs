@@ -10,7 +10,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, WindowBounds, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Task, WindowBounds, WindowOptions, point, px, size,
 };
 use molf_core::{
     layout::{Effect, Saved},
@@ -89,6 +89,9 @@ pub(in crate::gui) struct Layout {
     /// succeeds and another fails.
     pub(in crate::gui) write_failed: bool,
     pub(in crate::gui) windows: HashMap<WindowId, (AnyWindowHandle, Entity<WindowView>)>,
+    /// Windows asked of GPUI and not open yet; dropping one takes the
+    /// request back.
+    pub(in crate::gui) opening: HashMap<WindowId, Task<()>>,
     /// Windows the platform says nobody can see.
     pub(in crate::gui) unseen: HashSet<WindowId>,
     pub(in crate::gui) drag: Option<Dragged>,
@@ -446,46 +449,70 @@ impl Shell {
     }
 }
 
-/// Open a GPUI window for every model window that has none; close the GPUI
-/// windows whose model window is gone. The model window exists before its
-/// GPUI window is asked for, and the tab left its old place in the same model
-/// call: that order is kept by construction.
+/// Open a GPUI window for every model window that has none, then close the
+/// GPUI windows whose model window is gone ([`settle`]). GPUI opens a window
+/// after this returns, so closing waits for it: a window's only tab dragged
+/// out into a new one leaves no moment without a window, at which GPUI would
+/// end the process.
 pub fn reconcile(cx: &mut App) {
     let shell = shell(cx);
-    let (wanted, open): (Vec<(WindowId, Option<molf_layout::Bounds>)>, HashSet<WindowId>) = {
-        let s = shell.read(cx);
-        (
-            s.layout.model().windows().iter().map(|w| (w.id, w.bounds)).collect(),
-            s.layout.windows.keys().copied().collect(),
-        )
+    let missing: Vec<(WindowId, Option<molf_layout::Bounds>)> = shell.update(cx, |s, _| {
+        let layout = &mut s.layout;
+        let model = layout.core.model();
+        layout.opening.retain(|id, _| model.window(*id).is_some());
+        let known = |id| layout.windows.contains_key(&id) || layout.opening.contains_key(&id);
+        model.windows().iter().filter(|w| !known(w.id)).map(|w| (w.id, w.bounds)).collect()
+    });
+    for (id, bounds) in missing {
+        let opening = open(id, bounds, cx);
+        shell.update(cx, |s, _| s.layout.opening.insert(id, opening));
+    }
+    settle(cx);
+}
+
+/// The GPUI window of the model's window `id`. It is written down as it is
+/// built, in the same step of GPUI's that opens it: there is no open window
+/// the shell does not know of.
+fn open(id: WindowId, bounds: Option<molf_layout::Bounds>, cx: &mut App) -> Task<()> {
+    let bounds = match bounds {
+        Some(b) => Bounds { origin: point(px(b.x), px(b.y)), size: size(px(b.width), px(b.height)) },
+        None => Bounds::centered(None, size(px(1100.), px(700.)), cx),
     };
-    for (id, bounds) in &wanted {
-        if open.contains(id) {
-            continue;
-        }
-        let bounds = match bounds {
-            Some(b) => Bounds { origin: point(px(b.x), px(b.y)), size: size(px(b.width), px(b.height)) },
-            None => Bounds::centered(None, size(px(1100.), px(700.)), cx),
-        };
-        let id = *id;
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            app_id: Some("molf".to_string()),
-            ..Default::default()
-        };
-        // The Kit wraps the view in its `Root`, which hosts the widget
-        // library's layers — dialogs, notifications, menus, tooltips.
-        match gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| WindowView::new(id, window, cx))) {
-            Ok((handle, view)) => {
-                shell.update(cx, |s, _| s.layout.windows.insert(id, (handle, view)));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        app_id: Some("molf".to_string()),
+        ..Default::default()
+    };
+    // The Kit wraps the view in its `Root`, which hosts the widget
+    // library's layers — dialogs, notifications, menus, tooltips.
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        let view = cx.new(|cx| WindowView::new(id, window, cx));
+        let opened = (window.window_handle(), view.clone());
+        shell(cx).update(cx, |s, _| s.layout.windows.insert(id, opened));
+        view
+    });
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            shell(cx).update(cx, |s, _| s.layout.opening.remove(&id));
+            if let Err(error) = opened {
+                tracing::error!("window {id:?} did not open: {error}");
             }
-            Err(error) => tracing::error!("window {id:?} did not open: {error}"),
-        }
+            settle(cx);
+        });
+    })
+}
+
+/// The rest of [`reconcile`], once no window is on its way: close the ones
+/// the model lost, and tell every view whether it is on view.
+fn settle(cx: &mut App) {
+    let shell = shell(cx);
+    if !shell.read(cx).layout.opening.is_empty() {
+        return;
     }
     let gone: Vec<AnyWindowHandle> = shell.update(cx, |s, _| {
-        let gone: Vec<WindowId> =
-            s.layout.windows.keys().filter(|id| !wanted.iter().any(|(w, _)| w == *id)).copied().collect();
-        gone.into_iter().filter_map(|id| s.layout.windows.remove(&id)).map(|(handle, _)| handle).collect()
+        let model = s.layout.core.model();
+        s.layout.windows.extract_if(|id, _| model.window(*id).is_none()).map(|(_, (handle, _))| handle).collect()
     });
     for handle in gone {
         let _ = handle.update(cx, |_, window, _| window.remove_window());

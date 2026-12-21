@@ -23,7 +23,7 @@ required-features = ["cli"]
 cli = ["uniffi/cli"]
 
 [dependencies]
-uniffi = "0.32"
+uniffi = "0.33"
 molf-proto.workspace = true
 molf-client = { workspace = true, features = ["tls"] }
 molf-core.workspace = true
@@ -38,7 +38,7 @@ molf-voice.workspace = true
 # A file sent to a daemon is waited for on the caller's thread: Kotlin
 # calls `send_file` from a background dispatcher, as it calls `pair`.
 futures.workspace = true
-rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

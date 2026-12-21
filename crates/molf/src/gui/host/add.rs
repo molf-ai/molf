@@ -15,7 +15,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*,
+    Subscription, TestSupportExt as _, Window, div, prelude::*,
 };
 
 use super::{
@@ -298,7 +298,7 @@ impl Render for AddHost {
                     let shown = SharedString::from(destination.clone());
                     div()
                         .id(("suggestion", index))
-                        .debug_selector(move || format!("add-host-suggestion-{index}"))
+                        .test_support()
                         .px_2()
                         .py_1()
                         .rounded(rems_from_px(4.))
@@ -317,7 +317,8 @@ impl Render for AddHost {
         let outcome = match &self.phase {
             Phase::Failed { destination, failure } => Some(
                 v_flex()
-                    .debug_selector(|| "add-host-failed".into())
+                    .id("add-host-failed")
+                    .test_support()
                     .gap_2()
                     .child(
                         div()
@@ -329,14 +330,16 @@ impl Render for AddHost {
                     // reason as a sentence.
                     .child(match failure.said() {
                         Some(said) => div()
-                            .debug_selector(|| "add-host-said".into())
+                            .id("add-host-said")
+                            .test_support()
                             .p_2()
                             .rounded(rems_from_px(6.))
                             .bg(secondary)
                             .font_family(mono.clone())
                             .text_xs()
-                            .child(SharedString::from(said.to_string())),
-                        None => div().text_sm().child(SharedString::from(failure.describe())),
+                            .child(SharedString::from(said.to_string()))
+                            .into_any_element(),
+                        None => div().text_sm().child(SharedString::from(failure.describe())).into_any_element(),
                     })
                     .child(hint(t!("add-host-nothing-added")))
                     .into_any_element(),
@@ -355,7 +358,6 @@ impl Render for AddHost {
                     .gap_2()
                     .child(
                         h_flex()
-                            .debug_selector(|| "add-host-step".into())
                             .gap_2()
                             .items_center()
                             .text_sm()
@@ -382,11 +384,7 @@ impl Render for AddHost {
                 v_flex()
                     .gap_2()
                     .child(label(t!("add-host-destination")))
-                    .child(
-                        div()
-                            .debug_selector(|| "add-host-destination".into())
-                            .child(Input::new(&self.destination).font_family(mono.clone()).disabled(trying)),
-                    )
+                    .child(Input::new(&self.destination).font_family(mono.clone()).disabled(trying))
                     .child(hint(t!("add-host-destination-about")))
                     .children(suggest),
             )
@@ -407,13 +405,11 @@ impl Render for AddHost {
                         },
                     )))
                     .child(
-                        div().debug_selector(|| "add-host-connect".into()).child(
-                            Button::new("add-host-connect")
-                                .label(cta)
-                                .primary()
-                                .disabled(trying)
-                                .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
-                        ),
+                        Button::new("add-host-connect")
+                            .label(cta)
+                            .primary()
+                            .disabled(trying)
+                            .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
                     ),
             )
     }

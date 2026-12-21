@@ -125,9 +125,12 @@ fn a_network_is_ticked_into_net_listen(cx: &mut TestAppContext) {
     let window = start_with(cx, 1, daemon.clone());
     let settings = open_settings(cx, window, "nav-host-0");
     press(cx, settings, "nav-devices");
-    assert!(has(cx, settings, "network-1") && !has(cx, settings, "network-2"), "lo is not a network to offer");
+    assert!(
+        has(cx, settings, ("network-row", 1usize)) && !has(cx, settings, ("network-row", 2usize)),
+        "lo is not a network to offer"
+    );
     // Tailscale is ticked by the defaults; the local network joins it.
-    press(cx, settings, "network-1");
+    press(cx, settings, ("network-row", 1usize));
     let json = daemon.0.daemon_json.borrow().clone().unwrap();
     assert_eq!(json["net"]["listen"], serde_json::json!(["tailscale0:7337", "wlan0:7337"]));
 }

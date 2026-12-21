@@ -1,5 +1,5 @@
 // The phone: one Gradle project, one module. Gradle itself
-// comes from the dev shell (flake.nix), not from a wrapper: the wrapper's
+// comes from the dev shell (nix/shell.nix), not from a wrapper: the wrapper's
 // download is a binary NixOS cannot run.
 pluginManagement {
     repositories {

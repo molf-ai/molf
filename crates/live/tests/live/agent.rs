@@ -39,7 +39,7 @@ fn agent() {
     // pointer is over the row, and the first click may land before the frame
     // that shows it — so the click is repeated until the question is up.
     let stop = format!("{} {}", live::named(role::LIST_ITEM, &working.name), live::named(role::BUTTON, "Stop"));
-    let (x, y) = centre(app.locate(1, &stop));
+    let (x, y) = centre(app.locate(app.main_window(), &stop));
     let cancel = live::named(role::BUTTON, "Cancel");
     wait_until("the question after a click on the row's Stop", SOON, || {
         app.x.move_to(x, y);
@@ -48,10 +48,8 @@ fn agent() {
     });
     let stops = app.all(&live::named(role::BUTTON, "Stop"));
     assert_eq!(stops.len(), 2, "the row's Stop and the question's. The tree:\n{}", app.dump());
-    let (x, y) = centre(app.locate(1, &cancel));
-    app.x.move_to(x, y);
-    app.x.click(1, 1);
-    wait_until("the question gone", SOON, || app.all(&cancel).is_empty().then_some(()));
+    app.click(&cancel);
+    app.wait_gone(&cancel);
     holds("the session kept", Duration::from_millis(300), || with_agent(&app, session).is_some());
 
     // Out of sight: another tab in front. The agent then asks for something.
@@ -95,9 +93,7 @@ fn agent() {
     assert_ne!(working.name, "Claude Code", "the placeholder is no name");
     open(&gates, 3);
     let named = live::named(role::LIST_ITEM, "Flaky tests in session.rs");
-    wait_until("the agent's name for the conversation in the list", SOON, || {
-        (!app.all(&named).is_empty()).then_some(())
-    });
+    app.wait_for(&named, SOON);
 }
 
 fn with_agent(app: &App, session: SessionId) -> Option<SessionInfo> {

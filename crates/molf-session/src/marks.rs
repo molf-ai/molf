@@ -165,7 +165,7 @@ pub(crate) fn unwrap(blob: &[u8]) -> (&[u8], Vec<(u64, MarkKind)>) {
     let count = u32::from_le_bytes(*count) as usize;
     let Some(table) = rest.get(..count.saturating_mul(ENTRY)) else { return (blob, Vec::new()) };
     let mut marks = Vec::with_capacity(count);
-    for entry in table.chunks_exact(ENTRY) {
+    for entry in table.as_chunks::<ENTRY>().0 {
         let row = u64::from_le_bytes(entry[..8].try_into().expect("eight bytes"));
         let time = i64::from_le_bytes(entry[10..18].try_into().expect("eight bytes"));
         // A kind of a later build: its row is left unmarked.

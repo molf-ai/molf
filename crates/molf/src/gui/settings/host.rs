@@ -15,7 +15,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*,
+    Subscription, TestSupportExt as _, Window, div, prelude::*,
 };
 use molf_core::activity::Kind;
 use molf_proto::SettingEdit;
@@ -125,7 +125,8 @@ impl SettingsView {
                             div()
                                 .text_sm()
                                 .text_color(colors.strong)
-                                .debug_selector(|| "host-standing".into())
+                                .id("host-standing")
+                                .test_support()
                                 .child(status.head),
                         )
                         // The reason, under the kind; connected has none.
@@ -144,12 +145,7 @@ impl SettingsView {
                         // What `ssh` said, or where the server goes: as it
                         // came, the way a terminal would show it.
                         .children(status.said.map(|said| {
-                            div()
-                                .text_xs()
-                                .font_family(font.clone())
-                                .text_color(colors.description)
-                                .debug_selector(|| "host-said".into())
-                                .child(said)
+                            div().text_xs().font_family(font.clone()).text_color(colors.description).child(said)
                         })),
                 )
                 .children(action)
@@ -166,7 +162,8 @@ impl SettingsView {
                 Some(name_about.into()),
                 div()
                     .w(rems_from_px(240.))
-                    .debug_selector(|| "host-name".into())
+                    .id("host-name")
+                    .test_support()
                     .child(Input::new(&self.host.name).disabled(!connected)),
             )],
         );
@@ -194,12 +191,10 @@ impl SettingsView {
                         .child(t!("host-ssh"))
                         .child(div().font_family(font).text_sm().text_color(colors.description).child(key.clone())),
                     None,
-                    div().debug_selector(|| "host-change".into()).child(
-                        Button::new("host-change")
-                            .label(t!("host-change"))
-                            .small()
-                            .on_click(move |_, window, cx| crate::gui::host::add::open_add(Some(host), window, cx)),
-                    ),
+                    Button::new("host-change")
+                        .label(t!("host-change"))
+                        .small()
+                        .on_click(move |_, window, cx| crate::gui::host::add::open_add(Some(host), window, cx)),
                 ))
                 .chain(there),
             ))
@@ -212,11 +207,9 @@ impl SettingsView {
                 colors,
                 t!("host-remove"),
                 Some(t!("host-remove-about", host = name.as_str()).into()),
-                div().debug_selector(|| "host-remove".into()).child(
-                    danger_button(colors, "host-remove", t!("host-remove-button")).on_click(move |_, window, cx| {
-                        confirm_remove(view.clone(), host, name.clone(), sessions, window, cx)
-                    }),
-                ),
+                danger_button(colors, "host-remove", t!("host-remove-button")).on_click(move |_, window, cx| {
+                    confirm_remove(view.clone(), host, name.clone(), sessions, window, cx)
+                }),
             )],
         );
         page.child(connection).child(remove).into_any_element()
@@ -244,16 +237,14 @@ fn confirm_remove(
                             .label(t!("dialog-cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(div().debug_selector(|| "host-remove-confirm".into()).child(
-                        Button::new("host-remove-confirm").label(t!("host-remove-confirm")).danger().on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                // The page it was on is gone with it.
-                                let view = view.clone();
-                                view.update(cx, |view, cx| view.go(super::Section::Host, cx));
-                                shell::later(cx, move |shell, cx| shell.remove_host(host, cx));
-                            },
-                        ),
+                    .child(Button::new("host-remove-confirm").label(t!("host-remove-confirm")).danger().on_click(
+                        move |_, window, cx| {
+                            window.close_dialog(cx);
+                            // The page it was on is gone with it.
+                            let view = view.clone();
+                            view.update(cx, |view, cx| view.go(super::Section::Host, cx));
+                            shell::later(cx, move |shell, cx| shell.remove_host(host, cx));
+                        },
                     )),
             )
     });

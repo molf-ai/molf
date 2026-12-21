@@ -213,9 +213,11 @@ fn rms(pcm: &[u8]) -> f32 {
         return 0.0;
     }
     let sum: f64 = pcm
-        .chunks_exact(2)
-        .map(|b| {
-            let s = i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0;
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| {
+            let s = i16::from_le_bytes(pair) as f64 / 32768.0;
             s * s
         })
         .sum();

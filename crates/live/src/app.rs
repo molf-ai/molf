@@ -452,39 +452,21 @@ impl App {
         found.into_iter().next().expect("one element")
     }
 
-    /// Where an element of window `number` is on the screen, for the mouse.
-    ///
-    /// Under this GPUI pin AT-SPI reports bounds relative to the window, not
-    /// to the screen: GPUI has `a11y_update_window_bounds` for X11 and never
-    /// calls it, so AccessKit never learns where the window is (read in the
-    /// source, seen in the first live run: a tab at x=245 in a window at
-    /// x=252). The offset is therefore taken from the window's own node
-    /// against where the display says the window is — zero the day GPUI
-    /// starts reporting screen coordinates, and right either way.
-    pub fn on_screen(&self, number: u32, bounds: xa11y::Rect) -> xa11y::Rect {
-        let win = self.x_window(number);
-        let title = self.x.name(win);
-        let (x, y, _, _) = self.x.geometry(win).expect("a mapped window has a geometry");
-        let root = self.one(&crate::named(role::WINDOW, &title)).data().bounds.unwrap_or(xa11y::Rect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        });
-        xa11y::Rect { x: bounds.x + x - root.x, y: bounds.y + y - root.y, ..bounds }
+    /// Waits until the selector matches nothing.
+    pub fn wait_gone(&self, selector: &str) {
+        wait_until(&format!("{selector:?} gone"), SOON, || self.all(selector).is_empty().then_some(()));
     }
 
     /// The screen rectangle of the one element `selector` matches inside
-    /// window `number`, once it has stopped moving.
+    /// `win`, once it has stopped moving.
     ///
     /// A dialog of GPUI Kit slides in over 250 ms, and its buttons are
     /// in the tree from the first frame: a click at where "Cancel" was a
     /// frame ago lands on the overlay. So the bounds are read until two
     /// readings agree — the live `agent` scenario failed on exactly this.
-    pub fn locate(&self, number: u32, selector: &str) -> xa11y::Rect {
-        let windows = self.x_windows();
-        let title = if windows.len() == 1 { "molf".to_string() } else { format!("molf — {number}") };
-        let full = format!("{} {selector}", crate::named(role::WINDOW, &title));
+    pub fn locate(&self, win: Win, selector: &str) -> xa11y::Rect {
+        let window = crate::named(role::WINDOW, &self.x.name(win));
+        let full = format!("{window} {selector}");
         let read = || {
             let element = self.one(&full);
             element.data().bounds.unwrap_or_else(|| panic!("{selector:?} has no bounds. The tree:\n{}", self.dump()))
@@ -500,7 +482,54 @@ impl App {
             assert!(started.elapsed() < SOON, "{selector:?} kept moving for {SOON:?}. The tree:\n{}", self.dump());
             last = now;
         }
-        self.on_screen(number, last)
+        // AT-SPI reports bounds relative to the window, not to the screen:
+        // GPUI has `a11y_update_window_bounds` for X11 and never calls it, so
+        // AccessKit never learns where the window is. The offset is therefore
+        // taken from the window's own node against where the display says the
+        // window is — zero the day GPUI starts reporting screen coordinates,
+        // and right either way.
+        let (x, y, _, _) = self.x.geometry(win).expect("a mapped window has a geometry");
+        let (left, top) = self.one(&window).data().bounds.map_or((0, 0), |bounds| (bounds.x, bounds.y));
+        xa11y::Rect { x: last.x + x - left, y: last.y + y - top, ..last }
+    }
+
+    /// A click with the mouse on the one element `selector` matches in
+    /// window 1.
+    pub fn click(&self, selector: &str) {
+        self.click_in(self.main_window(), selector);
+    }
+
+    /// [`App::click`] in any window.
+    pub fn click_in(&self, win: Win, selector: &str) {
+        let (x, y) = crate::centre(self.locate(win, selector));
+        self.x.move_to(x, y);
+        self.x.click(1, 1);
+    }
+
+    /// The middle of a cell of the terminal in window 1, which shows
+    /// `session`, with the keyboard in that window.
+    pub fn cell(&self, session: SessionId, col: i32, row: i32) -> (i32, i32) {
+        let info = self.observer().session(session).expect("the session is there");
+        let win = self.main_window();
+        let terminal = self.locate(win, &crate::named(role::TERMINAL, "Terminal"));
+        let (width, height) = (terminal.width as i32 / info.cols as i32, terminal.height as i32 / info.rows as i32);
+        self.x.focus(win);
+        (terminal.x + width * col + width / 2, terminal.y + height * row + height / 2)
+    }
+
+    /// A command of the palette, by the words a person types there.
+    pub fn palette(&self, command: &str) {
+        let win = self.main_window();
+        self.key("ctrl+shift+p");
+        self.x.type_text(win, command);
+        self.key("Return");
+    }
+
+    /// The settings window, opened from the palette.
+    pub fn open_settings(&self) -> Win {
+        let before = self.x_windows();
+        self.palette("Settings");
+        wait_until("the settings window", SOON, || self.x_windows().into_iter().find(|win| !before.contains(win)))
     }
 
     /// A left-button drag as a hand makes one: press, eight steps, release.
@@ -538,6 +567,14 @@ impl App {
 
     pub fn notifications(&self) -> Vec<Notification> {
         self.env.notifications()
+    }
+
+    /// The display as it is now, for a person to look at, when
+    /// `MOLF_LIVE_SHOTS` names a directory for it.
+    pub fn shot(&self, name: &str) {
+        if let Some(dir) = std::env::var_os("MOLF_LIVE_SHOTS") {
+            self.x.screenshot(&Path::new(&dir).join(name).with_extension("png"));
+        }
     }
 
     // ── Evidence ────────────────────────────────────────────────────────

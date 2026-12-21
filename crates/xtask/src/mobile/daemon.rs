@@ -8,7 +8,6 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc,
-        atomic::AtomicBool,
         mpsc::{Receiver, channel},
     },
     time::{Duration, Instant},
@@ -207,7 +206,6 @@ impl Daemon {
     }
 
     pub fn connect(&self) -> Result<Desk, String> {
-        let never = AtomicBool::new(false);
         let deadline = Instant::now() + Duration::from_secs(20);
         let connected = loop {
             match molf_client::connect(
@@ -216,14 +214,10 @@ impl Daemon {
                 molf_proto::ClientHello::window("mobile-live"),
             ) {
                 Ok(connected) => break connected,
-                Err(error) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(100));
-                    let _ = error;
-                }
+                Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
                 Err(error) => return Err(format!("no daemon: {error}")),
             }
         };
-        let _ = never;
         let (framed, hello) = connected;
         let (tx, rx) = channel();
         let client = Client::start(

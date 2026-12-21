@@ -13,8 +13,10 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Bundle
 import android.text.InputType
 import android.util.Log
+import android.util.TypedValue
 import android.view.ActionMode
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -27,6 +29,7 @@ import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Magnifier
 import android.widget.OverScroller
@@ -117,7 +120,7 @@ class TerminalView(context: Context) : View(context) {
 
     private val text = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         typeface = ResourcesCompat.getFont(context, R.font.lilex_regular)
-        textSize = 13f * resources.displayMetrics.scaledDensity
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13f, resources.displayMetrics)
     }
     private val bold = ResourcesCompat.getFont(context, R.font.lilex_bold) ?: Typeface.MONOSPACE
     private val regular = text.typeface
@@ -323,6 +326,7 @@ class TerminalView(context: Context) : View(context) {
     })
 
     init {
+        id = R.id.terminal
         isFocusable = true
         isFocusableInTouchMode = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -858,26 +862,7 @@ class TerminalView(context: Context) : View(context) {
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE
         // Pictures from the keyboard: Gboard offers a fresh
         // screenshot only to a field that says it takes them.
-        androidx.core.view.inputmethod.EditorInfoCompat.setContentMimeTypes(outAttrs, arrayOf("image/*"))
-        return androidx.core.view.inputmethod.InputConnectionCompat.createWrapper(
-            terminalConnection(),
-            outAttrs,
-        ) { content, flags, _ ->
-            val grant = androidx.core.view.inputmethod.InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
-            if (flags and grant != 0) {
-                try {
-                    content.requestPermission()
-                } catch (e: Exception) {
-                    return@createWrapper false
-                }
-            }
-            endSelection()
-            host?.onFiles(listOf(content.contentUri))
-            true
-        }
-    }
-
-    private fun terminalConnection(): InputConnection {
+        outAttrs.contentMimeTypes = arrayOf("image/*")
         return object : BaseInputConnection(this, false) {
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 val committed = text?.toString()?.takeIf { it.isNotEmpty() } ?: return true
@@ -899,6 +884,19 @@ class TerminalView(context: Context) : View(context) {
 
             override fun sendKeyEvent(event: KeyEvent): Boolean {
                 if (event.action == KeyEvent.ACTION_DOWN) dispatchKey(event)
+                return true
+            }
+
+            override fun commitContent(content: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
+                if (flags and InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION != 0) {
+                    try {
+                        content.requestPermission()
+                    } catch (e: Exception) {
+                        return false
+                    }
+                }
+                endSelection()
+                host?.onFiles(listOf(content.contentUri))
                 return true
             }
         }

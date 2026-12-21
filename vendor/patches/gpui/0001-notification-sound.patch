@@ -1,0 +1,22 @@
+A system notification says whether it sounds: `sound`, read by the
+macOS and Windows backends, which play none — Windows writes
+`<audio silent="true"/>` into every toast and macOS sets no sound. A sound
+of the notification's own, not one the app plays, so Focus and Do Not
+Disturb silence it like any other.
+
+Not upstream as of gpui a923622 (2026-12-20). Drop it with the other three
+notification-sound patches (gpui-component, gpui_platform_macos 0002,
+gpui_platform_windows) if GPUI brings a sound of its own.
+
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -731,6 +731,9 @@
+     /// Buttons offered on the notification. Platforms that cannot display
+     /// action buttons show the notification without them.
+     pub actions: Vec<SystemNotificationAction>,
++    /// Whether the platform's default notification sound plays with it.
++    /// The system still silences it under Focus or Do Not Disturb.
++    pub sound: bool,
+ }
+ 
+ /// A button offered on a [`SystemNotification`].

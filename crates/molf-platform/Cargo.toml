@@ -10,14 +10,16 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-# getuid(2) for the runtime directory; pipe2(2) and poll(2) for `wake`;
-# gethostname(2) for `host`; signals, groups and `fork` for `process`;
-# getifaddrs(3) for `net`.
-libc.workspace = true
 tracing.workspace = true
 # The one subscriber of each molf process: the window's and the
 # server's install the same one.
 tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# getuid(2) for the runtime directory; pipe2(2) and poll(2) for `wake`;
+# gethostname(2) for `host`; signals, groups and `fork` for `process`;
+# getifaddrs(3) for `net`.
+libc.workspace = true
 
 # The user's login session as systemd keeps it (`user_session`): a
 # client of the session bus, never a service on it; one deadline over the

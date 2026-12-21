@@ -14,7 +14,9 @@ use gpui_kit::component::{
     popover::Popover,
     v_flex,
 };
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, SharedString, WeakEntity, div, prelude::*};
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, App, SharedString, TestSupportExt as _, WeakEntity, div, prelude::*,
+};
 use molf_core::activity::{Kind, Scope, Source, What};
 use molf_layout::WindowId;
 
@@ -105,7 +107,6 @@ pub fn button(
     };
     let spoken = entries.iter().map(|entry| words::of(shell, entry).short).collect::<Vec<_>>().join("; ");
     let trigger = Button::new("activity")
-        .debug_selector(|| "activity".into())
         .ghost()
         .xsmall()
         .accessibility_label(t!("activity-button", entries = spoken))
@@ -157,7 +158,8 @@ fn panel(
                 .child(row::row(entry, &words, Size::Compact, &id, Some(close.clone()), cx))
         });
     v_flex()
-        .debug_selector(|| "activity-list".into())
+        .id("activity-list")
+        .test_support()
         .w(rems_from_px(400.))
         .max_h(rems_from_px(480.))
         .px_1()
@@ -193,7 +195,8 @@ pub fn large(shell: &Shell, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     Some(
         div()
-            .debug_selector(|| "activity-large".into())
+            .id("activity-large")
+            .test_support()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -212,7 +215,8 @@ pub fn dot(kind: Option<Kind>, id: String, cx: &App) -> Option<AnyElement> {
     let kind = kind?;
     Some(
         div()
-            .debug_selector(move || id.clone())
+            .id(SharedString::from(id))
+            .test_support()
             .flex_none()
             .child(Icon::new(row::glyph(kind)).size_3().text_color(row::color(kind, cx)))
             .into_any_element(),

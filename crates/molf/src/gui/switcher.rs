@@ -14,7 +14,7 @@ use molf_keymap::actions::switcher::ShowHere;
 use molf_layout::Place;
 
 use super::{
-    palette::{Needle, fuzzy_score, haystack},
+    palette::{Needle, fuzzy_score, haystack, shortcut},
     shell,
 };
 use crate::gui::scale::{rems_from_px, scaled_px};
@@ -130,9 +130,7 @@ impl Render for Switcher {
                     .footer(|_, window, cx| {
                         // The key as it is bound now, since it is the
                         // person's to change.
-                        let key = window.bindings_for_action(&ShowHere).last().map(|binding| {
-                            binding.keystrokes().iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
-                        });
+                        let key = window.bindings_for_action(&ShowHere).last().map(|binding| shortcut(binding, cx));
                         let help = match key {
                             Some(key) => t!("switcher-help", key = key),
                             None => t!("switcher-help-unbound"),

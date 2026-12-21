@@ -85,7 +85,7 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, stop_all: bool, json: bool) -> i32 
         let platform = Platform::current();
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), platform);
         i18n::select(&settings.settings().appearance.language);
-        themes::apply(&settings.settings().appearance, cx.window_appearance(), cx);
+        themes::apply(&settings.settings().appearance, cx);
         // Written only when they differ; they are what makes the files
         // checkable in an editor. Off this thread: nothing on screen
         // waits for them.

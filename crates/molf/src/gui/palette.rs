@@ -9,8 +9,8 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global, SharedString, Window, div,
-    prelude::*,
+    Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global, KeyBinding, SharedString,
+    Window, div, prelude::*,
 };
 use molf_keymap::{COMMANDS, Need};
 use serde_json::Value;
@@ -118,11 +118,11 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
             let (id, args) = &invocation;
             let action = cx.build_action(id, args.clone()).ok();
             let available =
-                action.as_ref().is_some_and(|action| window.is_action_available_in(action.as_ref(), &origin));
+                action.as_ref().is_some_and(|action| window.is_action_available_in(action.as_ref(), &origin, cx));
             let shortcut = action
                 .as_ref()
                 .and_then(|action| window.highest_precedence_binding_for_action_in(action.as_ref(), &origin))
-                .map(|binding| binding.keystrokes().iter().map(ToString::to_string).collect::<Vec<_>>().join(" "))
+                .map(|binding| shortcut(&binding, cx))
                 .unwrap_or_default()
                 .into();
             // What the command needs comes from where it is declared.
@@ -151,6 +151,12 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
         let handle = search.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
     });
+}
+
+/// A binding's keys in words, as this system writes them.
+pub(in crate::gui) fn shortcut(binding: &KeyBinding, cx: &App) -> String {
+    let os = cx.platform_info().os;
+    binding.keystrokes().iter().map(|key| key.display(os).to_string()).collect::<Vec<_>>().join(" ")
 }
 
 /// Why a command that needs `requires` cannot run in `window`, or `None`

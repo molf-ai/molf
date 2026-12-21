@@ -5,11 +5,13 @@
 //! takes `~/.ssh` from the password database, not from `$HOME`, so a test
 //! cannot put it there.
 //!
-//! The far side has a home of its own under the test's root, where the
+//! The far side has a home of its own under the host's root, where the
 //! window expects `molf-server`, and the directories of its daemon
 //! are the test's too: `sshd` runs every command through a script that adds
 //! them to `proxy`, so the test never meets the person's own daemon in
-//! `/tmp/molf-UID`.
+//! `/tmp/molf-UID`. Its `PATH` leaves out every directory with a
+//! `molf-server` in it: a person who tests molf has it installed, and the
+//! window would find that one over there.
 
 use std::{
     net::TcpListener,
@@ -23,12 +25,28 @@ use crate::procs::Proc;
 
 pub struct Sshd {
     _sshd: Proc,
+    /// Everything of the host; gone with it.
+    root: PathBuf,
+    /// The `molf-server` it stands for, `molf-hold` beside it.
+    server: PathBuf,
+    /// Its keys (`id` is the client's) and the client's `config`.
+    pub ssh: PathBuf,
     /// The directory with the `ssh` wrapper, for the window's `PATH`.
     pub bin: PathBuf,
     /// The far side's home: `.molf/server/<build>/molf-server` lives here.
     pub home: PathBuf,
     /// The far daemon's directories.
     pub dirs: Dirs,
+}
+
+/// How this build's `molf-server` is there before the window comes.
+pub enum Server {
+    /// Where a window puts it.
+    Put,
+    /// On the far side's `PATH`, as a package puts it.
+    Installed,
+    /// Not at all.
+    Missing,
 }
 
 /// What `ssh` knows the far side by.
@@ -74,15 +92,21 @@ pub fn locked_copy(from: &Path, to: &Path, passphrase: &str) {
 }
 
 impl Sshd {
-    /// Started under `root`, with `server` — this build's `molf-server` —
-    /// put where the window looks for it on the far side.
-    pub fn start(root: &Path, server: &Path) -> Sshd {
-        Self::start_with(root, server, "")
+    /// A host with `server`, the `molf-server` under test, on it as `there`
+    /// says.
+    pub fn start(server: &Path, there: Server) -> Sshd {
+        Self::start_with(server, there, "")
     }
 
-    /// [`start`], the client's key behind `passphrase`: `ssh` then asks
+    /// [`Sshd::start`], the client's key behind `passphrase`: `ssh` then asks
     /// for it, through the window's `SSH_ASKPASS`.
-    pub fn start_with(root: &Path, server: &Path, passphrase: &str) -> Sshd {
+    pub fn start_with(server: &Path, there: Server, passphrase: &str) -> Sshd {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static SERIAL: AtomicU32 = AtomicU32::new(0);
+        // Short: a socket path is capped, and the far daemon's is under it.
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        let root = PathBuf::from(format!("/tmp/molf-far-{}-{serial}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         let ssh = root.join("ssh");
         std::fs::create_dir_all(&ssh).unwrap();
         let (host_key, user_key) = (ssh.join("host_key"), ssh.join("id"));
@@ -91,24 +115,36 @@ impl Sshd {
         std::fs::copy(user_key.with_extension("pub"), ssh.join("authorized_keys")).unwrap();
 
         let home = root.join("far-home");
-        // The far daemon's directories, short: a socket path is capped.
+        std::fs::create_dir_all(&home).unwrap();
         let dirs = Dirs::new(root.join("far-c"), root.join("far-s"), root.join("far-r"));
-        let build = String::from_utf8(Command::new(server).arg("version").output().unwrap().stdout).unwrap();
-        let place = home.join(".molf/server").join(build.trim());
-        std::fs::create_dir_all(&place).unwrap();
-        std::fs::copy(server, place.join("molf-server")).unwrap();
-        // The holder its sessions run under, beside it.
-        std::fs::copy(server.with_file_name("molf-hold"), place.join("molf-hold")).unwrap();
+        let installed = root.join("installed");
+        std::fs::create_dir_all(&installed).unwrap();
+        let place = match there {
+            Server::Put => Some(put_place(server, &home)),
+            Server::Installed => Some(installed.clone()),
+            Server::Missing => None,
+        };
+        if let Some(place) = place {
+            std::fs::create_dir_all(&place).unwrap();
+            // The holder its sessions run under, beside it.
+            for name in ["molf-server", "molf-hold"] {
+                std::fs::copy(server.with_file_name(name), place.join(name)).unwrap();
+            }
+        }
 
-        // Every command over there: this home, and `proxy` on the test's
-        // directories.
+        // Every command over there: this home, this `PATH`, and `proxy` on
+        // the test's directories.
         let flags = dirs.as_args().join(" ");
+        let here = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::split_paths(&here).filter(|dir| !dir.join("molf-server").exists());
+        let path = std::env::join_paths(std::iter::once(installed).chain(path)).expect("entries of a PATH");
         let remote = ssh.join("remote");
         write(
             &remote,
             &format!(
-                "#!/bin/sh\nexport HOME='{}'\ncmd=$(printf '%s' \"$SSH_ORIGINAL_COMMAND\" | sed 's|proxy|proxy {flags}|')\nexec /bin/sh -c \"$cmd\"\n",
-                home.display()
+                "#!/bin/sh\nexport HOME='{}'\nexport PATH='{}'\ncmd=$(printf '%s' \"$SSH_ORIGINAL_COMMAND\" | sed 's|proxy|proxy {flags}|')\nexec /bin/sh -c \"$cmd\"\n",
+                home.display(),
+                path.display()
             ),
             0o755,
         );
@@ -149,17 +185,37 @@ impl Sshd {
         crate::wait_until("sshd listening", crate::SOON, || {
             std::net::TcpStream::connect(("127.0.0.1", port)).ok().map(drop)
         });
-        Sshd { _sshd: sshd, bin, home, dirs }
+        Sshd { _sshd: sshd, root, server: server.to_path_buf(), ssh, bin, home, dirs }
     }
+
+    /// Where a window puts this build's server over there.
+    pub fn put_server(&self) -> PathBuf {
+        put_place(&self.server, &self.home).join("molf-server")
+    }
+
+    /// Writes the far daemon's `daemon.json`, before it starts. Without a
+    /// name in it the far side calls itself as this machine does.
+    pub fn daemon_json(&self, json: &str) {
+        std::fs::create_dir_all(&self.dirs.config).expect("the root is writable");
+        std::fs::write(self.dirs.daemon_file(), json).expect("the root is writable");
+    }
+
+    /// Waits until the window's `proxy` started a daemon over there.
+    pub fn wait_daemon(&self) {
+        crate::wait_until("a daemon over ssh", crate::STARTUP, || self.dirs.socket().exists().then_some(()));
+    }
+}
+
+fn put_place(server: &Path, home: &Path) -> PathBuf {
+    let version = Command::new(server).arg("version").output().expect("the server under test runs");
+    let build = String::from_utf8(version.stdout).expect("a build id is text");
+    home.join(".molf/server").join(build.trim())
 }
 
 impl Drop for Sshd {
     /// The far daemon goes with the test, as this machine's does.
     fn drop(&mut self) {
-        let server = self.home.join(".molf/server");
-        let Some(found) = std::fs::read_dir(&server).ok().and_then(|mut d| d.next()).and_then(Result::ok) else {
-            return;
-        };
-        let _ = Command::new(found.path().join("molf-server")).arg("stop").args(self.dirs.as_args()).output();
+        let _ = Command::new(&self.server).arg("stop").args(self.dirs.as_args()).output();
+        let _ = std::fs::remove_dir_all(&self.root);
     }
 }

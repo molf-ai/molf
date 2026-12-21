@@ -179,7 +179,7 @@ pub fn env_var(pid: u32, name: &str) -> Option<String> {
     let mut page = vec![0u8; 4096 - at % 4096];
     loop {
         read_memory(&process, at, &mut page)?;
-        units.extend(page.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])));
+        units.extend(page.as_chunks().0.iter().copied().map(u16::from_le_bytes));
         if units.windows(2).any(|pair| pair == [0, 0]) || units.len() > 512 * 1024 {
             break;
         }
@@ -291,7 +291,7 @@ fn read_parameter(pid: u32, offset: usize) -> Option<OsString> {
     }
     let mut text = vec![0u8; bytes];
     read_memory(&process, buffer, &mut text)?;
-    let wide: Vec<u16> = text.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+    let wide: Vec<u16> = text.as_chunks().0.iter().copied().map(u16::from_le_bytes).collect();
     Some(OsString::from_wide(&wide))
 }
 

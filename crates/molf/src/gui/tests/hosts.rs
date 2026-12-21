@@ -125,20 +125,17 @@ fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    for selector in ["session-1", "session-1-1", "session-1-2"] {
-        center(&mut vcx, selector);
+    for row in ["session-1", "session-1-1", "session-1-2"] {
+        assert!(has(cx, window, row), "{row}");
     }
-    assert!(vcx.debug_bounds("activity").is_none(), "all is well: nothing to say");
+    assert!(!has(cx, window, "activity"), "all is well: nothing to say");
     let order = |cx: &mut TestAppContext| {
         cx.update(|cx| shell::shell(cx).read(cx).sessions().iter().map(|(k, _)| (k.host, k.id)).collect::<Vec<_>>())
     };
     assert_eq!(order(cx), vec![(0, 1), (1, 1), (1, 2)]);
 
     // devbox's second row onto this machine's: after it, and it stays.
-    let row = center(&mut vcx, "session-1-2");
-    let here = center(&mut vcx, "session-1");
-    drag(&mut vcx, row, here);
+    drag_onto(cx, window, "session-1-2", "session-1");
     assert_eq!(order(cx), vec![(0, 1), (1, 2), (1, 1)]);
     let saved = cx.update(|cx| shell::shell(cx).read(cx).dirs().windows_state_file());
     cx.update(|cx| shell::shell(cx).read(cx).flush_for_tests());
@@ -239,13 +236,11 @@ fn an_ssh_question_is_a_sheet_in_the_window(cx: &mut TestAppContext) {
     let window = cx.windows()[0];
     let askpass = ask(cx, 1, "slow-devbox");
     assert!(Others::get(cx, "slow-devbox").0.asking.get(), "the wait is paused");
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    assert!(vcx.debug_bounds("ask-sheet").is_some(), "the sheet is up");
-    vcx.simulate_input("open-sesame");
-    vcx.simulate_keystrokes("enter");
-    vcx.run_until_parked();
+    assert!(has(cx, window, "ask-sheet"), "the sheet is up");
+    cx.simulate_input(window, "open-sesame");
+    cx.simulate_keystrokes(window, "enter");
     assert_eq!(read_answer(&askpass).as_deref(), Some("open-sesame"));
-    assert!(vcx.debug_bounds("ask-sheet").is_none(), "answered: gone");
+    assert!(!has(cx, window, "ask-sheet"), "answered: gone");
     assert!(!Others::get(cx, "slow-devbox").0.asking.get(), "and the wait runs again");
 }
 
@@ -378,17 +373,14 @@ fn a_host_is_renamed_and_removed_from_its_page(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| shell::shell(cx).read(cx).settings_host()) == 1);
 
     press(cx, settings, "host-name");
-    let mut vcx = VisualTestContext::from_window(settings, cx);
-    vcx.simulate_keystrokes("secondary-a");
-    vcx.simulate_input("studio");
-    vcx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.simulate_keystrokes(settings, "secondary-a");
+    cx.simulate_input(settings, "studio");
+    cx.simulate_keystrokes(settings, "enter");
     let json = devbox.0.daemon_json.borrow().clone().expect("devbox was asked for its daemon.json");
     assert_eq!(json["name"], serde_json::json!("studio"));
 
     press(cx, settings, "host-remove");
     press(cx, settings, "host-remove-confirm");
-    cx.run_until_parked();
     let hosts = cx.update(|cx| shell::shell(cx).read(cx).settings().hosts.clone());
     assert!(hosts.is_empty(), "{hosts:?}");
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).hosts()), vec![0]);
@@ -402,15 +394,12 @@ fn a_host_is_added_only_once_it_answers(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let hosts = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).settings().hosts.clone());
     let open = |cx: &mut TestAppContext| {
-        VisualTestContext::from_window(window, cx)
-            .update(|window, cx| crate::gui::host::add::open_add(None, window, cx));
-        cx.run_until_parked();
+        act(cx, window, |window, cx| crate::gui::host::add::open_add(None, window, cx));
     };
 
     open(cx);
     cx.simulate_input(window, "bad-rednte");
     cx.simulate_keystrokes(window, "enter");
-    cx.run_until_parked();
     assert!(has(cx, window, "add-host-failed"), "the typo is said");
     assert!(hosts(cx).is_empty(), "nothing was added");
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).hosts()), vec![0], "the link tried is gone");
@@ -420,7 +409,6 @@ fn a_host_is_added_only_once_it_answers(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "tab");
     cx.simulate_input(window, "studio");
     cx.simulate_keystrokes(window, "enter");
-    cx.run_until_parked();
     assert!(!dialog_open(cx, window), "the dialog closes once it is in");
     assert_eq!(hosts(cx), vec!["rednite".to_string()]);
     let rednite = Others::get(cx, "rednite");
@@ -437,18 +425,15 @@ fn a_copy_of_the_server_outlives_its_dialog_and_can_be_stopped(cx: &mut TestAppC
     use molf_core::activity::{Act, Kind};
     let window = start(cx, 1);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.platform = Some("Plan9 mips".into())));
-    VisualTestContext::from_window(window, cx).update(|window, cx| crate::gui::host::add::open_add(None, window, cx));
-    cx.run_until_parked();
+    act(cx, window, |window, cx| crate::gui::host::add::open_add(None, window, cx));
     cx.simulate_input(window, "bare-slow-devbox");
     cx.simulate_keystrokes(window, "enter");
-    cx.run_until_parked();
     let bare = Others::get(cx, "bare-slow-devbox");
     assert_eq!(bare.0.installs.get(), 1);
     let hosts = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).settings().hosts.clone());
     assert!(hosts(cx).is_empty(), "not the window's while the dialog asks");
 
     cx.simulate_keystrokes(window, "escape");
-    cx.run_until_parked();
     assert!(!dialog_open(cx, window));
     assert_eq!(hosts(cx), vec!["bare-slow-devbox".to_string()]);
     assert_eq!(bare.0.installs_stopped.get(), 0, "closing is not stopping");
@@ -472,13 +457,11 @@ fn a_copy_of_the_server_outlives_its_dialog_and_can_be_stopped(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_host_without_molf_gets_its_name_once_molf_is_there(cx: &mut TestAppContext) {
     let window = start(cx, 1);
-    VisualTestContext::from_window(window, cx).update(|window, cx| crate::gui::host::add::open_add(None, window, cx));
-    cx.run_until_parked();
+    act(cx, window, |window, cx| crate::gui::host::add::open_add(None, window, cx));
     cx.simulate_input(window, "bare-mac");
     cx.simulate_keystrokes(window, "tab");
     cx.simulate_input(window, "studio");
     cx.simulate_keystrokes(window, "enter");
-    cx.run_until_parked();
     assert!(!dialog_open(cx, window), "it is in");
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).said.clone()), Vec::<String>::new(), "no notice");
 
@@ -505,13 +488,10 @@ fn a_host_is_reached_another_way(cx: &mut TestAppContext) {
         let shell = shell::shell(cx).read(cx);
         shell.hosts().into_iter().find(|c| shell.host_key(*c) == "devbox").unwrap()
     });
-    VisualTestContext::from_window(window, cx)
-        .update(|window, cx| crate::gui::host::add::open_add(Some(devbox), window, cx));
-    cx.run_until_parked();
+    act(cx, window, |window, cx| crate::gui::host::add::open_add(Some(devbox), window, cx));
     cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, "root@100.94.12.7");
     cx.simulate_keystrokes(window, "enter");
-    cx.run_until_parked();
     let settings = cx.update(|cx| shell::shell(cx).read(cx).settings().clone());
     assert_eq!(settings.hosts, ["a", "root@100.94.12.7", "b"]);
     assert_eq!(settings.voice.host.as_deref(), Some("root@100.94.12.7"));
@@ -572,7 +552,6 @@ fn another_hosts_daemon_of_another_build_is_replaced_on_the_persons_word(cx: &mu
     assert_eq!(devbox.0.replaced.get(), 0, "nothing replaced behind the person's back");
     press(cx, window, "activity");
     press(cx, window, "activity-0-act-0");
-    cx.run_until_parked();
     assert_eq!(devbox.0.replaced.get(), 1);
     assert_eq!(state(cx), crate::gui::host::link::LinkState::Connected);
 }
@@ -600,20 +579,16 @@ fn the_top_bar_says_every_hosts_problems(cx: &mut TestAppContext) {
 fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let open = |cx: &mut TestAppContext| {
-        VisualTestContext::from_window(window, cx)
-            .update(|window, cx| crate::gui::host::add::open_add(None, window, cx));
-        cx.run_until_parked();
+        act(cx, window, |window, cx| crate::gui::host::add::open_add(None, window, cx));
     };
     open(cx);
     cx.simulate_input(window, "bad-rednte");
     cx.simulate_keystrokes(window, "enter");
-    cx.run_until_parked();
     assert!(has(cx, window, "add-host-said"), "ssh's words in their block");
 
     cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, "mute-box");
     cx.simulate_keystrokes(window, "enter");
-    cx.run_until_parked();
     assert!(has(cx, window, "add-host-failed"));
     assert!(!has(cx, window, "add-host-said"), "molf's reason is not ssh's");
 }

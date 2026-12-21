@@ -24,9 +24,9 @@ use std::{
 
 use gpui_kit::{
     App, Bounds, Element, ElementId, ElementInputHandler, Entity, FocusHandle, Font, FontStyle, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Point,
-    ShapedLine, SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline,
-    point, px, relative, rgb, size,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point, ShapedLine,
+    SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline, point, px,
+    relative, rgb, size,
 };
 use molf_client::{
     grid::RowText,
@@ -313,13 +313,6 @@ impl TerminalElement {
         cache: Rc<RefCell<RowCache>>,
     ) -> Self {
         Self { view, focus, snapshot, geometry, cache }
-    }
-}
-
-impl IntoElement for TerminalElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 

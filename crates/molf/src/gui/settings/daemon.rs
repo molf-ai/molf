@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use super::{
     SettingsView, daemon_set, mono,
-    widgets::{Colors, card, choice, danger_button, note, row, select, switch, tag},
+    widgets::{Colors, card, choice, danger_button, note, row, select_drawn, switch, tag},
     with_shell,
 };
 use crate::gui::scale::rems_from_px;
@@ -141,18 +141,14 @@ impl SettingsView {
                 div().font_family(font.clone()).text_size(rems_from_px(13.)).child(path.clone()).into_any_element()
             }
         };
+        let by_login = format!("{} · {}", t!("settings-shell-login"), login);
+        let spoken = current.clone().unwrap_or_else(|| by_login.clone()).into();
         let shells = machine.shells;
         let view = cx.entity();
-        let shell_select = select(colors, "shell", 300., shown, move |mut menu, _, _| {
-            menu = menu.item(choice(
-                format!("{} · {}", t!("settings-shell-login"), login),
-                current.is_none(),
-                |_, cx| {
-                    with_shell(cx, |shell, cx| {
-                        shell.edit_daemon(vec![daemon_set(&["terminal", "shell"], Value::Null)], cx)
-                    })
-                },
-            ));
+        let shell_select = select_drawn(colors, "shell", 300., 32., spoken, shown, move |mut menu, _, _| {
+            menu = menu.item(choice(by_login.clone(), current.is_none(), |_, cx| {
+                with_shell(cx, |shell, cx| shell.edit_daemon(vec![daemon_set(&["terminal", "shell"], Value::Null)], cx))
+            }));
             for path in &shells {
                 let picked = path.clone();
                 menu = menu.item(choice(path.clone(), current.as_deref() == Some(path.as_str()), move |_, cx| {
@@ -232,14 +228,12 @@ impl SettingsView {
             crate::gui::shell::Returns::Output => t!("settings-shut-down-about"),
         };
         let stop = (host == crate::gui::table::LOCAL).then(|| {
-            let stop = div().debug_selector(|| "shut-down".into()).child(
-                danger_button(colors, "shut-down", t!("settings-shut-down-button")).disabled(count == 0).on_click(
-                    |_, window, cx| {
-                        let asks = window.window_handle();
-                        with_shell(cx, move |shell, cx| shell.shut_down_daemon(Some(asks), cx));
-                    },
-                ),
-            );
+            let stop = danger_button(colors, "shut-down", t!("settings-shut-down-button"))
+                .disabled(count == 0)
+                .on_click(|_, window, cx| {
+                    let asks = window.window_handle();
+                    with_shell(cx, move |shell, cx| shell.shut_down_daemon(Some(asks), cx));
+                });
             card(colors, [row(colors, t!("settings-shut-down"), Some(about.into()), stop)])
         });
 

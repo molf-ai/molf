@@ -331,8 +331,8 @@ fn icon(marked: Option<Dot>) -> HICON {
             return std::ptr::null_mut();
         }
         let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), size * size * 4);
-        for (to, from) in pixels.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
-            to.copy_from_slice(&[from[2], from[1], from[0], from[3]]);
+        for (to, from) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(rgba.as_chunks::<4>().0) {
+            *to = [from[2], from[1], from[0], from[3]];
         }
         let mask = CreateBitmap(size as i32, size as i32, 1, 1, std::ptr::null());
         let icon_info = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
@@ -395,6 +395,6 @@ mod tests {
         let pixel = |rgba: &[u8], x: usize, y: usize| rgba[(y * 16 + x) * 4..][..4].to_vec();
         assert_eq!(pixel(&plain, 2, 2), pixel(&marked, 2, 2), "the top left is untouched");
         assert_eq!(pixel(&marked, 12, 12), vec![0xf5, 0x9e, 0x0b, 0xff], "the dot");
-        assert!(plain.chunks_exact(4).any(|p| p[3] > 0), "something is drawn");
+        assert!(plain.as_chunks::<4>().0.iter().any(|p| p[3] > 0), "something is drawn");
     }
 }

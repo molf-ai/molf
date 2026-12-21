@@ -28,10 +28,7 @@ fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     hide(cx, 2);
     assert_eq!(terminal_tabs(&model(cx), 0), 1);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let row = center(&mut vcx, "session-2");
-    vcx.simulate_click(row, Modifiers::default());
-    cx.run_until_parked();
+    press(cx, window, "session-2");
     assert_eq!(order(&model(cx)), vec![1, 2], "back, in the list's order");
     assert!(terminal_focused(window, 2, cx));
 }
@@ -46,11 +43,7 @@ fn closing_a_busy_session_hides_its_tab(cx: &mut TestAppContext) {
     daemon.0.busy.borrow_mut().insert(3);
 
     cx.simulate_keystrokes(window, "ctrl-shift-w");
-    let asked = VisualTestContext::from_window(window, cx).update(|window, cx| {
-        use gpui_kit::component::WindowExt as _;
-        window.has_active_dialog(cx)
-    });
-    assert!(!asked, "no question");
+    assert!(!dialog_open(cx, window), "no question");
     assert_eq!(sessions(cx), vec![1, 2, 3], "the session lives on");
     assert_eq!(order(&model(cx)), vec![1, 2], "and its tab is hidden");
     let last = daemon.0.calls.borrow().last().cloned();
@@ -81,10 +74,9 @@ fn delete_in_the_name_field_is_not_stop(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
     let window = start(cx, 3);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let third = center(&mut vcx, "session-3");
-    let first = vcx.debug_bounds("session-1").unwrap();
-    drag(&mut vcx, third, point(first.center().x, first.top() + px(3.)));
+    let third = bounds(cx, window, "session-3").center();
+    let first = bounds(cx, window, "session-1");
+    drag(cx, window, third, point(first.center().x, first.top() + px(3.)));
     assert_eq!(sessions(cx), vec![3, 1, 2]);
     // Moved in the list, and nowhere else: the list's group takes no tab.
     let ws = model(cx);
@@ -94,10 +86,9 @@ fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
     // Let go below the rows, near the bottom edge of the list's group: still
     // the list's, not a split under it.
     let list_group = ws.find_tab(ws.windows()[0].list_tab().unwrap()).unwrap().1;
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let second = center(&mut vcx, "session-2");
-    let body = vcx.debug_bounds(leak(format!("body-{}", list_group.0))).unwrap();
-    drag(&mut vcx, second, point(body.center().x, body.bottom() - px(10.)));
+    let second = bounds(cx, window, "session-2").center();
+    let body = bounds(cx, window, ("body", list_group.0));
+    drag(cx, window, second, point(body.center().x, body.bottom() - px(10.)));
     let ws = model(cx);
     assert_eq!(terminal_groups(&ws, 0), 1);
     assert!(ws.windows()[0].groups().any(|g| g.only_list()));
@@ -110,12 +101,8 @@ fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
 fn a_row_dropped_on_an_edge_splits(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     hide(cx, 2);
-    let ws = model(cx);
-    let body = body_selector(&ws, 0);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let row = center(&mut vcx, "session-2");
-    let body = vcx.debug_bounds(body).unwrap();
-    drag(&mut vcx, row, point(body.right() - px(10.), body.center().y));
+    let terminals = body(&model(cx), 0);
+    drag_to_right_edge(cx, window, "session-2", terminals);
     let ws = model(cx);
     assert_eq!(terminal_groups(&ws, 0), 2);
     assert_eq!(ws.windows()[0].active().tabs()[0].session().unwrap(), SessionId::new(0, 2));
@@ -132,9 +119,9 @@ fn reset_name_gives_the_folder_back(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "enter");
     let name = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).sessions()[0].1.name.clone());
     assert_eq!(name(cx), "build");
-    VisualTestContext::from_window(window, cx)
-        .update(|window, cx| window.dispatch_action(Box::new(molf_keymap::actions::sessions::ResetName), cx));
-    cx.run_until_parked();
+    act(cx, window, |window, cx| {
+        window.dispatch_action(Box::new(molf_keymap::actions::sessions::ResetName), cx);
+    });
     assert_eq!(name(cx), "session 1");
 }
 
@@ -148,10 +135,7 @@ fn a_row_open_elsewhere_raises_that_window(cx: &mut TestAppContext) {
     let (first, second) = (ws.windows()[0].id, ws.windows()[1].id);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.apply(cx, |ws| ws.set_active_window(first).unwrap())));
     cx.run_until_parked();
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let row = center(&mut vcx, "session-2");
-    vcx.simulate_click(row, Modifiers::default());
-    cx.run_until_parked();
+    press(cx, window, "session-2");
     let ws = model(cx);
     assert_eq!(ws.active_window(), second);
     assert_eq!(ws.find_tab(ws.tab_of(SessionId::new(0, 2)).unwrap()).unwrap().0, second, "not moved");
@@ -164,12 +148,7 @@ fn the_list_moves_like_a_tab_and_takes_terminals(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     let ws = model(cx);
     let list = ws.windows()[0].list_tab().expect("the first window shows its list");
-    let list_tab = leak(format!("tab-{}", list.0));
-    let body = body_selector(&ws, 0);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let from = center(&mut vcx, list_tab);
-    let body = vcx.debug_bounds(body).unwrap();
-    drag(&mut vcx, from, point(body.right() - px(10.), body.center().y));
+    drag_to_right_edge(cx, window, ("tab", list.0), body(&ws, 0));
     let ws = model(cx);
     let Node::Split(split) = ws.windows()[0].root() else { panic!("{:#?}", ws.windows()[0].root()) };
     let last = split.children.last().unwrap();
@@ -177,11 +156,7 @@ fn the_list_moves_like_a_tab_and_takes_terminals(cx: &mut TestAppContext) {
 
     // A terminal onto the middle of the list's group: a tab beside the list.
     let (_, list_group) = ws.find_tab(list).unwrap();
-    let tab = tab_selector(&ws, 2);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let from = center(&mut vcx, tab);
-    let target = vcx.debug_bounds(leak(format!("body-{}", list_group.0))).unwrap();
-    drag(&mut vcx, from, target.center());
+    drag_onto(cx, window, tab(&ws, 2), ("body", list_group.0));
     let ws = model(cx);
     assert_eq!(ws.find_tab(ws.tab_of(SessionId::new(0, 2)).unwrap()).unwrap().1, list_group);
 }
@@ -192,20 +167,15 @@ fn the_list_moves_like_a_tab_and_takes_terminals(cx: &mut TestAppContext) {
 fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-n");
-    cx.run_until_parked();
     let ws = model(cx);
     let torn = ws.windows()[1].id;
     assert!(ws.reattach_target(torn).is_some(), "the torn window has somewhere to go back");
 
     // Its "Bring here" in the first window's list pulls the session back:
     // shown on hover.
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let row = center(&mut vcx, "session-2");
-    vcx.simulate_mouse_move(row, None, Modifiers::default());
-    let bring = center(&mut vcx, "bring-2");
-    vcx.simulate_mouse_move(bring, None, Modifiers::default());
-    vcx.simulate_click(bring, Modifiers::default());
-    cx.run_until_parked();
+    assert!(!has(cx, window, "bring-2"));
+    act(cx, window, |window, cx| window.hover("session-2", cx));
+    press(cx, window, "bring-2");
     let ws = model(cx);
     assert_eq!(ws.windows().len(), 1, "the torn window lost its terminal and closed");
     assert_eq!(terminal_tabs(&ws, 0), 2);
@@ -229,7 +199,7 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
     }
     cx.simulate_keystrokes(window, "delete");
     let focus = |cx: &mut TestAppContext| {
-        VisualTestContext::from_window(window, cx).update(|window, cx| {
+        act(cx, window, |window, cx| {
             use gpui_kit::component::WindowExt as _;
             (window.has_active_dialog(cx), window.focused(cx))
         })

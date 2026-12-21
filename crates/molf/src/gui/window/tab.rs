@@ -72,7 +72,6 @@ impl WindowView {
         let targets = targets.clone();
         let hover = theme.secondary_hover;
         control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
-            .debug_selector(move || format!("tab-{}", tab_id.0))
             .flex_none()
             .max_w(rems_from_px(220.))
             .px_3()
@@ -108,7 +107,6 @@ impl WindowView {
             }))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
-                    .debug_selector(move || format!("close-{}", tab_id.0))
                     .p(rems_from_px(2.))
                     .rounded(rems_from_px(3.))
                     .text_color(theme.muted_foreground)

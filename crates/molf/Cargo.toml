@@ -8,6 +8,11 @@ publish.workspace = true
 name = "molf"
 path = "src/main.rs"
 
+[features]
+# A running window driven by commands from outside, for whoever looks at a
+# change: GPUI Kit's driver. Debug builds only, and never in the package.
+driver = ["gpui-kit/driver"]
+
 [dependencies]
 gpui-kit = { workspace = true, features = ["component", "assets"] }
 futures.workspace = true
@@ -52,10 +57,10 @@ image = { version = "0.25", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # The pairing code for the phone: the window draws its modules, the
 # terminal prints them as half blocks.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 
-# The tray as a StatusNotifierItem: D-Bus through the zbus GPUI
-# already brings, driven by async-io rather than a tokio runtime of its own.
+# The tray as a StatusNotifierItem, driven by async-io rather than a tokio
+# runtime of its own. It brings a zbus of its own, a major behind ours.
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 # Agent notifications with an icon, replaced and taken back per session:

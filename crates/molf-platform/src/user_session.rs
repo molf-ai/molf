@@ -102,11 +102,11 @@ mod linux {
     }
 
     async fn read(bus: &Address) -> zbus::Result<Vec<String>> {
-        let connection = connection::Builder::address(bus.clone())?.build().await?;
+        let connection = connection::Builder::address(bus.clone()).build().await?;
         let manager: Proxy<'_> = proxy::Builder::new(&connection)
-            .destination("org.freedesktop.systemd1")?
-            .path("/org/freedesktop/systemd1")?
-            .interface("org.freedesktop.systemd1.Manager")?
+            .destination("org.freedesktop.systemd1")
+            .path("/org/freedesktop/systemd1")
+            .interface("org.freedesktop.systemd1.Manager")
             // One read, not a cache kept up to date by signals.
             .cache_properties(CacheProperties::No)
             .build()
@@ -174,14 +174,11 @@ mod linux {
             assert!(manager.environment().is_err(), "no manager on the bus yet");
 
             let environment = vec!["WAYLAND_DISPLAY=wayland-1".to_string(), "GTK_PATH=/a b=c".to_string()];
-            let _served = zbus::blocking::connection::Builder::address(address.as_str())
-                .unwrap()
+            let serving = connection::Builder::address(address.as_str())
                 .name("org.freedesktop.systemd1")
-                .unwrap()
                 .serve_at("/org/freedesktop/systemd1", Manager(environment))
-                .unwrap()
-                .build()
-                .unwrap();
+                .build();
+            let _served = zbus::block_on(serving).unwrap();
             assert_eq!(
                 manager.environment().unwrap(),
                 Some(vec![("WAYLAND_DISPLAY".into(), "wayland-1".into()), ("GTK_PATH".into(), "/a b=c".into())])

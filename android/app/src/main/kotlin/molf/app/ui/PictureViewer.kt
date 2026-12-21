@@ -132,8 +132,11 @@ fun PictureViewer(
     // Laid out when there is what to lay out, and again when the screen
     // turns: the core fits a picture that was fitted and keeps the zoom of
     // one that was not.
-    LaunchedEffect(size, here?.width, here?.height) {
-        if (size != IntSize.Zero) at = actions.resized(size.width.toFloat(), size.height.toFloat())
+    // The size this pass was composed with: read inside, a later one would be
+    // laid out twice, by this effect and by its own.
+    val laid = size
+    LaunchedEffect(laid, here?.width, here?.height) {
+        if (laid != IntSize.Zero) at = actions.resized(laid.width.toFloat(), laid.height.toFloat())
     }
     val description = stringResource(R.string.picture_viewer)
     Box(

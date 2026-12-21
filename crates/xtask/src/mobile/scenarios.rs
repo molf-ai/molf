@@ -1,6 +1,5 @@
-//! The scenarios of `mobile-live`, one file each (pairing, the
-//! terminal, managing sessions, selection on the phone and pictures), and
-//! what several of them share: a fresh app paired with a daemon.
+//! The scenarios of `mobile-live`, a file for each subject, and what several
+//! of them share: a fresh app paired with a daemon.
 
 mod background;
 mod manage;

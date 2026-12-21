@@ -19,7 +19,7 @@ use std::{
 use live::{
     SOON,
     app::{App, Options},
-    named, role, wait_until,
+    named, role,
 };
 
 /// A virtual microphone for as long as it lives: a loopback whose sink end
@@ -100,5 +100,5 @@ fn voice() {
     microphone.say(fixture);
     app.key("ctrl+q");
     app.wait_screen(session, "the dictated sentence", |s| s.contains("The birch canoe slid on the smooth planks."));
-    wait_until("the badge gone", SOON, || app.all(&named(role::LABEL, "Transcribing…")).is_empty().then_some(()));
+    app.wait_gone(&named(role::LABEL, "Transcribing…"));
 }

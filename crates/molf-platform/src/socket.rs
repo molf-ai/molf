@@ -120,47 +120,6 @@ fn pour(child: &mut std::process::Child, socket: UnixStream) -> std::io::Result<
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use std::io::{Read, Write};
-
-    /// A child joined to a socket reads from it and writes to it, and the
-    /// end of either side reaches the other: `cat` echoes, sees the input
-    /// close, and its own end reads as the end of the stream.
-    #[test]
-    fn a_joined_child_talks_over_the_socket_and_its_end_is_heard() {
-        let (mut ours, theirs) = super::pair().unwrap();
-        #[cfg(unix)]
-        let cat = std::process::Command::new("cat");
-        // Git for Windows' `cat`; the stand has it.
-        #[cfg(windows)]
-        let cat = std::process::Command::new(r"C:\Program Files\Git\usr\bin\cat.exe");
-        let mut child = super::spawn_joined(cat, theirs).unwrap();
-        ours.write_all(b"echo").unwrap();
-        ours.shutdown(std::net::Shutdown::Write).unwrap();
-        let mut got = Vec::new();
-        ours.read_to_end(&mut got).unwrap();
-        assert_eq!(got, b"echo");
-        assert!(child.wait().unwrap().success());
-    }
-
-    /// Both ends carry bytes, and a half-close is seen by the other end as
-    /// the end of the stream — what the ssh proxy's relay rests on.
-    #[test]
-    fn a_pair_carries_bytes_and_a_half_close() {
-        let (mut a, mut b) = super::pair().unwrap();
-        a.write_all(b"ping").unwrap();
-        a.shutdown(std::net::Shutdown::Write).unwrap();
-        let mut got = Vec::new();
-        b.read_to_end(&mut got).unwrap();
-        assert_eq!(got, b"ping");
-        b.write_all(b"pong").unwrap();
-        let mut back = [0u8; 4];
-        a.read_exact(&mut back).unwrap();
-        assert_eq!(&back, b"pong");
-    }
-}
-
 /// How long bytes sent over TCP may stay unacknowledged by the other
 /// machine before the connection is given up, and what an idle one is
 /// probed with ([`notice_a_dead_link`]). A quarter of a minute: a tunnel
@@ -175,7 +134,9 @@ pub const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
 /// with the user timeout set the kernel ends it at the first look that
 /// finds a probe unanswered and the timeout passed, whatever the count of
 /// probes says, so none is set.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const PROBE_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Tells the kernel to give up a TCP connection whose other end stopped
@@ -225,6 +186,47 @@ pub fn notice_a_dead_link(stream: &std::net::TcpStream) -> std::io::Result<()> {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     let _ = stream;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+
+    /// A child joined to a socket reads from it and writes to it, and the
+    /// end of either side reaches the other: `cat` echoes, sees the input
+    /// close, and its own end reads as the end of the stream.
+    #[test]
+    fn a_joined_child_talks_over_the_socket_and_its_end_is_heard() {
+        let (mut ours, theirs) = super::pair().unwrap();
+        #[cfg(unix)]
+        let cat = std::process::Command::new("cat");
+        // Git for Windows' `cat`; the stand has it.
+        #[cfg(windows)]
+        let cat = std::process::Command::new(r"C:\Program Files\Git\usr\bin\cat.exe");
+        let mut child = super::spawn_joined(cat, theirs).unwrap();
+        ours.write_all(b"echo").unwrap();
+        ours.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut got = Vec::new();
+        ours.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"echo");
+        assert!(child.wait().unwrap().success());
+    }
+
+    /// Both ends carry bytes, and a half-close is seen by the other end as
+    /// the end of the stream — what the ssh proxy's relay rests on.
+    #[test]
+    fn a_pair_carries_bytes_and_a_half_close() {
+        let (mut a, mut b) = super::pair().unwrap();
+        a.write_all(b"ping").unwrap();
+        a.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut got = Vec::new();
+        b.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"ping");
+        b.write_all(b"pong").unwrap();
+        let mut back = [0u8; 4];
+        a.read_exact(&mut back).unwrap();
+        assert_eq!(&back, b"pong");
+    }
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "android")))]

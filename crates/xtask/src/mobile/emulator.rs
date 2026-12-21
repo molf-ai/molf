@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The system image the flake composes (flake.nix, `android`).
-const SYSTEM_IMAGE: &str = "system-images;android-36;google_apis;x86_64";
+/// The system image the flake composes (nix/shell.nix, `android`).
+const SYSTEM_IMAGE: &str = "system-images;android-37.0;google_apis;x86_64";
 const AVD: &str = "molf";
 /// An even port between 5554 and 5682, as the emulator requires; away
 /// from the default so a person's own emulator keeps its serial.
@@ -59,19 +59,15 @@ impl TerminalOnScreen {
 }
 
 /// The centre of the node in `dump` whose text or description is
-/// `needle`, or — `by_tag` — whose resource id (a Compose test tag) or
-/// class name ends with it.
+/// `needle`, or — `by_tag` — whose resource id is it: a Compose test
+/// tag, or the id of a view, after its package.
 fn locate(dump: &str, needle: &str, by_tag: bool) -> Option<(i32, i32)> {
     for node in dump.split("<node ") {
         let attr = |name: &str| {
             node.split(&format!(" {name}=\"")).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or("")
         };
-        // uiautomator names a custom view `android.view.View`; the
-        // terminal is the child of Compose's holder of it.
         let matches = if by_tag {
-            attr("resource-id") == needle
-                || attr("resource-id").ends_with(&format!("/{needle}"))
-                || (needle == "TerminalView" && attr("class").ends_with(".ViewFactoryHolder"))
+            attr("resource-id") == needle || attr("resource-id").ends_with(&format!("/{needle}"))
         } else {
             attr("text") == needle || attr("content-desc") == needle
         };
@@ -253,9 +249,7 @@ impl Emulator {
         Err(format!("{text:?} is in no window: {last}"))
     }
 
-    /// The centre of the node whose text or description is `needle`, or —
-    /// `by_tag` — whose resource id (a Compose test tag) or class name
-    /// ends with it.
+    /// [`locate`] on the screen as it is, waited for.
     pub fn find(&self, needle: &str, by_tag: bool) -> Result<(i32, i32), String> {
         let deadline = Instant::now() + SCREEN_WAIT;
         while Instant::now() < deadline {
@@ -284,9 +278,7 @@ impl Emulator {
     }
 
     /// The runtime permissions a person would grant at the prompts,
-    /// granted beforehand and checked: the clearing of a running app
-    /// finishes after `pm clear` returns and takes a grant that landed
-    /// too early with it.
+    /// granted beforehand, and granted again until they are seen to hold.
     pub fn grant_permissions(&self) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {

@@ -25,8 +25,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
-    ScrollWheelEvent, SharedString, Subscription, UTF16Selection, Window, div, prelude::*,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent,
+    SharedString, Subscription, UTF16Selection, Window, div, prelude::*,
 };
 use molf_client::{
     Client, ScreenReplica, Scroller, View as ScrollView, grid,
@@ -793,7 +793,7 @@ impl TerminalView {
 
     /// `terminal::SendKeystroke`: a key the keymap took, handed back.
     fn on_send_keystroke(&mut self, action: &SendKeystroke, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(key) = keys::parse(&action.0) {
+        if let Some(key) = keys::parse(&action.0, cx.platform_info().os) {
             self.send(InputEvent::Key(key), cx);
             cx.emit(TerminalEvent::Typed);
         }
@@ -1091,7 +1091,7 @@ impl Render for TerminalView {
                     .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
                     .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                    .on_scroll_wheel(cx.listener(Self::on_scroll))
+                    .on_scroll(cx.listener(Self::on_scroll))
                     .on_action(cx.listener(Self::on_send_keystroke))
                     .on_action(cx.listener(Self::on_copy))
                     .on_action(cx.listener(Self::on_paste))

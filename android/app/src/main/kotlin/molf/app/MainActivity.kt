@@ -1,11 +1,13 @@
 package molf.app
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 
@@ -15,7 +17,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.i(TAG, "onCreate recreated=${savedInstanceState != null}")
-        enableEdgeToEdge()
+        // The app is dark whatever the system is: light signs on its bars.
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
         setContent { App(bridge) }
         // Only the first creation takes the link: a recreated activity
         // gets the same intent again, and the link is not a second scan.

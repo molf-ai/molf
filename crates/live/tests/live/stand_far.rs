@@ -7,7 +7,11 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use live::{observer::Observer, ssh::Sshd, wait_until};
+use live::{
+    observer::Observer,
+    ssh::{Server, Sshd},
+    wait_until,
+};
 use molf_proto::{Call, CallResult, Spawn, WirePath};
 
 /// Long enough for the stand to build and start its window.
@@ -25,21 +29,17 @@ fn var(name: &str) -> String {
 fn far_side_for_the_windows_stand() {
     let out = PathBuf::from(var("MOLF_FAR_OUT"));
     let (name, typed) = (var("MOLF_FAR_NAME"), var("MOLF_FAR_TYPED"));
-    let root = PathBuf::from(format!("/tmp/molf-far-win-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let sshd = Sshd::start(&root, &PathBuf::from(var("MOLF_FAR_SERVER")));
-    std::fs::create_dir_all(sshd.dirs.daemon_file().parent().unwrap()).unwrap();
-    std::fs::write(sshd.dirs.daemon_file(), format!(r#"{{ "name": "{}" }}"#, live::ssh::HOST)).unwrap();
+    let sshd = Sshd::start(&PathBuf::from(var("MOLF_FAR_SERVER")), Server::Put);
+    sshd.daemon_json(&format!(r#"{{ "name": "{}" }}"#, live::ssh::HOST));
 
     // The stand's `ssh` comes in from QEMU's side of the host's loopback.
-    let config = std::fs::read_to_string(root.join("ssh/config")).unwrap();
+    let config = std::fs::read_to_string(sshd.ssh.join("config")).unwrap();
     let port = config.lines().find_map(|line| line.trim().strip_prefix("Port ")).expect("a port").trim().to_string();
     let user = std::env::var("USER").unwrap_or_default();
     std::fs::create_dir_all(&out).unwrap();
-    std::fs::copy(root.join("ssh/id"), out.join("id")).unwrap();
+    std::fs::copy(sshd.ssh.join("id"), out.join("id")).unwrap();
     // The same key behind a passphrase, for the host that is asked for one.
-    live::ssh::locked_copy(&root.join("ssh/id"), &out.join("id-locked"), PASSPHRASE);
+    live::ssh::locked_copy(&sshd.ssh.join("id"), &out.join("id-locked"), PASSPHRASE);
     let entry = |host: &str, key: &str| {
         format!(
             "Host {host}\r\n  HostName 10.0.2.2\r\n  Port {port}\r\n  User {user}\r\n  IdentityFile ~/.ssh/{key}\r\n  \

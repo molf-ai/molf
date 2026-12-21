@@ -1,7 +1,7 @@
 //! `ssh`'s question as a sheet under the top bar.
 
 use gpui_kit::component::{ActiveTheme as _, h_flex};
-use gpui_kit::{AnyElement, Context, Focusable, SharedString, Window, div, prelude::*};
+use gpui_kit::{AnyElement, Context, Focusable, SharedString, TestSupportExt as _, Window, div, prelude::*};
 
 use super::WindowView;
 use crate::gui::scale::rems_from_px;
@@ -57,7 +57,7 @@ impl WindowView {
         let theme = cx.theme();
         let sheet = v_flex()
             .id("ask-sheet")
-            .debug_selector(|| "ask-sheet".into())
+            .test_support()
             .absolute()
             .top(rems_from_px(28.))
             .left_0()
@@ -107,19 +107,11 @@ impl WindowView {
                                     .text_color(theme.muted_foreground)
                                     .child(SharedString::from(t!("ask-not-kept"))),
                             )
-                            .child(
-                                Button::new("ask-cancel")
-                                    .debug_selector(|| "ask-cancel".into())
-                                    .label(t!("dialog-cancel"))
-                                    .ghost()
-                                    .small()
-                                    .on_click(
-                                        cx.listener(move |this, _, window, cx| this.answer_ask(id, None, window, cx)),
-                                    ),
-                            )
+                            .child(Button::new("ask-cancel").label(t!("dialog-cancel")).ghost().small().on_click(
+                                cx.listener(move |this, _, window, cx| this.answer_ask(id, None, window, cx)),
+                            ))
                             .child(
                                 Button::new("ask-ok")
-                                    .debug_selector(|| "ask-ok".into())
                                     .label(if trust { t!("ask-trust") } else { t!("ask-connect") })
                                     .primary()
                                     .small()

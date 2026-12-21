@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -29,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -125,10 +129,10 @@ fun TerminalScreen(
     pictures: (ULong) -> android.graphics.Bitmap? = { null },
 ) {
     // CTRL and ALT from the rows hold for one next key, typed or tapped.
-    val sticky = remember { mutableStateOf(0) }
-    var line by remember { mutableStateOf("") }
-    val ctrl = sticky.value and 2 != 0
-    val alt = sticky.value and 4 != 0
+    val sticky = remember { mutableIntStateOf(0) }
+    val line = rememberTextFieldState()
+    val ctrl = sticky.intValue and 2 != 0
+    val alt = sticky.intValue and 4 != 0
     var terminal by remember { mutableStateOf<TerminalView?>(null) }
     val keyboardShown = WindowInsets.isImeVisible
     // The keyboard's target is the terminal unless the text line is open.
@@ -193,8 +197,8 @@ fun TerminalScreen(
                             override fun onPaste(text: String) = actions.paste(text)
                             override fun onFiles(uris: List<android.net.Uri>) = onFiles(uris)
                             override fun takeStickyMods(): Int {
-                                val taken = sticky.value
-                                sticky.value = 0
+                                val taken = sticky.intValue
+                                sticky.intValue = 0
                                 return taken
                             }
                         }
@@ -212,14 +216,13 @@ fun TerminalScreen(
         }
         if (textLine) {
             TextLine(
-                value = line,
-                onChange = { line = it },
+                line = line,
                 onSend = {
-                    if (line.isNotEmpty()) {
+                    if (line.text.isNotEmpty()) {
                         terminal?.endSelection()
-                        actions.paste(line)
+                        actions.paste(line.text.toString())
                         actions.key("enter", 0, null)
-                        line = ""
+                        line.clearText()
                     }
                 },
             )
@@ -237,9 +240,9 @@ fun TerminalScreen(
                 // A popup is a key by the same names: `HOME` under ← is
                 // the key, `|` under - is typed.
                 when (if (popup != null) key.popupRole ?: KeyRole.TEXT else key.role) {
-                    KeyRole.CTRL -> sticky.value = sticky.value xor 2
-                    KeyRole.ALT -> sticky.value = sticky.value xor 4
-                    KeyRole.SHIFT -> sticky.value = sticky.value xor 1
+                    KeyRole.CTRL -> sticky.intValue = sticky.intValue xor 2
+                    KeyRole.ALT -> sticky.intValue = sticky.intValue xor 4
+                    KeyRole.SHIFT -> sticky.intValue = sticky.intValue xor 1
                     KeyRole.KEYBOARD -> when {
                         keyboardShown -> terminal?.hideKeyboard()
                         // The keyboard the key brings is the terminal's;
@@ -249,8 +252,8 @@ fun TerminalScreen(
                     }
                     KeyRole.ENGINE, KeyRole.TEXT -> {
                         terminal?.endSelection()
-                        val mods = sticky.value
-                        sticky.value = 0
+                        val mods = sticky.intValue
+                        sticky.intValue = 0
                         actions.extraKey(popup ?: key.key, mods)
                     }
                 }
@@ -264,7 +267,7 @@ fun TerminalScreen(
 /// The thin line with autocorrect and the keyboard's own voice; Enter
 /// sends it as one paste.
 @Composable
-private fun TextLine(value: String, onChange: (String) -> Unit, onSend: () -> Unit) {
+private fun TextLine(line: TextFieldState, onSend: () -> Unit) {
     // Opened means typed in: the field takes the keyboard at once.
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -277,13 +280,12 @@ private fun TextLine(value: String, onChange: (String) -> Unit, onSend: () -> Un
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicTextField(
-            value = value,
-            onValueChange = onChange,
-            singleLine = true,
+            state = line,
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = MaterialTheme.typography.bodyLarge,
             cursorBrush = SolidColor(Ayu.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { onSend() }),
+            onKeyboardAction = { onSend() },
             modifier = Modifier.weight(1f).focusRequester(focus).testTag("text-line"),
         )
         Text(stringResource(R.string.enter_sends), style = MaterialTheme.typography.labelSmall, color = Ayu.dim, fontSize = 11.sp)

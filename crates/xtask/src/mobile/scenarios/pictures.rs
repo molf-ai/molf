@@ -20,7 +20,7 @@ fn base64(data: &[u8]) -> String {
 }
 
 /// Waits until the pixel in the middle of the cell (`col`, `row`) of the
-/// terminal is — or, `not`, is no longer — the picture's colour.
+/// terminal is the picture's colour, or, not `there`, is another.
 fn wait_for_colour(emulator: &Emulator, col: usize, row: usize, there: bool) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut last = (0, 0, 0);
@@ -46,9 +46,9 @@ pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     let term = desk.spawn(&folder, Some("pictures"))?;
     emulator.wait_for_text("pictures")?;
     emulator.tap_text("pictures")?;
-    emulator.wait_for_tag("TerminalView")?;
+    emulator.wait_for_tag("terminal")?;
     // The phone types: the session's size and cell are its own from here.
-    emulator.tap_tag("TerminalView")?;
+    emulator.tap_tag("terminal")?;
     emulator.type_text("clear")?;
     emulator.key(66)?;
     std::thread::sleep(Duration::from_secs(1));
@@ -91,7 +91,7 @@ pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     while emulator.has_tag("picture-viewer")? && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(500));
     }
-    if emulator.has_tag("picture-viewer")? || !emulator.has_tag("TerminalView")? {
+    if emulator.has_tag("picture-viewer")? || !emulator.has_tag("terminal")? {
         return Err("Back did not return from the viewer to the terminal".into());
     }
     wait_for_colour(emulator, 5, 2, true)?;
@@ -100,7 +100,7 @@ pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     // 16 t, the answer is echoed by the terminal's line discipline while
     // nothing reads it.
     let (width, height) = emulator.terminal()?.cell_size();
-    emulator.tap_tag("TerminalView")?;
+    emulator.tap_tag("terminal")?;
     emulator.type_text("clear")?;
     emulator.key(66)?;
     desk.type_line(&term, "sh -c \"while read line; do printf '\\033[16t'; done\"")?;

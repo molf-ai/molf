@@ -19,9 +19,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import molf.app.R
 
 /// The first launch, nothing paired: what the phone is for, the two
@@ -36,7 +38,8 @@ import molf.app.R
 /// before the person chose to scan.
 @Composable
 internal fun ConnectScreen(onScan: () -> Unit, onLink: (String) -> Unit) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().testTag("connect")) {
         TopBar {
             Spacer(Modifier.width(12.dp))
@@ -65,7 +68,7 @@ internal fun ConnectScreen(onScan: () -> Unit, onLink: (String) -> Unit) {
             ) {
                 Text(stringResource(R.string.scan_the_code), style = MaterialTheme.typography.titleMedium, color = Ayu.bg)
             }
-            TextButton(onClick = { clipboard.getText()?.text?.let(onLink) }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("paste")) {
+            TextButton(onClick = { scope.launch { clipboard.text()?.let(onLink) } }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("paste")) {
                 Text(stringResource(R.string.paste_link), style = MaterialTheme.typography.bodyLarge)
             }
         }

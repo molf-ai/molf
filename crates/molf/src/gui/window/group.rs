@@ -2,7 +2,9 @@
 //! own strip of tabs and the drop zones over their bodies.
 
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, Theme};
-use gpui_kit::{AnyElement, Context, DragMoveEvent, MouseButton, Window, div, prelude::*, px, relative};
+use gpui_kit::{
+    AnyElement, Context, DragMoveEvent, MouseButton, TestSupportExt as _, Window, div, prelude::*, px, relative,
+};
 use molf_keymap::actions::workspace as ws_actions;
 use molf_layout::{Axis, Content, GroupId, Node, Place, Side, SplitId, Zone};
 
@@ -132,7 +134,6 @@ impl WindowView {
         let strip =
             div()
                 .id(("strip", gid.0))
-                .debug_selector(move || format!("strip-{}", gid.0))
                 .h(rems_from_px(STRIP))
                 .flex_none()
                 .flex()
@@ -168,7 +169,7 @@ impl WindowView {
         let shows_list = group.selected().is_some_and(|tab| tab.is_list());
         let body = div()
             .id(("body", gid.0))
-            .debug_selector(move || format!("body-{}", gid.0))
+            .test_support()
             .relative()
             .flex_1()
             .min_h_0()

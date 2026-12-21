@@ -54,12 +54,6 @@ impl Proc {
         self.child.id()
     }
 
-    /// Its standard input, when it was piped: what a daemon that reads a
-    /// password there is given.
-    pub fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
-        self.child.stdin.take()
-    }
-
     pub fn label(&self) -> &str {
         &self.label
     }

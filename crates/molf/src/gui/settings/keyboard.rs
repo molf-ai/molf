@@ -21,8 +21,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window,
-    div, prelude::*,
+    AnyElement, App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Subscription,
+    TestSupportExt as _, Window, div, prelude::*,
 };
 use molf_keymap::{
     COMMANDS, Loaded,
@@ -203,7 +203,7 @@ impl SettingsView {
             recording.refused = Some(t!("settings-keys-needs-modifier"));
             return cx.notify();
         }
-        let written = keystroke.unparse();
+        let written = keystroke.unparse(cx.platform_info().os);
         let shell = shell::shell(cx);
         let loaded = shell.read(cx).keymap().loaded().clone();
         let Ok(canonical) = molf_keymap::canonical(&written, loaded.platform) else {
@@ -259,7 +259,8 @@ impl SettingsView {
                 .rounded(rems_from_px(4.))
                 .text_xs()
                 .text_color(colors.strong)
-                .debug_selector(|| "keys-recording".into())
+                .id("keys-recording")
+                .test_support()
                 .child(match pressed {
                     Some(keys) => div().font_family(font.clone()).child(caps(&keys).join(" ")),
                     None => div().text_color(colors.description).child(t!("settings-keys-press")),
@@ -316,13 +317,11 @@ impl SettingsView {
                 )
                 .when(conflict, |this| {
                     this.child(
-                        div().debug_selector(|| "keys-save-anyway".into()).child(
-                            Button::new("keys-save-anyway")
-                                .label(t!("settings-keys-save-anyway"))
-                                .primary()
-                                .small()
-                                .on_click(cx.listener(|view, _, _, cx| view.save_recording(cx))),
-                        ),
+                        Button::new("keys-save-anyway")
+                            .label(t!("settings-keys-save-anyway"))
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(|view, _, _, cx| view.save_recording(cx))),
                     )
                 })
                 .into_any_element(),
@@ -376,18 +375,15 @@ impl SettingsView {
             };
             let reset = changed.then(|| {
                 let row = row.clone();
-                let selector = format!("keys-reset-{index}");
-                div().debug_selector(move || selector.clone()).child(
-                    Button::new(("reset-keys", index))
-                        .icon(Icon::new(Glyph::RotateCcw).size_3())
-                        .ghost()
-                        .xsmall()
-                        .tooltip(t!("settings-keys-reset"))
-                        .accessibility_label(t!("settings-keys-reset"))
-                        .on_click(move |_, _, cx| SettingsView::reset_row(row.clone(), cx)),
-                )
+                Button::new(("keys-reset", index))
+                    .icon(Icon::new(Glyph::RotateCcw).size_3())
+                    .ghost()
+                    .xsmall()
+                    .tooltip(t!("settings-keys-reset"))
+                    .accessibility_label(t!("settings-keys-reset"))
+                    .on_click(move |_, _, cx| SettingsView::reset_row(row.clone(), cx))
             });
-            let edit = Button::new(("change-keys", index))
+            let edit = Button::new(("keys-change", index))
                 .icon(Icon::new(Glyph::Pencil).size_3())
                 .ghost()
                 .xsmall()
@@ -410,17 +406,10 @@ impl SettingsView {
                     .text_sm()
                     .when(position > 0, |this| this.border_t_1().border_color(colors.line))
                     .when(is_recording, |this| this.bg(colors.accent.opacity(0.08)))
-                    .debug_selector(move || format!("keys-row-{}", row.command))
                     .child(div().flex_1().min_w_0().child(row.label.clone()))
                     .child(div().w(rems_from_px(190.)).child(keys_cell))
                     .child(div().w(rems_from_px(130.)).text_xs().text_color(colors.description).child(works))
-                    .child(
-                        h_flex()
-                            .w(rems_from_px(56.))
-                            .justify_end()
-                            .children(reset)
-                            .child(div().debug_selector(move || format!("keys-change-{index}")).child(edit)),
-                    ),
+                    .child(h_flex().w(rems_from_px(56.)).justify_end().children(reset).child(edit)),
             );
             if is_recording {
                 body = body.children(self.recording_note(&row.label, colors, cx));

@@ -48,8 +48,8 @@ let
   # Everything Google ships as a binary is patched by androidenv to run on
   # NixOS, which the plain downloads do not.
   android = pkgs.androidenv.composeAndroidPackages {
-    platformVersions = [ "36" ];
-    buildToolsVersions = [ "36.0.0" ];
+    platformVersions = [ "37.0" "37.2" ];
+    buildToolsVersions = [ "37.0.0" ];
     includeNDK = true;
     includeCmake = false;
     includeEmulator = true;
@@ -62,7 +62,7 @@ let
   androidTools = with pkgs; [
     androidSdk
     jdk21
-    gradle                         # AGP wants a Gradle the wrapper would download; nixpkgs' serves instead
+    gradle_9                       # AGP wants a Gradle the wrapper would download; nixpkgs' serves instead
     cargo-ndk                      # the .so for arm64-v8a and x86_64
   ];
 in
@@ -77,7 +77,7 @@ pkgs.mkShell {
     ANDROID_SDK_ROOT = androidHome;
     ANDROID_NDK_HOME = "${androidHome}/ndk-bundle";
     ANDROID_NDK_ROOT = "${androidHome}/ndk-bundle";
-    GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidHome}/build-tools/36.0.0/aapt2";
+    GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidHome}/build-tools/37.0.0/aapt2";
     # No RUST_BACKTRACE here on purpose: it multiplies the cost of
     # every error on a hot path by sixteen.
     # GPUI dlopens vulkan and wayland; pkg-config cannot help with that.

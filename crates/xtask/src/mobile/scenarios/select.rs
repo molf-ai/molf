@@ -13,8 +13,8 @@ pub(crate) fn select(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     let term = desk.spawn(&daemon.folder(), Some("term"))?;
     emulator.wait_for_text("term")?;
     emulator.tap_text("term")?;
-    emulator.wait_for_tag("TerminalView")?;
-    emulator.tap_tag("TerminalView")?;
+    emulator.wait_for_tag("terminal")?;
+    emulator.tap_tag("terminal")?;
     emulator.type_text("clear")?;
     emulator.key(66)?;
     let (cols, _) = desk.wait_until_size(&term, |(cols, _)| cols != 80)?;

@@ -1,6 +1,7 @@
 package molf.app
 
 import android.Manifest
+import android.content.ClipData
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -27,30 +28,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.testTag
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import molf.app.ui.ActivityButton
 import molf.app.ui.ActivitySheet
 import molf.app.ui.Ayu
-import molf.app.ui.actLabel
-import molf.app.ui.activityTitle
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import molf.app.ui.HomeScreen
 import molf.app.ui.MolfTheme
 import molf.app.ui.PairScreen
-import molf.app.ui.SessionMenu
 import molf.app.ui.RenameDialog
-import molf.app.ui.StopDialog
 import molf.app.ui.SendToSheet
+import molf.app.ui.SessionMenu
+import molf.app.ui.StopDialog
 import molf.app.ui.TerminalScreen
+import molf.app.ui.actLabel
+import molf.app.ui.activityTitle
 import molf.core.ActivityAct
 import molf.core.ActivityKind
 
@@ -65,8 +66,9 @@ fun App(bridge: CoreBridge) {
         ActivityResultContracts.RequestPermission(),
     ) {}
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    SideEffect { bridge.keep = { text -> clipboard.setText(AnnotatedString(text)) } }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    SideEffect { bridge.keep = { text -> scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, text))) } } }
     LaunchedEffect(state.hosts.isNotEmpty()) {
         if (state.hosts.isNotEmpty() && Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=

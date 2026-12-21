@@ -4,27 +4,27 @@
 # patches are vendor/patches/<name>/*.patch, applied in name order with
 # `patch -p1` from the crate's root, and lints.toml is appended to its
 # manifest. `vendor/patch-crates.sh` builds vendor/crates/<name> from this for
-# cargo, flake.nix the same for the package.
+# cargo, nix/package.nix the same for the package.
 #
-# A gpui-kit bump moves these pins: take the version its `gpui-pre` snapshot
+# A gpui-kit bump moves these pins: take the GPUI version it
 # asks for, drop the patches upstream now carries, refresh the rest.
 
-[gpui-pre-macos]
-version = "0.3.8"
-checksum = "0d756813ff1cd741a502af60fd18869e0677795936d7349642b41c49f43120c0"
+[gpui_platform_macos]
+version = "0.3.0"
+checksum = "c824aeadb7d718d6407c7cb61912844a89e948085419446b641af737657d3afd"
 
-[gpui-pre]
-version = "0.3.8"
-checksum = "d7f0bc3ebba070f8981b3f8e905a12f47d27794a30d029e59cdb9edf7a4b3360"
+[gpui]
+version = "0.3.0"
+checksum = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 
-[gpui-pre-linux]
-version = "0.3.8"
-checksum = "b1131746fad5c87b5de74dc9c73105655b0c820a2dd4bb247586573e7cf5720e"
+[gpui_platform_linux]
+version = "0.3.0"
+checksum = "661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51"
 
-[gpui-pre-windows]
-version = "0.3.8"
-checksum = "371f9bb13f97e3bea2f8b8e5e81232bb74d735153c244ae67f7400e743925b1c"
+[gpui_platform_windows]
+version = "0.3.0"
+checksum = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 
 [gpui-component]
-version = "0.7.1"
-checksum = "bc8b7def8e74b0d822d3e96f6b28fb5a2c20eb7a83d30d22fa59ca8088d1159b"
+version = "1.1.0"
+checksum = "fc086c257e6fe82d2b71bcd895ed95fe45439878b3bc4978ed1f5498188c7920"

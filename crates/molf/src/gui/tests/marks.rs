@@ -30,7 +30,7 @@ fn screen(generation: u64, offset: u64, marks: Option<Vec<Mark>>) -> Update {
 }
 
 fn captions(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<(u64, String)> {
-    VisualTestContext::from_window(window, cx).update(|window, cx| {
+    act(cx, window, |window, cx| {
         let view = shell::shell(cx).read(cx).view(SessionId::new(0, 1)).unwrap().clone();
         view.update(cx, |view, cx| view.captions(window, cx))
     })

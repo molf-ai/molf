@@ -2,7 +2,7 @@
 //! file here into a session here, a copy and its path into a session on
 //! another host.
 
-use gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, FileDropEvent, Image, ImageFormat};
+use gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, FileDropEvent, Image, ImageFormat, InputEvent as _};
 
 use super::*;
 
@@ -23,14 +23,22 @@ fn files_begun(daemon: &Daemon) -> Vec<String> {
 
 /// Files from a file manager held over the terminal and let go.
 fn drop_on_terminal(cx: &mut TestAppContext, window: AnyWindowHandle, paths: &[&std::path::Path]) {
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let body = body_selector(&model(&mut vcx), 0);
-    let at = center(&mut vcx, body);
+    let at = hold_over_terminal(cx, window, paths);
+    files_event(cx, window, FileDropEvent::Submit { position: at });
+}
+
+/// Files held over the terminal, and where.
+fn hold_over_terminal(cx: &mut TestAppContext, window: AnyWindowHandle, paths: &[&std::path::Path]) -> Point<Pixels> {
+    let terminal = body(&model(cx), 0);
+    let at = bounds(cx, window, terminal).center();
     let paths = ExternalPaths(paths.iter().map(|path| path.to_path_buf()).collect());
-    vcx.simulate_event(FileDropEvent::Entered { position: at, paths });
-    vcx.simulate_event(FileDropEvent::Pending { position: at });
-    vcx.simulate_event(FileDropEvent::Submit { position: at });
-    vcx.run_until_parked();
+    files_event(cx, window, FileDropEvent::Entered { position: at, paths });
+    files_event(cx, window, FileDropEvent::Pending { position: at });
+    at
+}
+
+fn files_event(cx: &mut TestAppContext, window: AnyWindowHandle, event: FileDropEvent) {
+    act(cx, window, |window, cx| window.dispatch_event(event.to_platform_input(), cx));
 }
 
 /// A session of devbox in the one window, in front.
@@ -93,19 +101,11 @@ fn a_file_dropped_on_another_host_goes_there(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn files_held_over_a_session_tint_its_panel(cx: &mut TestAppContext) {
     let (_devbox, window) = devbox_session(cx);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let body = body_selector(&model(&mut vcx), 0);
-    let at = center(&mut vcx, body);
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("drop-hint").is_none(), "nothing held yet");
-    let paths = ExternalPaths([PathBuf::from("/tmp/shot.png")].into_iter().collect());
-    vcx.simulate_event(FileDropEvent::Entered { position: at, paths });
-    vcx.simulate_event(FileDropEvent::Pending { position: at });
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("drop-hint").is_some(), "the tint over the terminal");
-    vcx.simulate_event(FileDropEvent::Exited);
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("drop-hint").is_none(), "gone with the files");
+    assert!(!has(cx, window, "drop-hint"), "nothing held yet");
+    hold_over_terminal(cx, window, &[std::path::Path::new("/tmp/shot.png")]);
+    assert!(has(cx, window, "drop-hint"), "the tint over the terminal");
+    files_event(cx, window, FileDropEvent::Exited);
+    assert!(!has(cx, window, "drop-hint"), "gone with the files");
 }
 
 /// A picture in the clipboard goes to the session's computer as a
@@ -118,7 +118,6 @@ fn a_pasted_picture_goes_in_as_a_file(cx: &mut TestAppContext) {
     let image = Image::from_bytes(ImageFormat::Png, b"\x89PNG".to_vec());
     cx.write_to_clipboard(ClipboardItem { entries: vec![ClipboardEntry::Image(image)] });
     cx.simulate_keystrokes(window, "ctrl-shift-v");
-    cx.run_until_parked();
     let begun = files_begun(&daemon);
     assert_eq!(begun.len(), 1);
     assert!(begun[0].starts_with("pasted-") && begun[0].ends_with(".png"), "{begun:?}");
@@ -126,7 +125,6 @@ fn a_pasted_picture_goes_in_as_a_file(cx: &mut TestAppContext) {
 
     cx.write_to_clipboard(ClipboardItem::new_string("echo hi".into()));
     cx.simulate_keystrokes(window, "ctrl-shift-v");
-    cx.run_until_parked();
     assert_eq!(pasted(cx, SessionId::new(0, 1)).last().map(String::as_str), Some("echo hi"));
     assert_eq!(files_begun(&daemon).len(), 1, "text is no file");
 }
@@ -143,7 +141,6 @@ fn copied_files_go_as_files_not_as_their_names(cx: &mut TestAppContext) {
     entries.extend(ClipboardItem::new_string("shot.png".into()).entries);
     cx.write_to_clipboard(ClipboardItem { entries });
     cx.simulate_keystrokes(window, "ctrl-shift-v");
-    cx.run_until_parked();
     assert_eq!(files_begun(&devbox), ["shot.png"]);
     assert_eq!(pasted(cx, SessionId::new(1, 1)), ["/r/files/shot.png "]);
 }
@@ -169,7 +166,6 @@ fn a_slow_file_is_an_entry_and_stops_on_stop(cx: &mut TestAppContext) {
     assert_eq!(sending(cx).map(|s| s.3), Some(true));
     press(cx, window, "activity");
     press(cx, window, "activity-0-act-0");
-    cx.run_until_parked();
     assert_eq!(sending(cx), None);
     assert!(!has(cx, window, "activity"), "the entry went with it");
     assert!(devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::FileCancel { .. })), "deleted there");
@@ -200,7 +196,6 @@ fn a_file_that_did_not_arrive_is_sent_again_on_retry(cx: &mut TestAppContext) {
     devbox.0.refuse_files.set(false);
     press(cx, window, "activity");
     press(cx, window, "activity-0-act-0");
-    cx.run_until_parked();
     assert_eq!(files_begun(&devbox), ["shot.png", "shot.png"], "the batch again");
     assert_eq!(pasted(cx, session), ["/r/files/shot.png "]);
     assert!(!has(cx, window, "activity"), "the entry went with the retry");

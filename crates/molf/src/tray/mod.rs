@@ -27,6 +27,8 @@ use std::{
 use molf_client::{Client, Event};
 
 use crate::t;
+#[cfg(target_os = "linux")]
+use gpui_kit::GraphicalEnvironment;
 use molf_platform::Dirs;
 use molf_proto::{Call, CallResult, ClientHello, DESKTOP_VARS, Encoding, Role, SessionId, SessionInfo, Update};
 
@@ -139,10 +141,12 @@ impl Actions {
 /// says it instead, as a notification — the notification server is on the
 /// desktop the click came from.
 fn start_window(client: &Client, dirs: Dirs, extra: &'static [&'static str]) {
-    if !cfg!(target_os = "linux") {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = client;
         spawn_window(&dirs, extra, None);
-        return;
     }
+    #[cfg(target_os = "linux")]
     client.request_with(Call::Desktop, move |result| {
         let desktop = match result {
             CallResult::Desktop { desktop } => desktop,
@@ -151,7 +155,7 @@ fn start_window(client: &Client, dirs: Dirs, extra: &'static [&'static str]) {
                 None
             }
         };
-        if !draws(desktop.as_deref(), |name| std::env::var(name).ok()) {
+        if !draws(desktop.as_deref(), GraphicalEnvironment::detect()) {
             tracing::warn!("tray: no display known to open a window on");
             let body =
                 if extra.contains(&"--stop-all") { t!("tray-no-display-to-ask-on") } else { t!("tray-no-display") };
@@ -165,12 +169,17 @@ fn start_window(client: &Client, dirs: Dirs, extra: &'static [&'static str]) {
 /// Whether a window started with `desktop` applied would have a display:
 /// GPUI's own test on the environment it would get — the desktop's
 /// when there is one, else the tray's (`own`).
-fn draws(desktop: Option<&[(String, String)]>, own: impl Fn(&str) -> Option<String>) -> bool {
-    let set = |name: &str| match desktop {
-        Some(desktop) => desktop.iter().any(|(named, value)| named == name && !value.is_empty()),
-        None => own(name).is_some_and(|value| !value.is_empty()),
-    };
-    set("WAYLAND_DISPLAY") || set("DISPLAY")
+#[cfg(target_os = "linux")]
+fn draws(desktop: Option<&[(String, String)]>, own: GraphicalEnvironment) -> bool {
+    let environment = desktop.map_or(own, |desktop| {
+        let value = |name| desktop.iter().find(|(named, _)| named == name).map(|(_, value)| value.into());
+        GraphicalEnvironment {
+            wayland_display: value("WAYLAND_DISPLAY"),
+            x11_display: value("DISPLAY"),
+            ..Default::default()
+        }
+    });
+    environment.guess_compositor() != "headless"
 }
 
 /// A notification from the tray: what the person must know of a click that
@@ -450,19 +459,20 @@ mod tests {
 
     /// The window is started only where it would have a display —
     /// the daemon's desktop when it names one, else the tray's own.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_window_is_started_only_where_it_would_have_a_display() {
         let pairs =
             |list: &[(&str, &str)]| list.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect::<Vec<_>>();
-        let none = |_: &str| None;
-        let tty = |name: &str| (name == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_string());
-        let desk = |name: &str| (name == "WAYLAND_DISPLAY").then(|| "wayland-1".to_string());
+        let none = GraphicalEnvironment::default;
+        let tty = GraphicalEnvironment { xdg_runtime_dir: Some("/run/user/1000".into()), ..none() };
+        let desk = || GraphicalEnvironment { wayland_display: Some("wayland-1".into()), ..none() };
 
-        assert!(draws(Some(&pairs(&[("WAYLAND_DISPLAY", "wayland-1")])), none));
-        assert!(draws(Some(&pairs(&[("DISPLAY", ":0")])), none), "X11 counts, as for GPUI");
-        assert!(!draws(Some(&pairs(&[("XDG_RUNTIME_DIR", "/run/user/1000")])), desk), "the daemon's word wins");
-        assert!(!draws(Some(&pairs(&[("WAYLAND_DISPLAY", "")])), none));
-        assert!(draws(None, desk), "no word from the daemon: the tray's own");
+        assert!(draws(Some(&pairs(&[("WAYLAND_DISPLAY", "wayland-1")])), none()));
+        assert!(draws(Some(&pairs(&[("DISPLAY", ":0")])), none()), "X11 counts, as for GPUI");
+        assert!(!draws(Some(&pairs(&[("XDG_RUNTIME_DIR", "/run/user/1000")])), desk()), "the daemon's word wins");
+        assert!(!draws(Some(&pairs(&[("WAYLAND_DISPLAY", "")])), none()));
+        assert!(draws(None, desk()), "no word from the daemon: the tray's own");
         assert!(!draws(None, tty));
     }
 }

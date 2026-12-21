@@ -1,6 +1,6 @@
 package molf.app
 
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -73,6 +73,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w390dp-h844dp-xxhdpi")
+@OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
 class ScreensTest {
     @get:Rule
     val compose = createComposeRule()
@@ -628,7 +629,7 @@ class ScreensTest {
         val paint = android.graphics.Paint().apply {
             val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
             typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.lilex_regular)
-            textSize = 13f * context.resources.displayMetrics.scaledDensity
+            textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 13f, context.resources.displayMetrics)
         }
         val cell = paint.measureText("M")
         val height = kotlin.math.floor(paint.fontSpacing * 1.05f)
@@ -658,7 +659,7 @@ class ScreensTest {
         val paint = android.graphics.Paint().apply {
             val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
             typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.lilex_regular)
-            textSize = 13f * context.resources.displayMetrics.scaledDensity
+            textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 13f, context.resources.displayMetrics)
         }
         val cell = paint.measureText("M")
         val height = kotlin.math.floor(paint.fontSpacing * 1.05f)

@@ -9,8 +9,8 @@
 use std::{cell::Cell, cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    App, Role, SharedString, Window,
-    component::{WindowExt as _, notification::Notification},
+    App, SharedString, Window,
+    component::{WindowExt as _, live_region::LiveRegion, notification::Notification},
     div,
     prelude::*,
 };
@@ -96,15 +96,20 @@ fn pop(entry: &Entry, window: &mut Window, cx: &mut App) {
         let key = key.clone();
         Rc::new(move |window, cx| window.remove_notification1::<Toast>(key.clone(), cx))
     };
+    let failure = matches!(entry.kind, Kind::Failure);
     let content = {
         let (entry, words, hovered, close) = (entry.clone(), words.clone(), hovered.clone(), close.clone());
         move |_: &mut Notification, _: &mut Window, cx: &mut gpui_kit::Context<Notification>| {
             let hovered = hovered.clone();
+            // Read out as it comes up, over whatever is being read when it
+            // is a failure: a toast takes no focus, and nothing else tells
+            // who does not see it.
+            let said = LiveRegion::new("said", words.spoken()).absolute().size_0().overflow_hidden();
+            let said = if failure { said.assertive() } else { said };
             div()
                 .id("toast")
-                .role(Role::Status)
-                .aria_label(SharedString::from(words.spoken()))
                 .on_hover(move |over, _, _| hovered.set(*over))
+                .child(said)
                 .child(row::row(&entry, &words, Size::Toast, "toast", Some(close.clone()), cx))
                 .into_any_element()
         }

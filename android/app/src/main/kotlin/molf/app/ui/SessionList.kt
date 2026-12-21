@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -162,7 +163,7 @@ private class DragState(private val listState: LazyListState) {
     private var grabbedTop = 0f
     private var fingerAt = 0f
     private var size = 0
-    private var travelled by mutableStateOf(0f)
+    private var travelled by mutableFloatStateOf(0f)
     private var order by mutableStateOf<List<ULong>>(emptyList())
     /// The list as dropped, until the daemon's own replaces it.
     var settled by mutableStateOf<List<SessionRow>?>(null)

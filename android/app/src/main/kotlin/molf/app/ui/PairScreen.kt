@@ -33,18 +33,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -53,6 +54,7 @@ import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
+import kotlinx.coroutines.launch
 import molf.app.PairError
 import molf.app.R
 
@@ -71,7 +73,8 @@ fun PairScreen(
     onLink: (String) -> Unit,
     camera: Boolean = true,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize().background(Ayu.bg).testTag("pair-screen")) {
         Column(Modifier.fillMaxSize()) {
             TopBar {
@@ -110,7 +113,7 @@ fun PairScreen(
                     }
                     Spacer(Modifier.height(20.dp))
                     OutlinedButton(
-                        onClick = { clipboard.getText()?.text?.let(onLink) },
+                        onClick = { scope.launch { clipboard.text()?.let(onLink) } },
                         enabled = !pairing,
                         modifier = Modifier.fillMaxWidth().height(44.dp).testTag("paste"),
                         shape = RoundedCornerShape(6.dp),

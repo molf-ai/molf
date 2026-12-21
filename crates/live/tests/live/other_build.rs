@@ -29,6 +29,12 @@ fn wait_for_this_build(app: &App, old: u32) {
     });
 }
 
+/// What the Activity button says: it is there only while there is something
+/// to say, a question about a daemon among it.
+fn activity(app: &App) -> Vec<String> {
+    app.names(&format!("{}[name^='Activity: ']", role::BUTTON))
+}
+
 #[test]
 fn other_build_without_sessions() {
     let mut app = App::bare(Options::default());
@@ -47,9 +53,7 @@ fn other_build_without_sessions() {
     wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
     app.command("echo replaced-quietly");
     app.wait_output("replaced-quietly", SOON);
-    let host = molf_platform::system::hostname().to_string();
-    let line = live::named(role::BUTTON, &format!("{host}: Action needed"));
-    assert!(app.all(&line).is_empty(), "nothing was asked");
+    assert_eq!(activity(&app), Vec::<String>::new(), "nothing was asked");
 }
 
 /// A window started after an update replaces the daemon with
@@ -79,8 +83,6 @@ fn other_build_with_holders_is_replaced_and_the_sessions_stay() {
         );
         assert!(procs::alive(sleeper), "the same program ({wire})");
         app.wait_output(&mark, SOON);
-        let host = molf_platform::system::hostname().to_string();
-        let line = live::named(role::BUTTON, &format!("{host}: Action needed"));
-        assert!(app.all(&line).is_empty(), "nothing was asked ({wire})");
+        assert_eq!(activity(&app), Vec::<String>::new(), "nothing was asked ({wire})");
     }
 }

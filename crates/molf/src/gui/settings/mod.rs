@@ -27,13 +27,14 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, IntoElement, ParentElement as _, Render,
-    ScrollHandle, SharedString, Styled as _, Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px,
-    size,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _,
+    Render, Role, ScrollHandle, SharedString, Styled as _, Subscription, TestSupportExt as _, Window, WindowBounds,
+    WindowOptions, div, prelude::*, px, size,
 };
 use molf_core::activity::{Act, Kind};
 use molf_proto::SettingEdit;
 
+use crate::gui::control::{Control, control_with_id};
 use crate::gui::problems::{About, ConfigFile};
 use serde::Serialize;
 
@@ -154,7 +155,7 @@ pub fn open(section: Option<Section>, cx: &mut App) {
 /// touched only once the update is over, as [`shell::later`] would,
 /// and the window opens outside the shell's update all the same.
 pub fn open_on(section: Option<Section>, host: Option<u16>, cx: &mut App) {
-    cx.defer(move |cx| open_now(section, host, cx));
+    open_and(section, host, |_, _, _| {}, cx);
 }
 
 /// The settings window on the page and the row of a setting a condition
@@ -163,18 +164,32 @@ pub fn open_on(section: Option<Section>, host: Option<u16>, cx: &mut App) {
 pub fn show(about: About, host: Option<HostId>, cx: &mut App) {
     let section = Section::of(about.file, &about.key);
     let host = if about.file == ConfigFile::Daemon { host } else { None };
-    cx.defer(move |cx| {
-        open_now(section, host, cx);
-        if let Some((_, view)) = shell::shell(cx).read(cx).settings_window() {
-            view.update(cx, |view, cx| {
-                view.pointed = Some((about.file, about.key));
-                cx.notify();
-            });
-        }
-    });
+    let point_out = move |view: &Entity<SettingsView>, _: &mut Window, cx: &mut App| {
+        view.update(cx, |view, cx| {
+            view.pointed = Some((about.file, about.key));
+            cx.notify();
+        });
+    };
+    open_and(section, host, point_out, cx);
 }
 
-fn open_now(section: Option<Section>, host: Option<u16>, cx: &mut App) {
+/// [`open_on`], and `then` in the window once it is there: at once when it is
+/// open already, else after GPUI has opened it.
+pub fn open_and(
+    section: Option<Section>,
+    host: Option<u16>,
+    then: impl FnOnce(&Entity<SettingsView>, &mut Window, &mut App) + 'static,
+    cx: &mut App,
+) {
+    cx.defer(move |cx| open_now(section, host, then, cx));
+}
+
+fn open_now(
+    section: Option<Section>,
+    host: Option<u16>,
+    then: impl FnOnce(&Entity<SettingsView>, &mut Window, &mut App) + 'static,
+    cx: &mut App,
+) {
     let shell = shell::shell(cx);
     if let Some(host) = host {
         shell.update(cx, |shell, cx| shell.set_settings_host(host, cx));
@@ -183,7 +198,10 @@ fn open_now(section: Option<Section>, host: Option<u16>, cx: &mut App) {
         if let Some(section) = section {
             view.update(cx, |view, cx| view.go(section, cx));
         }
-        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        let _ = handle.update(cx, |_, window, cx| {
+            window.activate_window();
+            then(&view, window, cx);
+        });
         return;
     }
     let options = WindowOptions {
@@ -192,25 +210,29 @@ fn open_now(section: Option<Section>, host: Option<u16>, cx: &mut App) {
         window_min_size: Some(size(px(760.), px(480.))),
         ..Default::default()
     };
-    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+    // Written down as it is built, as the main windows are: an open window
+    // is never one the shell does not know of.
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(&t!("settings-title"));
-        cx.new(|cx| SettingsView::new(section.unwrap_or(Section::Appearance), window, cx))
+        window.on_window_should_close(cx, |_, cx| {
+            shell::later(cx, |shell, _| shell.set_settings_window(None));
+            true
+        });
+        let view = cx.new(|cx| SettingsView::new(section.unwrap_or(Section::Appearance), window, cx));
+        let opened = (window.window_handle(), view.clone());
+        shell::shell(cx).update(cx, |shell, _| {
+            shell.set_settings_window(Some(opened));
+            shell.ask_daemon_settings();
+        });
+        view
     });
-    match opened {
+    let opening = cx.spawn(async move |cx| match opened.await {
         Ok((handle, view)) => {
-            let _ = handle.update(cx, |_, window, cx| {
-                window.on_window_should_close(cx, |_, cx| {
-                    shell::later(cx, |shell, _| shell.set_settings_window(None));
-                    true
-                });
-            });
-            shell.update(cx, |shell, _| {
-                shell.set_settings_window(Some((handle, view)));
-                shell.ask_daemon_settings();
-            });
+            let _ = handle.update(cx, |_, window, cx| then(&view, window, cx));
         }
         Err(error) => tracing::error!("the settings window did not open: {error}"),
-    }
+    });
+    shell.update(cx, |shell, _| shell.settings_opening = Some(opening));
 }
 
 /// A word to say beside a host, and whether it warns.
@@ -224,27 +246,57 @@ fn state_word(shell: &Shell, host: u16) -> Option<Word> {
     (!status.connected()).then_some((status.word, warns))
 }
 
+/// One line of the sidebar: a page or a host — a tab to whoever reads the
+/// window from outside, chosen or not — or the button that adds a host.
+struct NavItem {
+    role: Role,
+    id: SharedString,
+    label: SharedString,
+    /// Without one it is a page under a host, a step further in.
+    icon: Option<Glyph>,
+    on: bool,
+}
+
+impl NavItem {
+    fn page(section: Section, label: String, icon: Option<Glyph>, current: Section) -> Self {
+        NavItem {
+            role: Role::Tab,
+            id: format!("nav-{}", section.id()).into(),
+            label: label.into(),
+            icon,
+            on: section == current,
+        }
+    }
+
+    fn draw(self, colors: Colors) -> impl Control {
+        let NavItem { role, id, label, icon, on } = self;
+        let sub = icon.is_none();
+        control_with_id(id, role, label.clone())
+            .when(role == Role::Tab, |this| this.aria_selected(on))
+            .h(rems_from_px(if sub { 28. } else { 32. }))
+            .flex_none()
+            .pl(rems_from_px(if sub { 37. } else { 12. }))
+            .pr_3()
+            .flex()
+            .items_center()
+            .gap(rems_from_px(10.))
+            .rounded(rems_from_px(6.))
+            .cursor_pointer()
+            .text_size(rems_from_px(if sub { 13. } else { 14. }))
+            .when(on, |this| this.bg(colors.selected).text_color(colors.strong))
+            .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
+            .children(icon.map(|icon| Icon::new(icon).size(rems_from_px(15.))))
+            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+    }
+}
+
 /// The last item of the group: a host comes in through its dialog.
-fn add_host(colors: Colors) -> AnyElement {
-    div()
-        .id("nav-add-host")
-        .debug_selector(|| "nav-add-host".into())
-        .h(rems_from_px(32.))
-        .flex_none()
-        .pl(rems_from_px(12.))
-        .pr_3()
-        .flex()
-        .items_center()
-        .gap(rems_from_px(10.))
-        .rounded(rems_from_px(6.))
-        .cursor_pointer()
-        .text_size(rems_from_px(14.))
+fn add_host(colors: Colors) -> impl IntoElement {
+    let label = t!("settings-add-host").into();
+    NavItem { role: Role::Button, id: "nav-add-host".into(), label, icon: Some(Glyph::Plus), on: false }
+        .draw(colors)
         .text_color(colors.description)
-        .hover(|this| this.bg(colors.selected.opacity(0.5)))
         .on_click(|_, window, cx| crate::gui::host::add::open_add(None, window, cx))
-        .child(Icon::new(Glyph::Plus).size(rems_from_px(15.)))
-        .child(t!("settings-add-host"))
-        .into_any_element()
 }
 
 /// The window's own close button.
@@ -341,34 +393,6 @@ impl SettingsView {
     }
 
     fn sidebar(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
-        let item = |section: Section, label: SharedString, icon: Option<Glyph>, cx: &mut Context<Self>| {
-            let on = self.section == section;
-            let sub = icon.is_none();
-            let view = cx.entity();
-            div()
-                .id(SharedString::from(format!("nav-{}", section.id())))
-                .debug_selector(move || format!("nav-{}", section.id()))
-                .h(rems_from_px(if sub { 28. } else { 32. }))
-                .flex_none()
-                .pl(rems_from_px(if sub { 37. } else { 12. }))
-                .pr_3()
-                .flex()
-                .items_center()
-                .gap(rems_from_px(10.))
-                .rounded(rems_from_px(6.))
-                .cursor_pointer()
-                .text_size(rems_from_px(if sub { 13. } else { 14. }))
-                .when(on, |this| this.bg(colors.selected).text_color(colors.strong))
-                .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
-                .on_click(move |_, _, cx| view.update(cx, |view, cx| view.go(section, cx)))
-                .children(icon.map(|icon| Icon::new(icon).size(rems_from_px(15.))))
-                .child(div().flex_1().child(label))
-                .children(super::activity::view::dot(
-                    self.section_kind(section, cx),
-                    format!("dot-{}", section.id()),
-                    cx,
-                ))
-        };
         let group = |label: SharedString| {
             div()
                 .h(rems_from_px(26.))
@@ -391,11 +415,11 @@ impl SettingsView {
             .border_r_1()
             .border_color(colors.border)
             .child(group(t!("settings-group-app").into()))
-            .child(item(Section::Appearance, t!("settings-appearance").into(), Some(Glyph::Palette), cx))
-            .child(item(Section::Terminal, t!("settings-terminal").into(), Some(Glyph::Terminal), cx))
-            .child(item(Section::Notifications, t!("settings-notifications").into(), Some(Glyph::Bell), cx))
-            .child(item(Section::Keyboard, t!("settings-keyboard").into(), Some(Glyph::Keyboard), cx))
-            .child(item(Section::Microphone, t!("settings-microphone").into(), Some(Glyph::Mic), cx))
+            .child(self.page_item(Section::Appearance, t!("settings-appearance"), Some(Glyph::Palette), colors, cx))
+            .child(self.page_item(Section::Terminal, t!("settings-terminal"), Some(Glyph::Terminal), colors, cx))
+            .child(self.page_item(Section::Notifications, t!("settings-notifications"), Some(Glyph::Bell), colors, cx))
+            .child(self.page_item(Section::Keyboard, t!("settings-keyboard"), Some(Glyph::Keyboard), colors, cx))
+            .child(self.page_item(Section::Microphone, t!("settings-microphone"), Some(Glyph::Mic), colors, cx))
             .child(div().h_4())
             .child(group(t!("settings-group-hosts").into()))
             .children(self.hosts(colors, cx))
@@ -419,71 +443,42 @@ impl SettingsView {
         for (host, name, word) in hosts {
             let on = host == current && self.section == Section::Host;
             let view = view.clone();
-            let icon = if host == LOCAL { Glyph::Monitor } else { Glyph::Server };
-            out.push(
-                div()
-                    .id(SharedString::from(format!("nav-host-{host}")))
-                    .debug_selector(move || format!("nav-host-{host}"))
-                    .h(rems_from_px(32.))
-                    .flex_none()
-                    .pl(rems_from_px(12.))
-                    .pr_3()
-                    .flex()
-                    .items_center()
-                    .gap(rems_from_px(10.))
-                    .rounded(rems_from_px(6.))
-                    .cursor_pointer()
-                    .text_size(rems_from_px(14.))
-                    .when(on, |this| this.bg(colors.selected).text_color(colors.strong))
-                    .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
-                    .on_click(move |_, _, cx| {
-                        shell::later(cx, move |shell, cx| shell.set_settings_host(host, cx));
-                        view.update(cx, |view, cx| view.go(Section::Host, cx));
-                    })
-                    .child(Icon::new(icon).size(rems_from_px(15.)))
-                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(name))
-                    .children(word.map(|(word, warn)| {
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(if warn { colors.warning } else { colors.faint })
-                            .child(word)
-                    }))
-                    .children(super::activity::view::dot(self.host_kind(host), format!("dot-host-{host}"), cx))
-                    .into_any_element(),
-            );
+            let icon = Some(if host == LOCAL { Glyph::Monitor } else { Glyph::Server });
+            let item = NavItem { role: Role::Tab, id: format!("nav-host-{host}").into(), label: name.into(), icon, on }
+                .draw(colors)
+                .on_click(move |_, _, cx| {
+                    shell::later(cx, move |shell, cx| shell.set_settings_host(host, cx));
+                    view.update(cx, |view, cx| view.go(Section::Host, cx));
+                })
+                .children(word.map(|(word, warn)| {
+                    div().flex_none().text_xs().text_color(if warn { colors.warning } else { colors.faint }).child(word)
+                }))
+                .children(super::activity::view::dot(self.host_kind(host), format!("dot-host-{host}"), cx));
+            out.push(item.into_any_element());
             if host != current {
                 continue;
             }
-            out.push(self.sub_item(Section::Sessions, t!("settings-sessions").into(), colors, cx));
-            out.push(self.sub_item(Section::Agents, t!("settings-agents").into(), colors, cx));
-            out.push(self.sub_item(Section::Dictation, t!("settings-dictation").into(), colors, cx));
-            out.push(self.sub_item(Section::Devices, t!("settings-devices").into(), colors, cx));
-            out.push(self.sub_item(Section::Background, t!("settings-background").into(), colors, cx));
+            out.push(self.page_item(Section::Sessions, t!("settings-sessions"), None, colors, cx));
+            out.push(self.page_item(Section::Agents, t!("settings-agents"), None, colors, cx));
+            out.push(self.page_item(Section::Dictation, t!("settings-dictation"), None, colors, cx));
+            out.push(self.page_item(Section::Devices, t!("settings-devices"), None, colors, cx));
+            out.push(self.page_item(Section::Background, t!("settings-background"), None, colors, cx));
         }
         out
     }
 
-    /// A page under a host, a step further in.
-    fn sub_item(&self, section: Section, label: SharedString, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.section == section;
+    fn page_item(
+        &self,
+        section: Section,
+        label: String,
+        icon: Option<Glyph>,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let view = cx.entity();
-        div()
-            .id(SharedString::from(format!("nav-{}", section.id())))
-            .debug_selector(move || format!("nav-{}", section.id()))
-            .h(rems_from_px(28.))
-            .flex_none()
-            .pl(rems_from_px(37.))
-            .pr_3()
-            .flex()
-            .items_center()
-            .rounded(rems_from_px(6.))
-            .cursor_pointer()
-            .text_size(rems_from_px(13.))
-            .when(on, |this| this.bg(colors.selected).text_color(colors.strong))
-            .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
+        NavItem::page(section, label, icon, self.section)
+            .draw(colors)
             .on_click(move |_, _, cx| view.update(cx, |view, cx| view.go(section, cx)))
-            .child(div().flex_1().child(label))
             .children(super::activity::view::dot(self.section_kind(section, cx), format!("dot-{}", section.id()), cx))
             .into_any_element()
     }
@@ -553,7 +548,8 @@ impl SettingsView {
                             .text_size(rems_from_px(20.))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(colors.strong)
-                            .debug_selector(|| "settings-page-title".into())
+                            .id("settings-page-title")
+                            .test_support()
                             .child(title),
                     )
                     .child(div().text_xs().text_color(colors.description).child(subtitle)),
@@ -616,11 +612,11 @@ impl SettingsView {
         if lines.is_empty() && !pointed {
             return row;
         }
-        v_flex()
-            .when(pointed, |this| this.debug_selector(|| "setting-pointed".into()).bg(colors.selected.opacity(0.35)))
-            .child(row)
-            .children(lines)
-            .into_any_element()
+        let said = v_flex().child(row).children(lines);
+        if !pointed {
+            return said.into_any_element();
+        }
+        said.id("setting-pointed").test_support().bg(colors.selected.opacity(0.35)).into_any_element()
     }
 
     /// The most urgent of what the list counts, among the

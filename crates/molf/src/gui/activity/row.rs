@@ -12,7 +12,7 @@ use gpui_kit::component::{
     progress::ProgressCircle,
     v_flex,
 };
-use gpui_kit::{AnyElement, App, Hsla, SharedString, Window, div, prelude::*, px, relative};
+use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, Window, div, prelude::*, px, relative};
 use molf_core::activity::Kind;
 
 use super::{Entry, closable, words::Words};
@@ -90,9 +90,9 @@ pub fn row(entry: &Entry, words: &Words, size: Size, id: &str, after: Option<Aft
         .iter()
         .enumerate()
         .map(|(index, act)| {
-            let selector = format!("{id}-act-{index}");
             let (entry, act, after) = (entry.clone(), act.clone(), after.clone());
-            let button = Button::new(SharedString::from(selector.clone()))
+            let button = Button::new(SharedString::from(format!("{id}-act-{index}")))
+                .flex_none()
                 .label(SharedString::from(super::words::label(&act)))
                 .small()
                 .when(index > 0 || matches!(size, Size::Compact | Size::Toast), |button| button.ghost())
@@ -102,13 +102,13 @@ pub fn row(entry: &Entry, words: &Words, size: Size, id: &str, after: Option<Aft
                         after(window, cx);
                     }
                 });
-            div().flex_none().debug_selector(move || selector.clone()).child(button).into_any_element()
+            button.into_any_element()
         })
         .collect();
     let close = (size == Size::Compact && closable(entry)).then(|| {
-        let selector = format!("{id}-close");
         let (entry, after) = (entry.clone(), after.clone());
-        let button = Button::new(SharedString::from(selector.clone()))
+        Button::new(SharedString::from(format!("{id}-close")))
+            .flex_none()
             .icon(gpui_kit::component::IconName::Close)
             .ghost()
             .xsmall()
@@ -118,8 +118,7 @@ pub fn row(entry: &Entry, words: &Words, size: Size, id: &str, after: Option<Aft
                 if let Some(after) = &after {
                     after(window, cx);
                 }
-            });
-        div().flex_none().debug_selector(move || selector.clone()).child(button)
+            })
     });
     let title = div()
         .when(size == Size::Large, |this| this.text_base().font_weight(gpui_kit::FontWeight::MEDIUM))
@@ -138,21 +137,18 @@ pub fn row(entry: &Entry, words: &Words, size: Size, id: &str, after: Option<Aft
         .children(
             words.detail.clone().map(|detail| div().text_xs().text_color(muted).child(SharedString::from(detail))),
         )
-        .children(words.said.clone().map(|said| {
-            div()
-                .debug_selector(|| "activity-said".into())
-                .font_family(mono.clone())
-                .text_xs()
-                .text_color(muted)
-                .child(SharedString::from(said))
-        }))
+        .children(
+            words.said.clone().map(|said| {
+                div().font_family(mono.clone()).text_xs().text_color(muted).child(SharedString::from(said))
+            }),
+        )
         .children(share.map(|share| bar(share, cx)))
         .children(
             words.progress.clone().map(|amount| div().text_xs().text_color(muted).child(SharedString::from(amount))),
         );
-    let selector = id.to_string();
     let body = h_flex()
-        .debug_selector(move || selector.clone())
+        .id(SharedString::from(id.to_string()))
+        .test_support()
         .w_full()
         .gap_2()
         .items_start()

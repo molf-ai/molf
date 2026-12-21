@@ -27,7 +27,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Global, Subscription,
+    AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Global, Subscription, Task,
 };
 use molf_layout::{Place, WindowId};
 use molf_platform::Dirs;
@@ -160,6 +160,9 @@ pub struct Shell {
     pub(super) desktop: Option<Desktop>,
     /// The settings window, while it is open: one at a time.
     pub(super) settings_window: Option<(AnyWindowHandle, Entity<SettingsView>)>,
+    /// The settings window on its way; asked again before it is there, the
+    /// later request takes the earlier one's place.
+    pub(in crate::gui) settings_opening: Option<Task<()>>,
     pub(super) quitting: bool,
     /// What `uname -sm` says here, asked once: a server of this machine is
     /// put on a host that says the same.
@@ -275,6 +278,7 @@ impl Shell {
                     writer: None,
                     write_failed: false,
                     windows: HashMap::new(),
+                    opening: HashMap::new(),
                     unseen: HashSet::new(),
                     drag: None,
                 },
@@ -290,6 +294,7 @@ impl Shell {
                 pictures,
                 desktop: None,
                 settings_window: None,
+                settings_opening: None,
                 quitting: false,
                 platform: molf_client::reach::platform_here(),
                 asks: std::collections::VecDeque::new(),

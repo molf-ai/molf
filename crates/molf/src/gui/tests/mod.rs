@@ -20,7 +20,11 @@ mod voice;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
-use gpui_kit::{AnyWindowHandle, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Bounds, ElementId, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    Window, point, px,
+    test::{ElementSnapshot, TestEventExt as _, TestWindowExt as _},
+};
 use molf_layout::{Node, Place, SessionId};
 use molf_proto::{Call, CallResult, SessionInfo, Update};
 
@@ -112,9 +116,10 @@ fn launch_full(
     cx.update(|cx| {
         cx.set_global(TestDirs { _dir: temp });
         gpui_kit::init(cx);
-        // Animations run on the clock of the real world, not the test's:
-        // a dialog still sliding in takes a click where it was a frame
-        // ago. Reduced motion lands them on their last frame at once.
+        // Animations run on the test's clock, which stands still unless a
+        // test moves it: a dialog would never finish sliding in, and take a
+        // click where it began. Reduced motion lands them on their last
+        // frame at once.
         cx.set_reduce_motion(true);
         crate::gui::themes::init(cx);
         molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
@@ -179,37 +184,97 @@ fn model(cx: &mut TestAppContext) -> molf_layout::Workspace {
     cx.update(|cx| shell::shell(cx).read(cx).model().clone())
 }
 
-fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<gpui_kit::Pixels> {
+// ── The window, as a person has it ──────────────────────────────────────────
+//
+// Elements are named by their GPUI id, the one the code gives them: the Kit's
+// own controls can be found as they are, ours where they say `test_support`.
+// A missing one fails with the ids that are there.
+
+/// One step in `window`, and everything that follows from it.
+fn act<R>(cx: &mut TestAppContext, window: AnyWindowHandle, step: impl FnOnce(&mut Window, &mut App) -> R) -> R {
     cx.run_until_parked();
-    cx.debug_bounds(selector).unwrap_or_else(|| panic!("no element {selector}")).center()
+    let result = cx.update_window(window, |_, window, cx| step(window, cx)).expect("the window is open");
+    cx.run_until_parked();
+    result
 }
 
-/// Press on `from`, move through a few points to `to`, release there.
-fn drag(cx: &mut VisualTestContext, from: Point<gpui_kit::Pixels>, to: Point<gpui_kit::Pixels>) {
-    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+/// The element as it is drawn now.
+fn find(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) -> ElementSnapshot {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window.find(id)
+    })
+}
+
+fn bounds(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) -> Bounds<Pixels> {
+    find(cx, window, id).bounds()
+}
+
+/// Whether a person sees it.
+fn has(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) -> bool {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some_and(|element| element.visible())
+    })
+}
+
+fn press(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+    act(cx, window, |window, cx| window.click(id, cx));
+}
+
+/// A click at a place no element of its own marks: a terminal's cell.
+fn click_at(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>, modifiers: Modifiers) {
+    act(cx, window, |window, cx| window.change_modifiers(modifiers, cx));
+    act(cx, window, |window, cx| window.pointer_down(at, MouseButton::Left, cx));
+    act(cx, window, |window, cx| window.pointer_up(at, MouseButton::Left, cx));
+    act(cx, window, |window, cx| window.change_modifiers(Modifiers::default(), cx));
+}
+
+/// Press on `from`, move through a few points to `to`, release there. A step
+/// at a time, not the Kit's `drag`: what a move sets off elsewhere — the
+/// shell hears of the drag, another window its border — is done before the
+/// next, as it is under a hand.
+fn drag(cx: &mut TestAppContext, window: AnyWindowHandle, from: Point<Pixels>, to: Point<Pixels>) {
+    act(cx, window, |window, cx| window.pointer_down(from, MouseButton::Left, cx));
     for i in 1..=5 {
-        let t = i as f32 / 5.0;
-        let p = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
-        cx.simulate_mouse_move(p, Some(MouseButton::Left), Modifiers::default());
+        let at = from + (to - from) * (i as f32 / 5.0);
+        act(cx, window, |window, cx| window.pointer_move(at, Some(MouseButton::Left), cx));
     }
-    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
-    cx.run_until_parked();
+    act(cx, window, |window, cx| window.pointer_up(to, MouseButton::Left, cx));
     // A release outside the window waits to hear which window the pointer
     // entered before it decides.
     cx.executor().advance_clock(std::time::Duration::from_secs(1));
     cx.run_until_parked();
 }
 
-fn leak(text: String) -> &'static str {
-    Box::leak(text.into_boxed_str())
+/// [`drag`] from the middle of one element to the middle of another.
+fn drag_onto(cx: &mut TestAppContext, window: AnyWindowHandle, from: impl Into<ElementId>, to: impl Into<ElementId>) {
+    let (from, to) = (bounds(cx, window, from).center(), bounds(cx, window, to).center());
+    drag(cx, window, from, to);
 }
 
-fn tab_selector(ws: &molf_layout::Workspace, session: u64) -> &'static str {
-    leak(format!("tab-{}", ws.tab_of(SessionId::new(0, session)).expect("the session has a tab").0))
+/// [`drag`] onto the right edge of a group, where a drop splits it.
+fn drag_to_right_edge(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    from: impl Into<ElementId>,
+    group: impl Into<ElementId>,
+) {
+    let (from, group) = (bounds(cx, window, from).center(), bounds(cx, window, group));
+    drag(cx, window, from, point(group.right() - px(10.), group.center().y));
 }
 
-fn body_selector(ws: &molf_layout::Workspace, window: usize) -> &'static str {
-    leak(format!("body-{}", ws.windows()[window].active_group().0))
+/// The ids of a session's tab, of its cross, and of a window's active group.
+fn tab(ws: &molf_layout::Workspace, session: u64) -> ElementId {
+    ("tab", ws.tab_of(SessionId::new(0, session)).expect("the session has a tab").0).into()
+}
+
+fn tab_close(ws: &molf_layout::Workspace, session: u64) -> ElementId {
+    ("close", ws.tab_of(SessionId::new(0, session)).expect("the session has a tab").0).into()
+}
+
+fn body(ws: &molf_layout::Workspace, window: usize) -> ElementId {
+    ("body", ws.windows()[window].active_group().0).into()
 }
 
 /// Groups that show terminals: the session list's own group is not counted.
@@ -226,30 +291,15 @@ fn order(ws: &molf_layout::Workspace) -> Vec<u64> {
 }
 
 fn terminal_focused(window: AnyWindowHandle, session: u64, cx: &mut TestAppContext) -> bool {
-    VisualTestContext::from_window(window, cx).update(|window, cx| {
+    act(cx, window, |window, cx| {
         let view = shell::shell(cx).read(cx).view(SessionId::new(0, session)).unwrap().clone();
         gpui_kit::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
     })
 }
 
-fn has(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) -> bool {
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    vcx.run_until_parked();
-    vcx.debug_bounds(selector).is_some()
-}
-
 fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
-    VisualTestContext::from_window(window, cx).update(|window, cx| {
-        use gpui_kit::component::WindowExt as _;
-        window.has_active_dialog(cx)
-    })
-}
-
-fn press(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str) {
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let at = center(&mut vcx, button);
-    vcx.simulate_click(at, Modifiers::default());
-    cx.run_until_parked();
+    use gpui_kit::component::WindowExt as _;
+    act(cx, window, |window, cx| window.has_active_dialog(cx))
 }
 
 /// The settings window, once something opened it.
@@ -258,9 +308,8 @@ fn settings_window(cx: &mut TestAppContext) -> AnyWindowHandle {
 }
 
 /// The settings window, opened by its key from `window`, at `section`.
-fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: &'static str) -> AnyWindowHandle {
+fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: impl Into<ElementId>) -> AnyWindowHandle {
     cx.simulate_keystrokes(window, "ctrl-,");
-    cx.run_until_parked();
     let settings = settings_window(cx);
     press(cx, settings, section);
     settings

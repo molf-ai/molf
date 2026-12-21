@@ -18,13 +18,14 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
-    div, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement as _, Role, SharedString, Styled as _,
+    TestSupportExt as _, Toggled, Window, div, prelude::*,
 };
 
 use molf_core::activity::Kind;
 
 use crate::gui::assets::Glyph;
+use crate::gui::control::control_with_id;
 use crate::gui::scale::{rems_from_px, scaled_px};
 
 /// The shades a page is drawn with, taken from the theme once a frame.
@@ -209,12 +210,8 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
             let pick = pick.clone();
             // A radio button to whoever reads the window from outside: its
             // words, and which one is picked.
-            div()
-                .id(ElementId::NamedInteger(id.into(), index as u64))
-                .role(gpui_kit::Role::RadioButton)
-                .aria_label(label.clone())
-                .aria_toggled(if on { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
-                .debug_selector(move || format!("{id}-{index}"))
+            control_with_id((id, index), Role::RadioButton, label.clone())
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
                 .h(rems_from_px(26.))
                 .px_3()
                 .flex()
@@ -237,12 +234,10 @@ pub fn switch(
     on: bool,
     toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    div().debug_selector(move || id.into()).child(
-        Switch::new(id)
-            .checked(on)
-            .accessibility_label(label)
-            .on_click(move |checked, window, cx| toggle(*checked, window, cx)),
-    )
+    Switch::new(id)
+        .checked(on)
+        .accessibility_label(label)
+        .on_click(move |checked, window, cx| toggle(*checked, window, cx))
 }
 
 /// A choice from a list that does not fit on the row: a button that shows
@@ -251,18 +246,22 @@ pub fn select(
     colors: Colors,
     id: impl Into<ElementId>,
     width: f32,
-    current: impl IntoElement,
+    current: impl Into<SharedString>,
     menu: impl Fn(PopupMenu, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> impl IntoElement {
-    select_tall(colors, id, width, 32., current, menu)
+    let current = current.into();
+    select_drawn(colors, id, width, 32., current.clone(), current, menu)
 }
 
-/// [`select`] of a given height: two lines of a model and its provider.
-pub fn select_tall(
+/// [`select`] whose choice is drawn rather than written: a theme with its
+/// colours, a font in its own face, a model over its provider. `spoken` is
+/// the choice in words.
+pub fn select_drawn(
     colors: Colors,
     id: impl Into<ElementId>,
     width: f32,
     height: f32,
+    spoken: SharedString,
     current: impl IntoElement,
     menu: impl Fn(PopupMenu, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> impl IntoElement {
@@ -277,6 +276,7 @@ pub fn select_tall(
         .small()
         .w(rems_from_px(width))
         .h(rems_from_px(height))
+        .accessibility_label(spoken)
         .child(content)
         .dropdown_menu(move |popup, window, cx| menu(popup.max_h(scaled_px(420., window)).scrollable(true), window, cx))
 }
@@ -303,7 +303,7 @@ pub fn stepper(
     let button = |suffix: &'static str, text: &'static str| {
         div()
             .id(ElementId::Name(format!("{id}-{suffix}").into()))
-            .debug_selector(move || format!("{id}-{suffix}"))
+            .test_support()
             .w(rems_from_px(30.))
             .h_full()
             .flex()
@@ -334,7 +334,6 @@ pub fn stepper(
                 .border_color(colors.input)
                 .font_family(font)
                 .text_sm()
-                .debug_selector(move || format!("{id}-value"))
                 .child(value.into()),
         )
         .child(button("plus", "+").on_click(plus))

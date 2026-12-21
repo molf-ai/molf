@@ -43,6 +43,10 @@ pub fn secrets_match(a: &str, b: &str) -> bool {
     std::hint::black_box(difference) == 0
 }
 
+/// *ring*, which rustls deprecates for having no post-quantum key exchange:
+/// what has one, `aws-lc-rs`, does not build where this crate must (see
+/// Cargo.toml).
+#[expect(deprecated)]
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

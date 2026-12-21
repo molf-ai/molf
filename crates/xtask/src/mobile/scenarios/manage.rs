@@ -24,7 +24,7 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     if sessions[0].cwd.as_path() != home {
         return Err(format!("the new session is in {:?}, not in the home", sessions[0].cwd.display()));
     }
-    emulator.wait_for_tag("TerminalView")?;
+    emulator.wait_for_tag("terminal")?;
     let name = sessions[0].name.clone();
     emulator.key(4)?; // back
     emulator.wait_for_text(&name)?;
@@ -55,8 +55,8 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     let session = desk.sessions()?.remove(0);
     desk.type_line(&session, "claude")?;
     desk.wait_for_sessions("the agent at work", |list| list.iter().any(|s| s.agent.is_some()))?;
-    emulator.wait_for_text("fix the tests")?;
-    emulator.tap_row_menu("fix the tests")?;
+    // The agent has not named its conversation: the row keeps its name.
+    emulator.tap_row_menu(&name)?;
     emulator.tap_tag("action-stop")?;
     emulator.wait_for_tag("stop-cancel")?;
     emulator.screenshot(&out.join("stop-question.png"))?;
@@ -65,7 +65,7 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     if desk.sessions()?.len() != 1 {
         return Err("Cancel ended the session".into());
     }
-    emulator.tap_row_menu("fix the tests")?;
+    emulator.tap_row_menu(&name)?;
     emulator.tap_tag("action-stop")?;
     emulator.tap_tag("stop-ok")?;
     desk.wait_for_sessions("the session gone", |list| list.is_empty())?;
@@ -73,18 +73,17 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
 
     // A shell at its prompt goes without a question.
     emulator.tap_tag("new-session")?;
-    let plain = desk.wait_for_sessions("a second session", |list| list.len() == 1)?.remove(0);
-    emulator.wait_for_tag("TerminalView")?;
+    desk.wait_for_sessions("a second session", |list| list.len() == 1)?;
+    emulator.wait_for_tag("terminal")?;
     emulator.tap_tag("session-actions")?;
     emulator.tap_tag("action-stop")?;
     desk.wait_for_sessions("the shell gone", |list| list.is_empty())?;
-    let _ = plain;
 
     // Two shells with names of their own — two rows called after the same
     // home folder are one row to a finder — and the first is held and
     // carried below the second: it lands last.
-    let first = desk.spawn(&daemon.folder(), Some("alpha"))?;
-    let second = desk.spawn(&daemon.folder(), Some("beta"))?;
+    desk.spawn(&daemon.folder(), Some("alpha"))?;
+    desk.spawn(&daemon.folder(), Some("beta"))?;
     emulator.wait_for_text("beta")?;
     emulator.drag_row("alpha", "beta", &out.join("session-held.png"))?;
     // The daemon lists in creation order; where the row stands is
@@ -96,10 +95,9 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     if below <= above {
         return Err(format!("the first is not below the second on the phone: {below} vs {above}"));
     }
-    let _ = (&first, &second);
     emulator.screenshot(&out.join("sessions-reordered.png"))?;
     // The row let go opened nothing.
-    if emulator.has_tag("TerminalView")? {
+    if emulator.has_tag("terminal")? {
         return Err("the dropped row opened its session".into());
     }
 

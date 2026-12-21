@@ -49,8 +49,7 @@ fn start_focused(cx: &mut TestAppContext, daemon: &Daemon) -> AnyWindowHandle {
     let window = start_with(cx, 2, daemon.clone());
     cx.update(|cx| cx.set_app_identity("molf", "molf"));
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.connect_desktop(cx)));
-    VisualTestContext::from_window(window, cx).update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    act(cx, window, |window, _| window.activate_window());
     window
 }
 
@@ -128,16 +127,12 @@ fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
 
     agent_changed(cx, &daemon, 1, molf_proto::AgentState::Done);
     assert_eq!(marked(&daemon), 0, "out of sight, nobody has looked");
-    let mut cx = VisualTestContext::from_window(window, cx);
-    cx.simulate_keystrokes("ctrl-1");
-    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "ctrl-1");
     assert_eq!(marked(&daemon), 1);
-    let seen = cx.update(|_, cx| shell::shell(cx).read(cx).session(SessionId::new(0, 1)).and_then(|s| s.agent.clone()));
+    let seen = cx.update(|cx| shell::shell(cx).read(cx).session(SessionId::new(0, 1)).and_then(|s| s.agent.clone()));
     assert!(seen.is_some_and(|agent| agent.seen), "the daemon's answer is taken in");
 
-    cx.simulate_keystrokes("ctrl-2");
-    cx.simulate_keystrokes("ctrl-1");
-    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "ctrl-2 ctrl-1");
     assert_eq!(marked(&daemon), 1, "seen once is seen");
 }
 

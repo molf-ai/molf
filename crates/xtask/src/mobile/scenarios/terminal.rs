@@ -13,7 +13,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     let term = desk.spawn(&folder, Some("term"))?;
     emulator.wait_for_text("term")?;
     emulator.tap_text("term")?;
-    emulator.wait_for_tag("TerminalView")?;
+    emulator.wait_for_tag("terminal")?;
     // No `voice.enabled` in this daemon's json: no microphone key.
     emulator.wait_for_tag("text-line-key")?;
     if emulator.has_tag("mic")? {
@@ -24,7 +24,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     desk.attach(&term)?;
     desk.type_line(&term, "echo hello-from-desk")?;
     emulator.wait_for_text("hello-from-desk")?;
-    emulator.tap_tag("TerminalView")?;
+    emulator.tap_tag("terminal")?;
     emulator.type_text("echo hi-from-phone")?;
     emulator.key(66)?;
     emulator.wait_for_text("hi-from-phone")?;
@@ -43,7 +43,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
 
     // Rotation: a wider showing, and a Resize with it.
     emulator.rotate(true)?;
-    let wider = desk.wait_until_size(&term, |(cols, _)| cols > phone_size.0)?;
+    desk.wait_until_size(&term, |(cols, _)| cols > phone_size.0)?;
     // The turn animates; the picture is taken once it has settled.
     std::thread::sleep(Duration::from_secs(2));
     emulator.screenshot(&out.join("terminal-landscape.png"))?;
@@ -51,8 +51,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     // Portrait again, and the keyboard may be gone with the turn: the
     // width is the phone's, the height whatever the keyboard leaves.
     desk.wait_until_size(&term, |(cols, _)| cols == phone_size.0)?;
-    let _ = wider;
-    emulator.tap_tag("TerminalView")?;
+    emulator.tap_tag("terminal")?;
 
     // The rows come from daemon.json, live.
     daemon.set_extra_keys(r#"[["F1", "F2", { "key": "-", "popup": "|" }], ["TAB"]]"#)?;
@@ -79,7 +78,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.type_text("seq 1 200000")?;
     emulator.key(66)?;
     emulator.wait_for_text("200000")?;
-    emulator.swipe_tag("TerminalView", 600)?;
+    emulator.swipe_tag("terminal", 600)?;
     emulator.wait_for_no_text("200000")?;
     emulator.screenshot(&out.join("terminal-scrolled.png"))?;
     emulator.type_text("top")?;
@@ -96,12 +95,12 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     // CTRL+c ends it.
     desk.type_line(&term, "printf '\\033[?1000h\\033[?1006h'; cat -v")?;
     std::thread::sleep(Duration::from_secs(1));
-    emulator.swipe_tag("TerminalView", 300)?;
+    emulator.swipe_tag("terminal", 300)?;
     // As the dump writes `<`.
     emulator.wait_for_text("^[[&lt;64;")?;
     // A tap is its click: the left button, button 0, pressed and
     // let go. The keyboard comes from its key in the rows.
-    emulator.tap_tag("TerminalView")?;
+    emulator.tap_tag("terminal")?;
     emulator.wait_for_text("^[[&lt;0;")?;
     emulator.tap_tag("key-KEYBOARD")?;
     emulator.tap_text("CTRL")?;
@@ -122,7 +121,7 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
 
     // The shell ends on CTRL+d: the daemon drops the session and
     // the phone is back on the list, with no row for it.
-    emulator.tap_tag("TerminalView")?;
+    emulator.tap_tag("terminal")?;
     emulator.tap_text("CTRL")?;
     emulator.type_text("d")?;
     desk.wait_for_sessions("the shell gone", |list| list.is_empty())?;

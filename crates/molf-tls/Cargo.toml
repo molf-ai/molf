@@ -14,7 +14,7 @@ publish.workspace = true
 molf-proto.workspace = true
 # `ring` and not `aws-lc-rs`: it builds under cargo-ndk with no cmake and no
 # NDK toolchain file, and the phone is the reason this crate exists.
-rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 ring = "0.17"

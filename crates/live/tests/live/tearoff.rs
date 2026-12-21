@@ -48,7 +48,7 @@ fn tearoff() {
 
     // Back onto the first window: one window again, the second X window gone,
     // every session shown exactly once.
-    let target = app.locate(1, &named(role::TERMINAL, "Terminal"));
+    let target = app.locate(app.main_window(), &named(role::TERMINAL, "Terminal"));
     drag_until(&app, 2, &tab, centre(target), "one window", |l| l.windows().len() == 1);
     wait_until("the second X window destroyed", SOON, || (app.x_windows().len() == 1).then_some(()));
     let layout = app.layout().unwrap();
@@ -60,6 +60,9 @@ fn tearoff() {
     // leaves has no tab and closes, as a window without tabs does beside
     // other windows.
     drag_until(&app, 1, &tab, release, "the tab out again", |l| l.windows().len() == 2);
+    // Mapped, not only written down: until then `x_window(2)` finds the first
+    // window, titled as the only one.
+    wait_until("two mapped X windows again", SOON, || (app.x_windows().len() == 2).then_some(()));
     let before = app.x_window(2);
     let elsewhere = (400, 930);
     drag_until(&app, 2, &tab, elsewhere, "the last tab in a window of its own", |l| {
@@ -83,7 +86,7 @@ fn tearoff() {
 fn drag_until(app: &App, from: u32, selector: &str, to: (i32, i32), what: &str, done: impl Fn(&Workspace) -> bool) {
     for _ in 0..3 {
         let before = app.layout().unwrap();
-        let start = centre(app.locate(from, selector));
+        let start = centre(app.locate(app.x_window(from), selector));
         app.drag(start, to);
         if live::poll(SOON, || app.layout().filter(|l| done(l))).is_some() {
             return;

@@ -80,15 +80,11 @@ fn restore() {
 
     // Shut down daemon, from the palette, with the sleep running: asked
     // first; the yes ends everything, and nothing starts it again.
-    app.key("ctrl+shift+p");
-    app.x.type_text(app.main_window(), "Shut down daemon");
-    app.key("Return");
+    app.palette("Shut down daemon");
     let yes = live::named(role::BUTTON, "Shut down");
-    wait_until("the question", SOON, || (!app.all(&yes).is_empty()).then_some(()));
+    app.wait_for(&yes, SOON);
     assert!(procs::alive(sleeper), "nothing stopped before the yes");
-    let (x, y) = live::centre(app.locate(1, &yes));
-    app.x.move_to(x, y);
-    app.x.click(1, 1);
+    app.click(&yes);
     let status = app.wait_window_exit(SOON);
     assert!(status.success(), "the window exits with {status:?}");
     wait_until("the daemon gone", SOON, || app.daemons().is_empty().then_some(()));
@@ -104,9 +100,7 @@ fn restore() {
 fn shut_down_with_idle_shells_asks_nothing() {
     let mut app = App::launch();
     wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
-    app.key("ctrl+shift+p");
-    app.x.type_text(app.main_window(), "Shut down daemon");
-    app.key("Return");
+    app.palette("Shut down daemon");
     let status = app.wait_window_exit(SOON);
     assert!(status.success(), "the window exits with {status:?}");
     wait_until("the daemon gone", SOON, || app.daemons().is_empty().then_some(()));

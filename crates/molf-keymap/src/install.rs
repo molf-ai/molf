@@ -65,7 +65,7 @@ fn build(cx: &App, binding: &Binding) -> Result<KeyBinding, String> {
         .map(Rc::new);
     let input = binding.args.as_ref().map(|args| SharedString::from(args.to_string()));
 
-    KeyBinding::load(&binding.written, action, predicate, false, input, cx.keyboard_mapper().as_ref())
+    KeyBinding::load(&binding.written, action, predicate, false, input, cx)
         .map(|built| built.with_meta(meta(binding.source)))
         .map_err(|error| format!("{}: {error}", binding.written))
 }

@@ -3,7 +3,10 @@
 //! candidate: one API for both systems, but GTK and libappindicator on Linux
 //! for the sake of one icon, and a GTK main loop to keep turning.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+};
 
 use ksni::{
     MenuItem, Status, ToolTip, Tray,
@@ -140,9 +143,8 @@ fn pixmap(marked: Option<Dot>) -> ksni::Icon {
     assert_eq!(frame.color_type, png::ColorType::Rgba, "tray.png is RGBA");
     let (width, height) = (frame.width as i32, frame.height as i32);
     let mut data = Vec::with_capacity(rgba.len());
-    for (index, pixel) in rgba[..frame.buffer_size()].chunks_exact(4).enumerate() {
+    for (index, &[r, g, b, a]) in rgba[..frame.buffer_size()].as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = ((index as i32 % width) as f32 + 0.5, (index as i32 / width) as f32 + 0.5);
-        let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
         let [r, g, b, a] = match marked {
             Some(color) => dot(color, width as f32, x, y).unwrap_or([r, g, b, a]),
             None => [r, g, b, a],
@@ -160,18 +162,21 @@ pub fn tell(summary: &str, body: &str) {
     /// The id the server gave the last one: `Notify` replaces it.
     static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let replaces = LAST.load(std::sync::atomic::Ordering::Relaxed);
-    let told = zbus::blocking::Connection::session().and_then(|bus| {
-        let hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>> =
-            std::collections::HashMap::from([("desktop-entry", "molf".into())]);
-        bus.call_method(
-            Some("org.freedesktop.Notifications"),
-            "/org/freedesktop/Notifications",
-            Some("org.freedesktop.Notifications"),
-            "Notify",
-            &("molf", replaces, "molf", summary, body, Vec::<&str>::new(), hints, -1i32),
-        )
+    let hints = HashMap::from([("desktop-entry", zbus::Variant::from("molf"))]);
+    let told = zbus::block_on(async {
+        let bus = zbus::Connection::session().await?;
+        let reply = bus
+            .call_method(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                Some("org.freedesktop.Notifications"),
+                "Notify",
+                &("molf", replaces, "molf", summary, body, Vec::<&str>::new(), hints, -1i32),
+            )
+            .await?;
+        reply.body().deserialize::<u32>()
     });
-    match told.and_then(|reply| reply.body().deserialize::<u32>()) {
+    match told {
         Ok(id) => LAST.store(id, std::sync::atomic::Ordering::Relaxed),
         Err(error) => tracing::warn!("tray: notification not shown: {error}"),
     }

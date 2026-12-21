@@ -45,14 +45,14 @@ molf-voice = { workspace = true, features = ["service"] }
 # The phone's channel: TLS on the named interfaces, and the addresses
 # of those interfaces from the kernel.
 molf-tls.workspace = true
-rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 tungstenite.workspace = true
 tracing.workspace = true
 # The commands without a window (`cli.rs`) are clients of the daemon.
 molf-client.workspace = true
 # The pairing code in a terminal, as half blocks.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 # The paired phones' dates in the host's own time zone.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # What it says on the command line, from a catalogue like the window's.

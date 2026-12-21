@@ -9,7 +9,7 @@ fn main() {
 }
 
 /// Resource 1 of `molf.exe` is its icon: GPUI gives it to every window and
-/// the taskbar (`load_icon` in gpui-pre-windows), Explorer shows it on the
+/// the taskbar (`load_icon` in gpui_platform_windows), Explorer shows it on the
 /// file. Compiled where the program is built for Windows, which is Windows
 /// (the window needs `fxc.exe`); a check from another system (`cargo xwin
 /// check`) may have no resource compiler, and loses nothing by it.

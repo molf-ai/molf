@@ -4,7 +4,7 @@
 //! missed the switch it would keep the wheel for itself and scroll nothing on
 //! an alternate screen, Claude Code's fullscreen.
 
-use live::{app::App, named, nonce, role};
+use live::{app::App, centre, named, nonce, role};
 
 #[test]
 fn wheel() {
@@ -36,8 +36,9 @@ fn wheel() {
 }
 
 fn wheel_up(app: &App, notches: u32) {
-    let terminal = app.locate(1, &named(role::TERMINAL, "Terminal"));
+    let terminal = app.locate(app.main_window(), &named(role::TERMINAL, "Terminal"));
     app.x.focus(app.main_window());
-    app.x.move_to(terminal.x + terminal.width as i32 / 2, terminal.y + terminal.height as i32 / 2);
+    let (x, y) = centre(terminal);
+    app.x.move_to(x, y);
     app.x.click(4, notches);
 }

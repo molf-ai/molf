@@ -69,7 +69,7 @@ impl Away {
     }
 }
 
-/// A selector a test can name: this machine's sessions by their id alone,
+/// What a row's ids end with: this machine's sessions by their id alone,
 /// another host's with its number before it.
 fn tag(id: Key) -> String {
     if id.host == LOCAL { format!("{}", id.id) } else { format!("{}-{}", id.host, id.id) }
@@ -100,9 +100,7 @@ impl SessionList {
         let dot = agent_dot(info, theme);
 
         let hover = theme.list_hover;
-        let selector = format!("session-{tag}");
-        let row = control_with_id(SharedString::from(selector.clone()), Role::ListItem, label.clone())
-            .debug_selector(move || selector.clone())
+        let row = control_with_id(SharedString::from(format!("session-{tag}")), Role::ListItem, label.clone())
             .group("row")
             .h(rems_from_px(42.))
             .pl_2()
@@ -226,21 +224,18 @@ impl SessionList {
         // session in another window comes here, into the active group.
         let here = self.window;
         let bring = away.other.map(|_| {
-            let selector = format!("bring-{tag}");
-            div().flex_none().debug_selector(move || selector.clone()).child(
-                Button::new(SharedString::from(format!("bring-{tag}")))
-                    .icon(IconName::ArrowLeft)
-                    .ghost()
-                    .xsmall()
-                    .accessibility_label(t!("session-bring-here"))
-                    .invisible()
-                    .group_hover("row", |s| s.visible())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx));
-                        this.keyboard_to_terminal(cx);
-                    })),
-            )
+            Button::new(SharedString::from(format!("bring-{tag}")))
+                .icon(IconName::ArrowLeft)
+                .ghost()
+                .xsmall()
+                .accessibility_label(t!("session-bring-here"))
+                .invisible()
+                .group_hover("row", |s| s.visible())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx));
+                    this.keyboard_to_terminal(cx);
+                }))
         });
         // A cross at the end of the row, on hover, as on a tab. It carries no
         // tooltip of its own: the row's tooltip is already showing there, and

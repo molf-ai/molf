@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -101,7 +103,7 @@ private fun Action(label: String, tag: String, color: Color = Ayu.text, onClick:
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun RenameDialog(session: SessionRow, onDismiss: () -> Unit, onRename: (String?) -> Unit) {
-    var name by remember { mutableStateOf(session.name) }
+    val name = rememberTextFieldState(session.name)
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.semantics { testTagsAsResourceId = true },
@@ -110,9 +112,8 @@ fun RenameDialog(session: SessionRow, onDismiss: () -> Unit, onRename: (String?)
         text = {
             Box(Modifier.fillMaxWidth().background(Ayu.key, RoundedCornerShape(6.dp)).border(1.dp, Ayu.keyBorder, RoundedCornerShape(6.dp)).padding(10.dp)) {
                 BasicTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    singleLine = true,
+                    state = name,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     textStyle = MaterialTheme.typography.bodyLarge,
                     cursorBrush = SolidColor(Ayu.accent),
                     modifier = Modifier.fillMaxWidth().testTag("rename-field"),
@@ -120,7 +121,7 @@ fun RenameDialog(session: SessionRow, onDismiss: () -> Unit, onRename: (String?)
             }
         },
         confirmButton = {
-            TextButton(onClick = { onRename(name.trim().ifEmpty { null }) }, modifier = Modifier.testTag("rename-ok")) {
+            TextButton(onClick = { onRename(name.text.trim().toString().ifEmpty { null }) }, modifier = Modifier.testTag("rename-ok")) {
                 Text(stringResource(R.string.ok), color = Ayu.accent)
             }
         },

@@ -27,8 +27,8 @@ pub(crate) fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
 
     // The list follows the window.
     let folder = daemon.folder();
-    let alpha = desk.spawn(&folder, Some("alpha"))?;
-    let _beta = desk.spawn(&folder, Some("beta"))?;
+    desk.spawn(&folder, Some("alpha"))?;
+    desk.spawn(&folder, Some("beta"))?;
     emulator.wait_for_text("alpha")?;
     emulator.wait_for_text("beta")?;
     emulator.screenshot(&out.join("sessions.png"))?;
@@ -47,19 +47,20 @@ pub(crate) fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.wait_for_text(&plain.name)?;
     desk.type_line(&plain, "cd /tmp")?;
     emulator.wait_for_text("tmp")?;
-    let _ = alpha;
 
-    // The daemon stopped and started again: the phone is back on its own,
-    // with the new run's list — a stop ends the sessions with their holders
-    // (a crash or a restart would keep them), so the rows it showed
-    // while the line was down go.
+    // The daemon stopped and started again: it brings its sessions back from
+    // disk, and the phone is back on its own, on the new run's list — with
+    // the rows it had, and with a session started since.
+    let connections = daemon.log_count("phone connected")?;
     daemon.stop()?;
     let daemon = Daemon::start_again(daemon)?;
     let desk = daemon.connect()?;
     desk.subscribe()?;
-    emulator.wait_for_no_text("beta")?;
-    desk.spawn(&folder, Some("alpha"))?;
+    daemon.wait_for_log("phone connected", connections + 1)?;
+    desk.spawn(&folder, Some("delta"))?;
+    emulator.wait_for_text("delta")?;
     emulator.wait_for_text("alpha")?;
+    emulator.wait_for_text("beta")?;
     emulator.screenshot(&out.join("sessions-restored.png"))?;
 
     // A second host: pairing it makes it current; the bar's

@@ -17,10 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zbus::{
-    blocking::{Connection, connection::Builder},
-    zvariant::{OwnedValue, Value},
-};
+use zbus::{Connection, OwnedVariant, Variant, connection::Builder, zvariant::DynamicType};
 
 use crate::procs::{self, Proc};
 
@@ -239,8 +236,7 @@ fn accessibility(bus: &str, display: &str) -> (Proc, Proc) {
     wait_for_name(&session, "org.a11y.Bus");
 
     let registry = daemon("at-spi2-registryd", &[]);
-    let address: String = session
-        .call_method(Some("org.a11y.Bus"), "/org/a11y/bus", Some("org.a11y.Bus"), "GetAddress", &())
+    let address: String = call(&session, "/org/a11y/bus", "org.a11y.Bus", "org.a11y.Bus", "GetAddress", &())
         .expect("org.a11y.Bus.GetAddress")
         .body()
         .deserialize()
@@ -251,41 +247,39 @@ fn accessibility(bus: &str, display: &str) -> (Proc, Proc) {
     // it says somebody is looking. Written and read back: the launcher takes
     // its initial value from the person's desktop settings, and a write it
     // ignored would make a test pass or fail for reasons not its own.
-    let properties = Some("org.freedesktop.DBus.Properties");
-    session
-        .call_method(
-            Some("org.a11y.Bus"),
-            "/org/a11y/bus",
-            properties,
-            "Set",
-            &("org.a11y.Status", "IsEnabled", Value::Bool(true)),
-        )
+    let properties = "org.freedesktop.DBus.Properties";
+    let enabled = &("org.a11y.Status", "IsEnabled", Variant::Bool(true));
+    call(&session, "/org/a11y/bus", "org.a11y.Bus", properties, "Set", enabled)
         .unwrap_or_else(|err| panic!("could not set org.a11y.Status.IsEnabled: {err}"));
-    let reply = session
-        .call_method(Some("org.a11y.Bus"), "/org/a11y/bus", properties, "Get", &("org.a11y.Status", "IsEnabled"))
+    let reply = call(&session, "/org/a11y/bus", "org.a11y.Bus", properties, "Get", &("org.a11y.Status", "IsEnabled"))
         .unwrap_or_else(|err| panic!("could not read org.a11y.Status.IsEnabled back: {err}"));
-    let value: OwnedValue = reply.body().deserialize().expect("a variant");
+    let value: OwnedVariant = reply.body().deserialize().expect("a variant");
     assert_eq!(bool::try_from(value).ok(), Some(true), "org.a11y.Status.IsEnabled did not stay true");
     (launcher, registry)
 }
 
 fn connect(address: &str) -> Connection {
-    Builder::address(address)
-        .and_then(|builder| builder.build())
+    zbus::block_on(Builder::address(address).build())
         .unwrap_or_else(|err| panic!("could not connect to {address}: {err}"))
+}
+
+/// A method call and its answer, for the environment's own setup.
+fn call<B: serde::Serialize + DynamicType>(
+    connection: &Connection,
+    path: &str,
+    destination: &str,
+    interface: &str,
+    method: &str,
+    body: &B,
+) -> zbus::Result<zbus::Message> {
+    zbus::block_on(connection.call_method(Some(destination), path, Some(interface), method, body))
 }
 
 fn wait_for_name(connection: &Connection, name: &str) {
     let started = Instant::now();
     loop {
-        let owned: bool = connection
-            .call_method(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                Some("org.freedesktop.DBus"),
-                "NameHasOwner",
-                &(name,),
-            )
+        let bus = "org.freedesktop.DBus";
+        let owned: bool = call(connection, "/org/freedesktop/DBus", bus, bus, "NameHasOwner", &(name,))
             .and_then(|reply| reply.body().deserialize())
             .unwrap_or(false);
         if owned {
@@ -316,7 +310,7 @@ impl NotificationServer {
         summary: String,
         body: String,
         _actions: Vec<String>,
-        hints: HashMap<String, OwnedValue>,
+        hints: HashMap<String, OwnedVariant>,
         _expire_timeout: i32,
     ) -> u32 {
         let mut received = self.received.lock().unwrap_or_else(PoisonError::into_inner);
@@ -353,9 +347,9 @@ impl NotificationServer {
 }
 
 fn notification_server(bus: &str, received: Arc<Mutex<Vec<Notification>>>) -> Connection {
-    Builder::address(bus)
-        .and_then(|builder| builder.name("org.freedesktop.Notifications"))
-        .and_then(|builder| builder.serve_at("/org/freedesktop/Notifications", NotificationServer { received }))
-        .and_then(|builder| builder.build())
-        .unwrap_or_else(|err| panic!("could not serve notifications on {bus}: {err}"))
+    let serving = Builder::address(bus)
+        .name("org.freedesktop.Notifications")
+        .serve_at("/org/freedesktop/Notifications", NotificationServer { received })
+        .build();
+    zbus::block_on(serving).unwrap_or_else(|err| panic!("could not serve notifications on {bus}: {err}"))
 }

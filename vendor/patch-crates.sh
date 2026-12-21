@@ -45,3 +45,14 @@ awk '/^\[/ { gsub(/[][]/, ""); name = $0 }
     echo "$stamp" >"$dest/.patched"
     echo "vendor/crates/$name: $version, ${#patches[@]} patch(es)"
   done
+
+# What an earlier pin had built here, as its stamp says, and this one does not
+# name.
+for built in "$here"/crates/*/.patched; do
+  [ -e "$built" ] || continue
+  dest="${built%/.patched}"
+  if ! grep -qxF "[${dest##*/}]" "$here/patches/crates.toml"; then
+    rm -rf "$dest"
+    echo "vendor/crates/${dest##*/}: no longer pinned, removed"
+  fi
+done

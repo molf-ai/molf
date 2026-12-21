@@ -91,7 +91,7 @@ mod system {
         }
 
         pub fn retract(&self, session: Key, cx: &gpui_kit::App) {
-            cx.dismiss_system_notification(&note_tag(session));
+            cx.dismiss_system_notification(&note_tag(session)).detach();
         }
     }
 
@@ -142,25 +142,21 @@ mod system {
 #[cfg(target_os = "linux")]
 #[cfg_attr(test, allow(dead_code))]
 mod linux {
-    use std::{
-        collections::HashMap,
-        sync::{Arc, mpsc},
+    use std::{collections::HashMap, future::Future};
+
+    use futures::{
+        StreamExt as _,
+        channel::mpsc::{self, UnboundedReceiver, UnboundedSender},
     };
+    use gpui_kit::AppContext as _;
+    use zbus::{Connection, MatchRule, MessageStream, Proxy, Variant, message::Message};
 
-    use parking_lot::Mutex;
-
-    use super::super::table::Key;
-    use zbus::{
-        MatchRule,
-        blocking::{Connection, MessageIterator, Proxy},
-    };
-
-    use super::Note;
+    use super::{super::table::Key, Note};
     use crate::t;
 
     const DESTINATION: &str = "org.freedesktop.Notifications";
     const PATH: &str = "/org/freedesktop/Notifications";
-    /// The name the installed icon and `.desktop` file go by (`flake.nix`).
+    /// The name the installed icon and `.desktop` file go by (`nix/package.nix`).
     const APP: &str = "molf";
     /// The action a click on the note itself invokes.
     const DEFAULT_ACTION: &str = "default";
@@ -170,156 +166,139 @@ mod linux {
         Retract(Key),
     }
 
-    /// The server's id of each session's note on screen. Both threads need
-    /// it: the sender to replace and close, the listener to name the
-    /// session a click was on.
-    #[derive(Default)]
-    struct Shown(HashMap<Key, u32>);
-
-    impl Shown {
-        fn session_of(&self, id: u32) -> Option<Key> {
-            self.0.iter().find(|(_, shown)| **shown == id).map(|(session, _)| *session)
-        }
-    }
-
-    /// The desktop's notification server, spoken to from a thread of its
-    /// own: a call is a round trip to another process, which may be slow or
-    /// gone, and the window must not wait on it.
+    /// The desktop's notification server, spoken to from a task of its own:
+    /// a call is a round trip to another process, which may be slow or gone,
+    /// and the window must not wait on it. The task ends with this handle.
     pub struct Desktop {
-        commands: mpsc::Sender<Command>,
+        commands: UnboundedSender<Command>,
     }
 
     impl Desktop {
-        /// `None` without a session bus: the dot in the list and on the tab
-        /// is still there.
-        pub fn connect(clicked: impl Fn(Key) + Send + 'static, _cx: &gpui_kit::App) -> Option<Self> {
-            let connection = Connection::session()
-                .inspect_err(|error| tracing::warn!("notifications: no session bus: {error}"))
-                .ok()?;
-            Self::over(connection, clicked)
+        /// Without a session bus the notes go nowhere: the dot in the list
+        /// and on the tab is still there.
+        pub fn connect(clicked: impl Fn(Key) + Send + 'static, cx: &gpui_kit::App) -> Option<Self> {
+            let (desktop, serving) = Self::over(Connection::session(), clicked);
+            cx.background_spawn(async move {
+                if let Err(error) = serving.await {
+                    tracing::warn!("notifications: {error}");
+                }
+            })
+            .detach();
+            Some(desktop)
         }
 
-        fn over(connection: Connection, clicked: impl Fn(Key) + Send + 'static) -> Option<Self> {
-            let shown = Arc::new(Mutex::new(Shown::default()));
-            let (commands, received) = mpsc::channel();
-            let sender = {
-                let (connection, shown) = (connection.clone(), shown.clone());
-                std::thread::Builder::new()
-                    .name("notifications".into())
-                    .spawn(move || send(connection, shown, received))
-            };
-            let listener = std::thread::Builder::new()
-                .name("notification-clicks".into())
-                .spawn(move || listen(connection, shown, clicked));
-            if let Err(error) = sender.and(listener) {
-                tracing::warn!("notifications: no thread for them: {error}");
-                return None;
-            }
-            Some(Desktop { commands })
+        /// The handle, and the task that carries out what it is told.
+        fn over(
+            bus: impl Future<Output = zbus::Result<Connection>>,
+            clicked: impl Fn(Key),
+        ) -> (Self, impl Future<Output = zbus::Result<()>>) {
+            let (commands, received) = mpsc::unbounded();
+            (Desktop { commands }, async move { serve(bus.await?, received, clicked).await })
         }
 
         pub fn show(&self, session: Key, note: Note, _cx: &gpui_kit::App) {
-            let _ = self.commands.send(Command::Show(session, note));
+            let _ = self.commands.unbounded_send(Command::Show(session, note));
         }
 
         pub fn retract(&self, session: Key, _cx: &gpui_kit::App) {
-            let _ = self.commands.send(Command::Retract(session));
+            let _ = self.commands.unbounded_send(Command::Retract(session));
         }
     }
 
-    fn send(connection: Connection, shown: Arc<Mutex<Shown>>, commands: mpsc::Receiver<Command>) {
-        let server = match Proxy::new(&connection, DESTINATION, PATH, DESTINATION) {
-            Ok(server) => server,
-            Err(error) => return tracing::warn!("notifications: {error}"),
-        };
+    async fn serve(
+        connection: Connection,
+        mut commands: UnboundedReceiver<Command>,
+        clicked: impl Fn(Key),
+    ) -> zbus::Result<()> {
+        // Clicks, and notes the person or the server closed. One stream for
+        // both, in the order sent — a click is followed by the note closing,
+        // and read apart the close could win and lose the click.
+        let rule =
+            MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(DESTINATION).path(PATH).build()?;
+        let mut signals = MessageStream::for_match_rule(rule, &connection, None).await?.fuse();
+        let server = Proxy::new(&connection, DESTINATION, PATH, DESTINATION).await?;
         // A server that reads the body as markup would take a `<` in a
         // folder's name for a tag. Asked once; a server that comes later is
         // assumed to be alike.
         let markup = server
             .call::<_, _, Vec<String>>("GetCapabilities", &())
+            .await
             .is_ok_and(|caps| caps.iter().any(|cap| cap == "body-markup"));
-        for command in commands {
-            match command {
-                Command::Show(session, note) => {
-                    let replaces = shown.lock().0.get(&session).copied();
-                    let body = if markup { escape(&note.body) } else { note.body.clone() };
-                    let mut hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(APP))]);
-                    // A server plays nothing without a sound named — GNOME
-                    // Shell, mako and dunst alike — so a note that sounds
-                    // names the theme's one for a message that wants an
-                    // answer (the freedesktop sound naming spec).
-                    if note.quiet {
-                        hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
-                    } else {
-                        hints.insert("sound-name", zbus::zvariant::Value::from("message-new-instant"));
-                    }
-                    let show = t!("notify-show");
-                    let actions = [DEFAULT_ACTION, show.as_str()];
-                    let args = (
-                        APP,
-                        replaces.unwrap_or(0),
-                        APP,
-                        note.title.as_str(),
-                        body.as_str(),
-                        &actions[..],
-                        hints,
-                        -1i32,
-                    );
-                    match server.call::<_, _, u32>("Notify", &args) {
-                        Ok(id) => {
-                            shown.lock().0.insert(session, id);
-                        }
-                        Err(error) => tracing::warn!(?session, "notification not shown: {error}"),
-                    }
-                }
-                Command::Retract(session) => {
-                    let id = shown.lock().0.remove(&session);
-                    if let Some(id) = id
-                        && let Err(error) = server.call::<_, _, ()>("CloseNotification", &(id,))
-                    {
-                        tracing::debug!(?session, "notification not closed: {error}");
+        let mut notes = Notes { server, markup, shown: HashMap::new() };
+        loop {
+            futures::select! {
+                command = commands.next() => match command {
+                    Some(Command::Show(session, note)) => notes.show(session, note).await,
+                    Some(Command::Retract(session)) => notes.retract(session).await,
+                    None => return Ok(()),
+                },
+                signal = signals.select_next_some() => {
+                    if let Some(session) = signal.ok().and_then(|signal| notes.heard(&signal)) {
+                        clicked(session);
                     }
                 }
             }
         }
     }
 
-    /// Clicks, and notes the person or the server closed: a closed note is
-    /// not replaced but shown anew, as its id may be given out again. One
-    /// stream for both, in the order sent — a click is followed by the note
-    /// closing, and read apart the close could win and lose the click.
-    fn listen(connection: Connection, shown: Arc<Mutex<Shown>>, clicked: impl Fn(Key)) {
-        let rule = MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .interface(DESTINATION)
-            .and_then(|rule| rule.path(PATH))
-            .map(|rule| rule.build());
-        let signals = match rule.and_then(|rule| MessageIterator::for_match_rule(rule, &connection, None)) {
-            Ok(signals) => signals,
-            Err(error) => return tracing::warn!("notifications: clicks not heard: {error}"),
-        };
-        for message in signals.flatten() {
-            let header = message.header();
-            let body = message.body();
-            let mut shown = shown.lock();
-            match header.member().map(|m| m.as_str()) {
-                Some("ActionInvoked") => {
-                    let Ok((id, action)) = body.deserialize::<(u32, String)>() else { continue };
-                    // Signals are broadcast: only ids this process holds
-                    // are its notes.
-                    if action == DEFAULT_ACTION
-                        && let Some(session) = shown.session_of(id)
-                    {
-                        drop(shown);
-                        clicked(session);
-                    }
+    struct Notes<'a> {
+        server: Proxy<'a>,
+        markup: bool,
+        /// The server's id of each session's note on screen: to replace and
+        /// close it, and to name the session a click was on.
+        shown: HashMap<Key, u32>,
+    }
+
+    impl Notes<'_> {
+        async fn show(&mut self, session: Key, note: Note) {
+            let body = if self.markup { escape(&note.body) } else { note.body };
+            // A server plays nothing without a sound named — GNOME Shell,
+            // mako and dunst alike — so a note that sounds names the theme's
+            // one for a message that wants an answer (the freedesktop sound
+            // naming spec).
+            let sound = if note.quiet {
+                ("suppress-sound", Variant::from(true))
+            } else {
+                ("sound-name", Variant::from("message-new-instant"))
+            };
+            let hints = HashMap::from([("desktop-entry", Variant::from(APP)), sound]);
+            let show = t!("notify-show");
+            let actions = [DEFAULT_ACTION, show.as_str()];
+            let replaces = self.shown.get(&session).copied().unwrap_or(0);
+            let args = (APP, replaces, APP, note.title.as_str(), body.as_str(), &actions[..], hints, -1i32);
+            match self.server.call::<_, _, u32>("Notify", &args).await {
+                Ok(id) => {
+                    self.shown.insert(session, id);
                 }
-                Some("NotificationClosed") => {
-                    if let Ok((id, _reason)) = body.deserialize::<(u32, u32)>() {
-                        shown.0.retain(|_, shown| *shown != id);
-                    }
+                Err(error) => tracing::warn!(?session, "notification not shown: {error}"),
+            }
+        }
+
+        async fn retract(&mut self, session: Key) {
+            if let Some(id) = self.shown.remove(&session)
+                && let Err(error) = self.server.call::<_, _, ()>("CloseNotification", &(id,)).await
+            {
+                tracing::debug!(?session, "notification not closed: {error}");
+            }
+        }
+
+        /// The session a signal says was clicked. A closed note is not
+        /// replaced but shown anew, as its id may be given out again.
+        /// Signals are broadcast: only ids held here are this process's.
+        fn heard(&mut self, signal: &Message) -> Option<Key> {
+            let (header, body) = (signal.header(), signal.body());
+            match header.member()?.as_str() {
+                "ActionInvoked" => {
+                    let (id, action) = body.deserialize::<(u32, String)>().ok()?;
+                    let session = self.shown.iter().find(|(_, shown)| **shown == id).map(|(session, _)| *session);
+                    session.filter(|_| action == DEFAULT_ACTION)
                 }
-                _ => {}
+                "NotificationClosed" => {
+                    let (id, _reason) = body.deserialize::<(u32, u32)>().ok()?;
+                    self.shown.retain(|_, shown| *shown != id);
+                    None
+                }
+                _ => None,
             }
         }
     }
@@ -334,8 +313,12 @@ mod linux {
         use std::{
             io::{BufRead as _, BufReader},
             process::{self, Child, Stdio},
+            sync::Arc,
             time::{Duration, Instant},
         };
+
+        use parking_lot::Mutex;
+        use zbus::connection::Builder;
 
         use super::*;
 
@@ -367,7 +350,7 @@ mod linux {
                 summary: String,
                 body: String,
                 _actions: Vec<String>,
-                hints: HashMap<String, zbus::zvariant::OwnedValue>,
+                hints: HashMap<String, zbus::OwnedVariant>,
                 _timeout: i32,
             ) -> u32 {
                 let id = if replaces == 0 {
@@ -428,26 +411,20 @@ mod linux {
 
             let server = Server::default();
             let calls = server.calls.clone();
-            let served = zbus::blocking::connection::Builder::address(address)
-                .unwrap()
-                .name(DESTINATION)
-                .unwrap()
-                .serve_at(PATH, server)
-                .unwrap()
-                .build()
-                .unwrap();
-            let client = zbus::blocking::connection::Builder::address(address).unwrap().build().unwrap();
+            let serving = Builder::address(address).name(DESTINATION).serve_at(PATH, server).build();
+            let served = zbus::block_on(serving).unwrap();
             let clicks = Arc::new(Mutex::new(Vec::new()));
-            let desktop = {
+            let (desktop, serving) = {
                 let clicks = clicks.clone();
-                Desktop::over(client, move |session| clicks.lock().push(session)).unwrap()
+                Desktop::over(Builder::address(address).build(), move |session| clicks.lock().push(session))
             };
+            let task = std::thread::spawn(move || zbus::block_on(serving));
             let session = Key::new(0, 7);
             let said = |n: usize| until(|| calls.lock().len() >= n);
 
-            desktop.commands.send(Command::Show(session, note("Waiting for you", false))).unwrap();
+            desktop.commands.unbounded_send(Command::Show(session, note("Waiting for you", false))).unwrap();
             assert!(said(1));
-            desktop.commands.send(Command::Show(session, note("Finished its turn", true))).unwrap();
+            desktop.commands.unbounded_send(Command::Show(session, note("Finished its turn", true))).unwrap();
             assert!(said(2));
             assert_eq!(
                 calls.lock()[..],
@@ -455,12 +432,16 @@ mod linux {
                 "the newer replaces the older"
             );
 
-            served.emit_signal(None::<()>, PATH, DESTINATION, "ActionInvoked", &(1u32, DEFAULT_ACTION)).unwrap();
+            let click = (1u32, DEFAULT_ACTION);
+            zbus::block_on(served.emit_signal(None::<()>, PATH, DESTINATION, "ActionInvoked", &click)).unwrap();
             assert!(until(|| clicks.lock()[..] == [session]), "the click names the session");
 
-            desktop.commands.send(Command::Retract(session)).unwrap();
+            desktop.commands.unbounded_send(Command::Retract(session)).unwrap();
             assert!(said(3));
             assert_eq!(calls.lock()[2], "close 1");
+
+            drop(desktop);
+            task.join().unwrap().expect("ends with its handle");
         }
     }
 }

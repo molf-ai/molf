@@ -23,7 +23,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Subscription, Window, div, prelude::*,
+    Styled as _, Subscription, TestSupportExt as _, Window, div, prelude::*,
 };
 use molf_proto::{Call, CallResult, DeviceInfo, Interface, NetStatus};
 
@@ -193,12 +193,8 @@ impl SettingsView {
                 }
             })
             .collect();
-        let port_row = row(
-            colors,
-            t!("devices-port"),
-            None,
-            div().w(rems_from_px(100.)).debug_selector(|| "devices-port".into()).child(Input::new(&self.devices.port)),
-        );
+        let port_row =
+            row(colors, t!("devices-port"), None, div().w(rems_from_px(100.)).child(Input::new(&self.devices.port)));
         let top = card(
             colors,
             [self.keyed(
@@ -302,7 +298,7 @@ impl SettingsView {
                         h_flex()
                             .gap_2()
                             .items_baseline()
-                            .child(div().text_sm().debug_selector(|| "device-name".into()).child(device.name.clone()))
+                            .child(div().id("device-name").test_support().text_sm().child(device.name.clone()))
                             .child(
                                 div()
                                     .font_family(font)
@@ -318,7 +314,6 @@ impl SettingsView {
                             .gap_x(rems_from_px(6.))
                             .text_xs()
                             .text_color(colors.description)
-                            .debug_selector(|| "device-dates".into())
                             .tooltip(move |window, cx| {
                                 gpui_kit::component::tooltip::Tooltip::new(exact.clone()).build(window, cx)
                             })
@@ -474,7 +469,7 @@ fn network_row(
     };
     h_flex()
         .id(("network-row", index))
-        .debug_selector(move || format!("network-{index}"))
+        .test_support()
         .min_h(rems_from_px(40.))
         .px_4()
         .py(rems_from_px(6.))

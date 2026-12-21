@@ -26,11 +26,9 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
 
     cx.simulate_keystrokes(window, "ctrl-1");
     cx.simulate_keystrokes(window, "ctrl-q");
-    cx.run_until_parked();
     assert_eq!(dictation(cx), Some((crate::gui::voice::Phase::Recording, SessionId::new(0, 1))));
 
     cx.simulate_keystrokes(window, "ctrl-2");
-    cx.run_until_parked();
     assert_eq!(dictation(cx).map(|d| d.1), Some(SessionId::new(0, 1)), "the target does not follow the focus");
     window
         .update(cx, |_, window, cx| window.dispatch_action(Box::new(molf_keymap::actions::voice::Cancel), cx))
@@ -60,7 +58,6 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
 
     cx.simulate_keystrokes(window, "ctrl-1");
     cx.simulate_keystrokes(window, "ctrl-q");
-    cx.run_until_parked();
     assert!(!recording(cx), "no recording while voice is off");
 
     cx.update(|cx| {
@@ -73,7 +70,6 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
         })
     });
     cx.simulate_keystrokes(window, "ctrl-q");
-    cx.run_until_parked();
     assert!(recording(cx), "the same key records once the daemon says voice is on");
     // Ended here, not by the teardown: a recorder thread outliving the
     // test wakes the scheduler from the wrong thread.
@@ -102,29 +98,19 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
     cx.run_until_parked();
     let window = cx.windows()[0];
     let recording = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).dictation().is_some());
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let shown = |vcx: &mut VisualTestContext, selector: &'static str| {
-        vcx.run_until_parked();
-        vcx.debug_bounds(selector).is_some()
-    };
+    cx.simulate_keystrokes(window, "ctrl-1 ctrl-q");
+    assert!(has(cx, window, "Stop and paste here"), "the pill is in the target");
+    assert!(!has(cx, window, "activity"), "and nowhere else");
 
-    vcx.simulate_keystrokes("ctrl-1 ctrl-q");
-    assert!(shown(&mut vcx, "Stop and paste here"), "the pill is in the target");
-    assert!(!shown(&mut vcx, "activity"), "and nowhere else");
+    cx.simulate_keystrokes(window, "ctrl-2");
+    assert!(!has(cx, window, "Stop and paste here"));
+    assert!(has(cx, window, "activity"), "the Activity button says it instead");
 
-    vcx.simulate_keystrokes("ctrl-2");
-    assert!(!shown(&mut vcx, "Stop and paste here"));
-    assert!(shown(&mut vcx, "activity"), "the Activity button says it instead");
-
-    vcx.simulate_keystrokes("escape");
-    vcx.run_until_parked();
+    cx.simulate_keystrokes(window, "escape");
     assert!(!recording(cx), "escape discards from any terminal");
 
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    vcx.simulate_keystrokes("ctrl-1 ctrl-q");
-    let cross = center(&mut vcx, "Discard the recording");
-    vcx.simulate_click(cross, Modifiers::default());
-    vcx.run_until_parked();
+    cx.simulate_keystrokes(window, "ctrl-1 ctrl-q");
+    press(cx, window, "Discard the recording");
     assert!(!recording(cx), "the cross discards");
 }
 
@@ -170,9 +156,8 @@ fn runs_on_is_on_the_apps_microphone_page(cx: &mut TestAppContext) {
     cx.update(|cx| crate::gui::settings::open_on(Some(crate::gui::settings::Section::Dictation), None, cx));
     cx.run_until_parked();
     let settings = *cx.windows().last().unwrap();
-    let mut vcx = VisualTestContext::from_window(settings, cx);
-    assert!(vcx.debug_bounds("runs-on").is_none(), "not among the daemon's");
-    assert!(vcx.debug_bounds("go-runs-on").is_some(), "a pointer to it");
+    assert!(!has(cx, settings, "runs-on"), "not among the daemon's");
+    assert!(has(cx, settings, "go-runs-on"), "a pointer to it");
     // Named there, and devbox hears: the dictation goes to it.
     let hearer = cx.update(|cx| shell::shell(cx).read(cx).voice_host(Some(0)));
     assert_eq!(hearer, Some(1));
@@ -192,8 +177,7 @@ fn runs_on_only_with_two_hosts_that_hear(cx: &mut TestAppContext) {
     cx.update(|cx| crate::gui::settings::open_on(Some(crate::gui::settings::Section::Dictation), None, cx));
     cx.run_until_parked();
     let settings = *cx.windows().last().unwrap();
-    let mut vcx = VisualTestContext::from_window(settings, cx);
-    assert!(vcx.debug_bounds("go-runs-on").is_none(), "no pointer to a row that is not there");
+    assert!(!has(cx, settings, "go-runs-on"), "no pointer to a row that is not there");
 
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
@@ -205,9 +189,7 @@ fn runs_on_only_with_two_hosts_that_hear(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(choice(cx), Some(Choice::Automatic));
-    let mut vcx = VisualTestContext::from_window(settings, cx);
-    vcx.run_until_parked();
-    assert!(vcx.debug_bounds("go-runs-on").is_some(), "two hear: the pointer is back");
+    assert!(has(cx, settings, "go-runs-on"), "two hear: the pointer is back");
 }
 
 /// With "Runs on" naming a host that cannot hear, the reason

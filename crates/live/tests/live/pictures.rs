@@ -130,12 +130,9 @@ fn pictures_open() {
     // Only a picture that is here opens, and nothing says when it came.
     std::thread::sleep(std::time::Duration::from_secs(1));
 
-    let info = app.observer().session(session).unwrap();
-    let terminal = app.locate(1, &named(role::TERMINAL, "Terminal"));
-    let cell = (terminal.width as i32 / info.cols as i32, terminal.height as i32 / info.rows as i32);
     let ctrl_click = |col: i32, row: i32| {
-        app.x.focus(app.main_window());
-        app.x.move_to(terminal.x + cell.0 * col + cell.0 / 2, terminal.y + cell.1 * row + cell.1 / 2);
+        let (x, y) = app.cell(session, col, row);
+        app.x.move_to(x, y);
         app.x.key_down("ctrl");
         app.x.click(1, 1);
         app.x.key_up("ctrl");
@@ -149,7 +146,7 @@ fn pictures_open() {
     app.wait_for(&viewer, SOON);
     assert!(app.x.screenshot(&out.join("opened.png")), "no picture of the display");
     app.key("Escape");
-    wait_until("the viewer closed", SOON, || app.all(&viewer).is_empty().then_some(()));
+    app.wait_gone(&viewer);
     let screen = app.screen(session).unwrap_or_default();
     assert!(!screen.contains("[<"), "the program heard of the click that opened the picture:\n{screen}");
 

@@ -14,11 +14,7 @@ use super::*;
 fn a_tab_dragged_to_the_right_edge_makes_a_split(cx: &mut TestAppContext) {
     let window = start(cx, 3);
     let ws = model(cx);
-    let (tab, body) = (tab_selector(&ws, 3), body_selector(&ws, 0));
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let from = center(&mut vcx, tab);
-    let body = vcx.debug_bounds(body).expect("the group's body");
-    drag(&mut vcx, from, point(body.right() - px(10.), body.center().y));
+    drag_to_right_edge(cx, window, tab(&ws, 3), body(&ws, 0));
 
     let ws = model(cx);
     let Node::Split(split) = ws.windows()[0].root() else { panic!("no split: {:#?}", ws.windows()[0].root()) };
@@ -32,10 +28,7 @@ fn a_tab_dragged_to_the_right_edge_makes_a_split(cx: &mut TestAppContext) {
 fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
     let window = start(cx, 3);
     let ws = model(cx);
-    let (first, third) = (tab_selector(&ws, 1), tab_selector(&ws, 3));
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let (from, to) = (center(&mut vcx, third), center(&mut vcx, first));
-    drag(&mut vcx, from, to);
+    drag_onto(cx, window, tab(&ws, 3), tab(&ws, 1));
     assert_eq!(order(&model(cx)), vec![3, 1, 2]);
     assert_eq!(sessions(cx), vec![3, 1, 2], "the row moved with the tab");
 }
@@ -45,11 +38,8 @@ fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_row_dropped_on_a_tab_lands_where_the_tab_is(cx: &mut TestAppContext) {
     let window = start(cx, 3);
-    let ws = model(cx);
-    let first = tab_selector(&ws, 1);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let (from, to) = (center(&mut vcx, "session-3"), center(&mut vcx, first));
-    drag(&mut vcx, from, to);
+    let first = tab(&model(cx), 1);
+    drag_onto(cx, window, "session-3", first);
     assert_eq!(sessions(cx), vec![3, 1, 2]);
     assert_eq!(order(&model(cx)), vec![3, 1, 2]);
     assert_eq!(terminal_groups(&model(cx), 0), 1, "no split on the way");
@@ -81,12 +71,8 @@ fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), 3, "nine is the ninth row, not the last; past the list, nothing");
 
     // A program runs in 2: its cross only hides the tab.
-    let ws = model(cx);
-    let close = leak(format!("close-{}", ws.tab_of(SessionId::new(0, 2)).unwrap().0));
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let at = center(&mut vcx, close);
-    vcx.simulate_click(at, Modifiers::default());
-    cx.run_until_parked();
+    let close = tab_close(&model(cx), 2);
+    press(cx, window, close);
     assert_eq!(order(&model(cx)), vec![1, 4, 3], "the cross hides the tab");
     assert!(sessions(cx).contains(&2), "and the session lives on");
 
@@ -209,12 +195,10 @@ fn the_zoom_keys_scale_the_interface_and_the_terminals(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext) {
     let window = start(cx, 2);
-    let ws = model(cx);
-    let tab = tab_selector(&ws, 2);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let from = center(&mut vcx, tab);
-    let size = vcx.update(|window, _| window.viewport_size());
-    drag(&mut vcx, from, point(size.width + px(300.), size.height + px(300.)));
+    let tab = tab(&model(cx), 2);
+    let from = bounds(cx, window, tab).center();
+    let size = act(cx, window, |window, _| window.viewport_size());
+    drag(cx, window, from, point(size.width + px(300.), size.height + px(300.)));
 
     let ws = model(cx);
     assert_eq!(ws.windows().len(), 2, "a window of its own");
@@ -225,7 +209,6 @@ fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext)
     // The keyboard brings it back: DetachTab in a window of one tab returns it.
     let handle = cx.update(|cx| shell::shell(cx).read(cx).handle(torn)).unwrap();
     cx.simulate_keystrokes(handle, "ctrl-shift-n");
-    cx.run_until_parked();
     let ws = model(cx);
     assert_eq!(ws.windows().len(), 1);
     assert_eq!(cx.windows().len(), 1, "the emptied GPUI window closed");
@@ -238,12 +221,10 @@ fn a_tab_released_outside_opens_a_window_and_comes_back(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn the_last_tab_of_a_window_can_be_dragged_out(cx: &mut TestAppContext) {
     let window = start(cx, 1);
-    let ws = model(cx);
-    let tab = tab_selector(&ws, 1);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let from = center(&mut vcx, tab);
-    let size = vcx.update(|window, _| window.viewport_size());
-    drag(&mut vcx, from, point(size.width + px(200.), px(50.)));
+    let tab = tab(&model(cx), 1);
+    let from = bounds(cx, window, tab).center();
+    let size = act(cx, window, |window, _| window.viewport_size());
+    drag(cx, window, from, point(size.width + px(200.), px(50.)));
     let ws = model(cx);
     assert_eq!(ws.windows().len(), 1);
     assert_eq!(terminal_tabs(&ws, 0), 1);
@@ -257,30 +238,23 @@ fn the_last_tab_of_a_window_can_be_dragged_out(cx: &mut TestAppContext) {
 fn focus_follows_the_active_tab(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
-    cx.run_until_parked();
     let session = model(cx).windows()[0].active().selected().unwrap().session().unwrap();
-    let focused = VisualTestContext::from_window(window, cx).update(|window, cx| {
-        let view = shell::shell(cx).read(cx).view(session).unwrap().clone();
-        gpui_kit::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
-    });
-    assert!(focused, "the moved tab has the keyboard");
+    assert!(terminal_focused(window, session.id, cx), "the moved tab has the keyboard");
 }
 
 #[gpui_kit::test]
 fn escape_cancels_a_drag(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     let ws = model(cx);
-    let (tab, body) = (tab_selector(&ws, 2), body_selector(&ws, 0));
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let from = center(&mut vcx, tab);
-    let bounds = vcx.debug_bounds(body).unwrap();
-    let to = point(bounds.right() - px(10.), bounds.center().y);
-    vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
-    vcx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
-    vcx.simulate_mouse_move(point(to.x - px(1.), to.y), Some(MouseButton::Left), Modifiers::default());
-    vcx.simulate_keystrokes("escape");
-    vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
-    cx.run_until_parked();
+    let (from, body) = (bounds(cx, window, tab(&ws, 2)).center(), bounds(cx, window, body(&ws, 0)));
+    let to = point(body.right() - px(10.), body.center().y);
+    act(cx, window, |window, cx| window.pointer_down(from, MouseButton::Left, cx));
+    for at in [to, point(to.x - px(1.), to.y)] {
+        act(cx, window, |window, cx| window.pointer_move(at, Some(MouseButton::Left), cx));
+    }
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).drag().is_some()));
+    cx.simulate_keystrokes(window, "escape");
+    act(cx, window, |window, cx| window.pointer_up(to, MouseButton::Left, cx));
     assert_eq!(terminal_groups(&model(cx), 0), 1, "nothing moved");
     assert!(cx.update(|cx| shell::shell(cx).read(cx).drag().is_none()));
 }
@@ -292,12 +266,11 @@ fn a_border_follows_the_pointer(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-alt-right");
     let ws = model(cx);
-    let mut vcx = VisualTestContext::from_window(window, cx);
     let groups: Vec<_> = ws.windows()[0].groups().map(|g| g.id).collect();
-    let left = vcx.debug_bounds(leak(format!("body-{}", groups[0].0))).unwrap();
-    let right = vcx.debug_bounds(leak(format!("body-{}", groups[1].0))).unwrap();
+    let left = bounds(cx, window, ("body", groups[0].0));
+    let right = bounds(cx, window, ("body", groups[1].0));
     let edge = point((left.right() + right.left()) / 2.0, left.center().y);
-    drag(&mut vcx, edge, point(edge.x - px(150.), edge.y));
+    drag(cx, window, edge, point(edge.x - px(150.), edge.y));
     let ws = model(cx);
     let Node::Split(split) = ws.windows()[0].root() else { panic!() };
     assert!(split.children[0].ratio < 0.45, "{:?}", split.children.iter().map(|c| c.ratio).collect::<Vec<_>>());
@@ -313,11 +286,7 @@ fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {
         change(cx, session, |info| info.name = "home".into());
     }
     let ws = model(cx);
-    let (tab, body) = (tab_selector(&ws, 2), body_selector(&ws, 0));
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let from = center(&mut vcx, tab);
-    let body = vcx.debug_bounds(body).unwrap();
-    drag(&mut vcx, from, point(body.right() - px(10.), body.center().y));
+    drag_to_right_edge(cx, window, tab(&ws, 2), body(&ws, 0));
     let ws = model(cx);
     assert_eq!(
         ws.windows()[0].active().tabs()[0].session().unwrap(),
@@ -332,7 +301,6 @@ fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {
 fn closing_one_of_two_windows_hides_its_tabs(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-n");
-    cx.run_until_parked();
     let ws = model(cx);
     assert_eq!(ws.windows().len(), 2);
     // What the close button does. `simulate_close` of the test platform
@@ -354,7 +322,6 @@ fn closing_one_of_two_windows_hides_its_tabs(cx: &mut TestAppContext) {
 fn closing_a_window_twice_does_not_quit(cx: &mut TestAppContext) {
     let window = start(cx, 2);
     cx.simulate_keystrokes(window, "ctrl-shift-n");
-    cx.run_until_parked();
     let torn = model(cx).windows()[1].id;
     cx.update(|cx| {
         crate::gui::window::WindowView::request_close(torn, cx);
@@ -378,12 +345,11 @@ fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {
     let window = start_with(cx, 1, daemon.clone());
     daemon.0.busy.borrow_mut().insert(1);
     cx.simulate_keystrokes(window, "ctrl-shift-w");
-    cx.run_until_parked();
     let ws = model(cx);
     assert_eq!(ws.windows().len(), 1);
     assert_eq!(terminal_tabs(&ws, 0), 0);
     assert_eq!(cx.windows().len(), 1);
-    let terminal_focused = VisualTestContext::from_window(window, cx).update(|window, cx| {
+    let terminal_focused = act(cx, window, |window, cx| {
         let view = shell::shell(cx).read(cx).view(SessionId::new(0, 1)).unwrap().clone();
         gpui_kit::Focusable::focus_handle(view.read(cx), cx).contains_focused(window, cx)
     });

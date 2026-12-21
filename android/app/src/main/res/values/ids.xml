@@ -2,4 +2,7 @@
 <resources>
     <!-- Items of the selection menu -->
     <item name="copy_link" type="id" />
+    <!-- The terminal, for the live layer: a view of its own among Compose's,
+         where a test tag does not reach uiautomator. -->
+    <item name="terminal" type="id" />
 </resources>

@@ -22,10 +22,10 @@ pub(crate) fn voice(emulator: &Emulator, out: &Path, workspace: &Path) -> Result
     emulator.adb(&["shell", "run-as molf.app sh -c 'cp /data/local/tmp/dictation.raw files/dictation.raw'"])?;
 
     let folder = daemon.folder();
-    let term = desk.spawn(&folder, Some("dictate"))?;
+    desk.spawn(&folder, Some("dictate"))?;
     emulator.wait_for_text("dictate")?;
     emulator.tap_text("dictate")?;
-    emulator.wait_for_tag("TerminalView")?;
+    emulator.wait_for_tag("terminal")?;
     emulator.tap_tag("mic")?;
     emulator.wait_for_tag("recording")?;
     std::thread::sleep(Duration::from_secs(4));
@@ -34,7 +34,6 @@ pub(crate) fn voice(emulator: &Emulator, out: &Path, workspace: &Path) -> Result
     emulator.wait_for_text("Transcribing…").ok();
     emulator.wait_for_text_within("birch canoe", Duration::from_secs(90))?;
     emulator.screenshot(&out.join("voice-done.png"))?;
-    let _ = term;
     desk.close();
     daemon.stop()?;
     Ok(())

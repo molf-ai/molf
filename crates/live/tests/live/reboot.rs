@@ -219,9 +219,7 @@ fn shut_down_daemon_brings_the_tabs_back_unless_restore_is_off() {
 
 /// The palette's Shut down daemon with shells only: no question.
 fn shut_down(app: &mut App) {
-    app.key("ctrl+shift+p");
-    app.x.type_text(app.main_window(), "Shut down daemon");
-    app.key("Return");
+    app.palette("Shut down daemon");
     let status = app.wait_window_exit(SOON);
     assert!(status.success(), "the window exits with {status:?}");
     all_gone(app);

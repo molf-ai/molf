@@ -47,10 +47,10 @@
         # is CoreAudio, in the SDK.
         audioLibs = lib.optionals pkgs.stdenv.hostPlatform.isLinux (with pkgs; [ alsa-lib pipewire ]);
 
-        # rust-toolchain.toml is the one pin: rustup reads it in the dev
-        # shell, rust-overlay reads it here.
-        craneLib = (crane.mkLib pkgs).overrideToolchain
-          (p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml);
+        # rust-toolchain.toml is the one pin: rust-overlay reads it for the
+        # package and for the dev shell on Linux, rustup reads it on macOS.
+        rustToolchain = p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+        craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
 
         ghostty = import ./nix/ghostty.nix { inherit pkgs; };
         package = import ./nix/package.nix { inherit pkgs craneLib self ghostty gpuiLibs audioLibs; };
@@ -61,6 +61,6 @@
           libghostty-vt = ghostty.native;
         };
 
-        devShells.default = import ./nix/shell.nix { inherit pkgs gpuiLibs audioLibs; };
+        devShells.default = import ./nix/shell.nix { inherit pkgs rustToolchain gpuiLibs audioLibs; };
       });
 }

@@ -103,7 +103,7 @@ let
     # The C of `ring` is compiled and the whole
     # linked by the wrappers the dev shell uses (`.cargo/config.toml`), so no
     # nixpkgs cross stdenv is involved.
-    nativeBuildInputs = [ pkgs.zig_0_16 ];
+    nativeBuildInputs = [ pkgs.zig_0_17 ];
     buildInputs = [ ];
     CARGO_BUILD_TARGET = target;
     # The wrappers by store path rather than through `.cargo/config.toml`'s

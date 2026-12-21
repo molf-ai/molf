@@ -891,7 +891,7 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     let report = |state| molf_session::ProgramStatus {
         id: None,
         state,
-        kind: Some("permission".into()),
+        kind: Some(molf_session::StatusKind::Permission),
         app: Some("claude-code".into()),
         title: None,
         msg: None,
@@ -954,7 +954,7 @@ fn a_note_names_its_computer_while_there_are_several() {
         molf_session::ProgramStatus {
             id: None,
             state: molf_session::StatusState::Blocked,
-            kind: Some("permission".into()),
+            kind: Some(molf_session::StatusKind::Permission),
             app: Some("claude-code".into()),
             title: None,
             msg: None,

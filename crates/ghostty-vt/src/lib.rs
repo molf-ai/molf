@@ -24,6 +24,7 @@ mod grid;
 mod input;
 mod kitty;
 mod snapshot;
+mod status;
 mod unwind;
 
 pub use grid::TrackedRow;
@@ -32,6 +33,7 @@ pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
 pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, OptionAsAlt, mods};
 pub use kitty::{ImageInfo, ImagePlacement, PixelFormat, SourceRect};
 pub use snapshot::SnapshotError;
+pub use status::{ProgramStatus, StatusKind, StatusState};
 pub use unwind::{contained, panic_is_contained};
 
 pub(crate) type Terminal = *mut c_void;
@@ -55,6 +57,8 @@ const OPT_KITTY_IMAGE_STORAGE_LIMIT: c_int = 16;
 const OPT_SCROLLBACK_MAX_LINES: c_int = 29;
 const OPT_SCROLLBACK_MAX_BYTES: c_int = 28;
 const OPT_DESKTOP_NOTIFICATION: c_int = 30;
+const OPT_SEMANTIC_PROMPT: c_int = 43;
+const OPT_PROGRAM_STATUS: c_int = 47;
 
 // GhosttyTerminalData
 const DATA_COLS: c_int = 1;
@@ -300,6 +304,10 @@ pub trait Hooks: Send {
     /// Reading the clipboard back is never offered: no read hook is
     /// installed, so the engine answers such a request with nothing.
     fn clipboard_write(&self, clipboard: Clipboard, text: &str);
+    /// A program reported its state (OSC 7501).
+    fn program_status(&self, report: ProgramStatus);
+    /// A shell began a prompt (OSC 133 A).
+    fn prompt_started(&self);
 }
 
 /// Which clipboard a program wrote to. X11's third, the `s` of OSC 52, is
@@ -364,6 +372,8 @@ impl Term {
         let notification: unsafe extern "C" fn(Terminal, *mut c_void, *const DesktopNotification) = hook_notification;
         let clipboard: unsafe extern "C" fn(Terminal, *mut c_void, *const ClipboardWrite) = hook_clipboard_write;
         let size: unsafe extern "C" fn(Terminal, *mut c_void, *mut SizeReportSize) -> bool = hook_size;
+        let status: unsafe extern "C" fn(Terminal, *mut c_void, *const status::Report) = status::hook_status;
+        let prompt: unsafe extern "C" fn(Terminal, *mut c_void, *const status::SemanticPrompt) = status::hook_prompt;
         // Every one of these can only fail on a wrong option number, which
         // is our bug and the same on every run; a terminal missing its
         // write-back channel would leave a program waiting for replies
@@ -376,6 +386,8 @@ impl Term {
             (OPT_PWD_CHANGED, pwd as *const () as *const c_void),
             (OPT_DESKTOP_NOTIFICATION, notification as *const () as *const c_void),
             (OPT_CLIPBOARD_WRITE, clipboard as *const () as *const c_void),
+            (OPT_PROGRAM_STATUS, status as *const () as *const c_void),
+            (OPT_SEMANTIC_PROMPT, prompt as *const () as *const c_void),
             // Needs none of the hooks, and is installed with them all the
             // same: its answer leaves through `write_pty`.
             (OPT_SIZE, size as *const () as *const c_void),

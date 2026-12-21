@@ -5,8 +5,6 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The text fields of a program's status report (OSC 7501).
-base64 = "0.23"
 ghostty-vt.workspace = true
 libc.workspace = true
 # The login shell, this machine's name, and on Windows the logon environment.

@@ -71,6 +71,7 @@ mod layout {
         sizes.extend(grid::layout::sizes());
         sizes.extend(input::layout::sizes());
         sizes.extend(kitty::layout::sizes());
+        sizes.extend(status::layout::sizes());
         for (name, size) in sizes {
             assert_eq!(number(object(&json, name), "size"), size as i64, "size of {name}");
         }
@@ -99,6 +100,7 @@ mod layout {
         ];
         offsets.extend(grid::layout::offsets());
         offsets.extend(kitty::layout::offsets());
+        offsets.extend(status::layout::offsets());
         for (name, field, offset) in offsets {
             let fields = object(object(&json, name), "fields");
             assert_eq!(number(object(fields, field), "offset"), offset as i64, "offset of {name}.{field}");
@@ -123,6 +125,8 @@ mod layout {
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_BYTES", OPT_SCROLLBACK_MAX_BYTES),
             ("GhosttyTerminalOption", "DESKTOP_NOTIFICATION", OPT_DESKTOP_NOTIFICATION),
             ("GhosttyTerminalOption", "CLIPBOARD_WRITE", OPT_CLIPBOARD_WRITE),
+            ("GhosttyTerminalOption", "SEMANTIC_PROMPT", OPT_SEMANTIC_PROMPT),
+            ("GhosttyTerminalOption", "PROGRAM_STATUS", OPT_PROGRAM_STATUS),
             ("GhosttyClipboardLocation", "STANDARD", CLIPBOARD_STANDARD),
             ("GhosttyClipboardLocation", "SELECTION", CLIPBOARD_SELECTION),
             ("GhosttyClipboardLocation", "PRIMARY", CLIPBOARD_PRIMARY),
@@ -170,6 +174,7 @@ mod layout {
         members.extend(grid::layout::enum_values());
         members.extend(input::layout::enum_values());
         members.extend(kitty::layout::enum_values());
+        members.extend(status::layout::enum_values());
         for (name, member, value) in members {
             let values = object(object(&json, name), "values");
             assert_eq!(number(values, member), value as i64, "{name}.{member}");
@@ -1176,6 +1181,8 @@ mod clipboard {
         fn pwd_changed(&self, _: &[u8]) {}
         fn bell(&self) {}
         fn notification(&self, _: &str, _: &str) {}
+        fn program_status(&self, _: ProgramStatus) {}
+        fn prompt_started(&self) {}
         fn clipboard_write(&self, clipboard: Clipboard, text: &str) {
             self.0.lock().unwrap().writes.push((clipboard, text.to_string()));
         }

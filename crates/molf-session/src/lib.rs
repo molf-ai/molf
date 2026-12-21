@@ -35,11 +35,11 @@ mod marks;
 mod process;
 mod pty;
 mod pwd;
-mod status;
 
 pub use ghostty_vt::{
     Capture, CellPixels, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, ImageInfo,
-    ImagePlacement, OptionAsAlt, PixelFormat, Pos, Rgb, Scroll, Scrollbar, SearchMatch, SourceRect, Span, attrs,
+    ImagePlacement, OptionAsAlt, PixelFormat, Pos, ProgramStatus, Rgb, Scroll, Scrollbar, SearchMatch, SourceRect,
+    Span, StatusKind, StatusState, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 /// A panic that costs one piece of work and not the process, and the
@@ -53,7 +53,6 @@ pub use process::Foreground;
 pub use pty::{HoldPlace, Pending};
 use pty::{Terminal, spawn_threads};
 pub use pwd::{Location, decode_pwd};
-pub use status::{ProgramStatus, StatusState};
 
 /// One picture of a session and what it is drawn in: the viewport, where it
 /// sits, which row numbering it speaks, and the rows around it.
@@ -322,8 +321,6 @@ struct Shared {
     /// ordering the daemon would have to know about). So the hooks only
     /// queue, and the reader delivers once the lock is released.
     reported: Mutex<Vec<Reported>>,
-    /// Only the reader feeds it; a mutex because `Shared` is shared.
-    status: Mutex<status::Scanner>,
     exit: Mutex<Option<Exit>>,
     /// Bytes of output fed to the engine, in the holder's numbering: what a
     /// snapshot covers. Counted under the engine lock.
@@ -349,30 +346,13 @@ enum Reported {
     Bell,
     Notification { title: String, body: String },
     Clipboard { clipboard: Clipboard, text: String },
+    Status(ProgramStatus),
+    Prompt,
 }
 
 impl Shared {
-    /// Bytes from the pty, into the scanner and then the engine. The answer
-    /// to a status query is queued before the engine sees the DA1 behind it:
-    /// a program that gets the DA1 answer first takes the protocol as
-    /// unsupported. For the same reason of order, a chunk's status reports
-    /// and prompt marks go out before its titles and folders: a title that
-    /// names the conversation then finds the agent it belongs to already
-    /// known.
+    /// Bytes from the pty, into the engine, and what it said of them out.
     fn feed(&self, bytes: &[u8]) {
-        let mut found = Vec::new();
-        self.status.lock().unwrap().scan(bytes, &mut found);
-        for item in found {
-            match item {
-                status::Found::Query => {
-                    if self.input.push(status::QUERY_REPLY.to_vec()).is_ok() {
-                        self.answered.store(true, Ordering::Release);
-                    }
-                }
-                status::Found::Status(report) => self.emit(Event::Status(report)),
-                status::Found::Prompt => self.emit(Event::Prompt),
-            }
-        }
         {
             let mut term = self.term.lock().unwrap();
             term.feed(bytes);
@@ -394,7 +374,6 @@ impl Shared {
     /// program seconds late is garbage on its prompt; a notification or a
     /// bell told twice is a lie.
     fn feed_quietly(&self, bytes: &[u8]) {
-        self.status.lock().unwrap().scan(bytes, &mut Vec::new());
         self.quiet.store(true, Ordering::SeqCst);
         {
             let mut term = self.term.lock().unwrap();
@@ -421,8 +400,13 @@ impl Shared {
     }
 
     /// Deliver what the hooks queued. Called without the terminal lock.
+    ///
+    /// A chunk's status reports and prompt marks go before its titles and
+    /// folders: a title that names the conversation then finds the agent
+    /// it belongs to already known.
     fn deliver_reported(&self) {
-        let reported = std::mem::take(&mut *self.reported.lock().unwrap());
+        let mut reported = std::mem::take(&mut *self.reported.lock().unwrap());
+        reported.sort_by_key(|item| !matches!(item, Reported::Status(_) | Reported::Prompt));
         for item in reported {
             let event = match item {
                 Reported::Title(title) => {
@@ -441,6 +425,8 @@ impl Shared {
                 Reported::Bell => Event::Bell,
                 Reported::Notification { title, body } => Event::Notification { title, body },
                 Reported::Clipboard { clipboard, text } => Event::Clipboard { clipboard, text },
+                Reported::Status(report) => Event::Status(report),
+                Reported::Prompt => Event::Prompt,
             };
             self.emit(event);
         }
@@ -511,6 +497,14 @@ impl Hooks for EngineHooks {
 
     fn clipboard_write(&self, clipboard: Clipboard, text: &str) {
         self.report(Reported::Clipboard { clipboard, text: text.to_string() });
+    }
+
+    fn program_status(&self, report: ProgramStatus) {
+        self.report(Reported::Status(report));
+    }
+
+    fn prompt_started(&self) {
+        self.report(Reported::Prompt);
     }
 }
 
@@ -639,7 +633,6 @@ impl Session {
                 meta: Mutex::new(meta),
                 bytes: AtomicU64::new(0),
                 reported: Mutex::new(Vec::new()),
-                status: Mutex::new(status::Scanner::default()),
                 exit: Mutex::new(None),
                 fed: AtomicU64::new(base),
                 answered: AtomicBool::new(false),

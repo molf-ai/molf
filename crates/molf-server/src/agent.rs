@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use molf_proto::{AgentInfo, AgentNeed, AgentState};
-use molf_session::{ProgramStatus, StatusState};
+use molf_session::{ProgramStatus, StatusKind, StatusState};
 
 /// Child records kept at most: the protocol's own floor for a terminal.
 /// Only blocked ones are kept at all, so this is never reached in practice.
@@ -244,12 +244,11 @@ fn record(report: &ProgramStatus) -> Record {
         StatusState::Done => AgentState::Done,
         StatusState::Error => AgentState::Failed,
     };
-    let need = match report.kind.as_deref() {
-        Some("permission") => Some(AgentNeed::Permission),
-        Some("question") => Some(AgentNeed::Question),
-        Some("auth") => Some(AgentNeed::Auth),
-        _ => None,
-    };
+    let need = report.kind.map(|kind| match kind {
+        StatusKind::Permission => AgentNeed::Permission,
+        StatusKind::Question => AgentNeed::Question,
+        StatusKind::Auth => AgentNeed::Auth,
+    });
     Record {
         name: report.app.clone().unwrap_or_default(),
         state,
@@ -269,13 +268,13 @@ mod tests {
     }
 
     fn blocked(msg: &str) -> ProgramStatus {
-        ProgramStatus { kind: Some("permission".into()), msg: Some(msg.into()), ..report(StatusState::Blocked) }
+        ProgramStatus { kind: Some(StatusKind::Permission), msg: Some(msg.into()), ..report(StatusState::Blocked) }
     }
 
     fn child(id: &str, state: StatusState, title: &str) -> ProgramStatus {
         ProgramStatus {
             id: Some(id.into()),
-            kind: Some("question".into()),
+            kind: Some(StatusKind::Question),
             title: Some(title.into()),
             app: None,
             ..report(state)
@@ -315,11 +314,11 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_kind_is_no_need_and_a_kind_counts_only_when_blocked() {
+    fn no_kind_is_no_need_and_a_kind_counts_only_when_blocked() {
         let mut track = AgentTrack::default();
-        track.status(&ProgramStatus { kind: Some("payment".into()), ..report(StatusState::Blocked) });
+        track.status(&report(StatusState::Blocked));
         assert_eq!(track.info().unwrap().need, None);
-        track.status(&ProgramStatus { kind: Some("question".into()), ..report(StatusState::Working) });
+        track.status(&ProgramStatus { kind: Some(StatusKind::Question), ..report(StatusState::Working) });
         assert_eq!(track.info().unwrap().need, None);
     }
 

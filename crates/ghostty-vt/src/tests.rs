@@ -1377,6 +1377,27 @@ mod snapshot {
         eprintln!("10k lines: {} KiB, encode {encoded:?}, decode {:?}", bytes.len() / 1024, start.elapsed());
         assert_eq!(back.scrollbar(), term.scrollbar());
     }
+
+    #[test]
+    #[ignore = "measurement"]
+    fn measure_a_storage_full_of_pictures() {
+        let mut term = Term::new(200, 50, 10_000);
+        term.resize(200, 50, CellPixels { width: 10, height: 20 });
+        term.set_image_storage_limit(64 * 1024 * 1024);
+        // Fifteen of four megabytes each.
+        let pixels = clipboard::base64(&vec![0x5a; 1024 * 1024 * 4]);
+        for id in 1..=15 {
+            term.feed(format!("\x1b_Ga=T,f=32,s=1024,v=1024,q=2,i={id},c=10,r=5;{pixels}\x1b\\\r\n").as_bytes());
+        }
+        assert_eq!(term.pictures().len(), 15);
+        let start = std::time::Instant::now();
+        let bytes = term.snapshot().unwrap();
+        let encoded = start.elapsed();
+        let start = std::time::Instant::now();
+        let back = Term::restore(&bytes, 10_000, 64 * 1024 * 1024).unwrap();
+        eprintln!("15 pictures: {} KiB, encode {encoded:?}, decode {:?}", bytes.len() / 1024, start.elapsed());
+        assert_eq!(back.pictures().len(), 15);
+    }
 }
 
 mod cell {

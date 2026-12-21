@@ -247,32 +247,25 @@ fn accessibility(bus: &str, display: &str) -> (Proc, Proc) {
         .expect("an address");
     wait_for_name(&connect(&address), "org.a11y.atspi.Registry");
 
-    // The two properties AccessKit watches: a window publishes its tree only
-    // while they say somebody is looking. Written and read back: the launcher
-    // takes its initial values from the person's desktop settings, and a
-    // write it ignored would make a test pass or fail for reasons not its own.
-    for property in ["IsEnabled", "ScreenReaderEnabled"] {
-        session
-            .call_method(
-                Some("org.a11y.Bus"),
-                "/org/a11y/bus",
-                Some("org.freedesktop.DBus.Properties"),
-                "Set",
-                &("org.a11y.Status", property, Value::Bool(true)),
-            )
-            .unwrap_or_else(|err| panic!("could not set org.a11y.Status.{property}: {err}"));
-        let reply = session
-            .call_method(
-                Some("org.a11y.Bus"),
-                "/org/a11y/bus",
-                Some("org.freedesktop.DBus.Properties"),
-                "Get",
-                &("org.a11y.Status", property),
-            )
-            .unwrap_or_else(|err| panic!("could not read org.a11y.Status.{property} back: {err}"));
-        let value: OwnedValue = reply.body().deserialize().expect("a variant");
-        assert_eq!(bool::try_from(value).ok(), Some(true), "org.a11y.Status.{property} did not stay true");
-    }
+    // The property AccessKit watches: a window publishes its tree only while
+    // it says somebody is looking. Written and read back: the launcher takes
+    // its initial value from the person's desktop settings, and a write it
+    // ignored would make a test pass or fail for reasons not its own.
+    let properties = Some("org.freedesktop.DBus.Properties");
+    session
+        .call_method(
+            Some("org.a11y.Bus"),
+            "/org/a11y/bus",
+            properties,
+            "Set",
+            &("org.a11y.Status", "IsEnabled", Value::Bool(true)),
+        )
+        .unwrap_or_else(|err| panic!("could not set org.a11y.Status.IsEnabled: {err}"));
+    let reply = session
+        .call_method(Some("org.a11y.Bus"), "/org/a11y/bus", properties, "Get", &("org.a11y.Status", "IsEnabled"))
+        .unwrap_or_else(|err| panic!("could not read org.a11y.Status.IsEnabled back: {err}"));
+    let value: OwnedValue = reply.body().deserialize().expect("a variant");
+    assert_eq!(bool::try_from(value).ok(), Some(true), "org.a11y.Status.IsEnabled did not stay true");
     (launcher, registry)
 }
 

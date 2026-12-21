@@ -77,9 +77,13 @@ fn pictures_by_placeholders() {
             format!("  \\033[38;5;9m{cell}{number}{}\\033[m|\\n", cell.repeat(9))
         })
         .concat();
-    app.command(&format!(
-        "clear; printf '\\033_Ga=T,U=1,f=100,i=9,c=10,r=4,q=2;{ORANGE}\\033\\\\{rows}{mark}-%s\\n' $CLAUDE_CODE_FORCE_TERMINAL_IMAGES"
-    ));
+    // Too long to type.
+    let script = app.root().join("picture.sh");
+    let text = format!(
+        "printf '\\033_Ga=T,U=1,f=100,i=9,c=10,r=4,q=2;{ORANGE}\\033\\\\{rows}{mark}-%s\\n' $CLAUDE_CODE_FORCE_TERMINAL_IMAGES"
+    );
+    std::fs::write(&script, text).expect("the test's own folder is writable");
+    app.command(&format!("clear; sh {}", script.display()));
     let mark = format!("{mark}-1");
     app.wait_screen(session, "the picture drawn", |screen| screen.lines().any(|line| line.trim() == mark));
 

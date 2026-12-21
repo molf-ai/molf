@@ -253,6 +253,12 @@ pub(super) fn checkpoint(shared: &Shared, hold: &Hold) {
         // too: the engine's blob does not keep them.
         let marks = shared.marks.lock().unwrap().primary(&term);
         match term.snapshot_after(crate::marks::header(&marks)) {
+            // The holder would take it for garbage and let the daemon go.
+            // Pictures alone can weigh so much, when the settings let them.
+            Ok(blob) if blob.len() > client::MOST_CHECKPOINTED => {
+                tracing::warn!(target: "molf_session::pty", session = shared.id.0, bytes = blob.len(), "the snapshot is too large to keep");
+                None
+            }
             Ok(blob) => Some((fed, blob)),
             Err(error) => {
                 tracing::warn!(target: "molf_session::pty", session = shared.id.0, "no snapshot: {error}");

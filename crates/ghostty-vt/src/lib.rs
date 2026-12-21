@@ -738,6 +738,10 @@ const RS_DATA_CURSOR_BLINKING: c_int = 12;
 const RS_DATA_CURSOR_VIEWPORT_HAS_VALUE: c_int = 14;
 const RS_DATA_CURSOR_VIEWPORT_X: c_int = 15;
 const RS_DATA_CURSOR_VIEWPORT_Y: c_int = 16;
+const RS_DATA_OVERSCAN: c_int = 20;
+
+// GhosttyRenderStateOption
+const RS_OPT_OVERSCAN: c_int = 2;
 
 // GhosttyCursorStyle
 const CURSOR_STYLE_BAR: c_int = 0;
@@ -758,6 +762,15 @@ pub struct Rgb {
     pub r: u8,
     pub g: u8,
     pub b: u8,
+}
+
+/// `GhosttyRenderStateOverscan`: rows beyond the viewport, asked for or
+/// captured.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Overscan {
+    above: u16,
+    below: u16,
 }
 
 #[repr(C)]
@@ -805,6 +818,7 @@ unsafe extern "C" {
     fn ghostty_render_state_free(state: RenderState);
     fn ghostty_render_state_update(state: RenderState, terminal: Terminal) -> Result_;
     fn ghostty_render_state_get(state: RenderState, data: c_int, out: *mut c_void) -> Result_;
+    fn ghostty_render_state_set(state: RenderState, option: c_int, value: *const c_void) -> Result_;
     fn ghostty_render_state_row_iterator_new(allocator: *const c_void, out_iterator: *mut RowIterator) -> Result_;
     fn ghostty_render_state_row_iterator_free(iterator: RowIterator);
     fn ghostty_render_state_row_iterator_next(iterator: RowIterator) -> bool;
@@ -887,6 +901,15 @@ pub enum CursorShape {
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub rows: Vec<Vec<Span>>,
+    /// Rows right above the viewport, oldest first: as many as were asked
+    /// for, fewer near the top of the history. A client shows them while it
+    /// moves its picture by less than a row, or further than the daemon has
+    /// answered yet.
+    pub above: Vec<Vec<Span>>,
+    /// Rows right below it, when it is scrolled back; none at the bottom.
+    pub below: Vec<Vec<Span>>,
+    /// The pictures standing on any of those rows, lower layers first.
+    pub images: Vec<ImagePlacement>,
     /// The grid's width. Rows say nothing about it: the blank cells at the
     /// right edge are runs like any other, and a row of a wide terminal can
     /// still be shorter in characters than it is in columns.
@@ -911,12 +934,19 @@ pub struct Renderer {
     state: RenderState,
     iterator: RowIterator,
     cells: RowCells,
-    /// Hyperlinks of the viewport, taken together with the render state: the
+    images: kitty::Images,
+    /// Hyperlinks of the captured rows, taken together with the render state: the
     /// render API does not carry them, and the grid they are read from is
     /// only the same grid while the terminal is still borrowed. In reading
     /// order, which is how the walk over cells consumes them.
     links: Vec<grid::LinkRun>,
     cols: u16,
+    rows: u16,
+    /// How many of the captured rows lie above the viewport.
+    above: u16,
+    /// The absolute row the viewport begins at.
+    offset: u64,
+    cell: Option<CellPixels>,
     mouse: bool,
     colours: grid::Colours,
 }
@@ -932,17 +962,44 @@ impl Renderer {
         let mut cells: RowCells = std::ptr::null_mut();
         let rc = unsafe { ghostty_render_state_row_cells_new(std::ptr::null(), &mut cells) };
         assert_eq!(rc, SUCCESS, "row_cells_new");
-        Self { state, iterator, cells, links: Vec::new(), cols: 0, mouse: false, colours: grid::Colours::default() }
+        Self {
+            state,
+            iterator,
+            cells,
+            images: kitty::Images::new(),
+            links: Vec::new(),
+            cols: 0,
+            rows: 0,
+            above: 0,
+            offset: 0,
+            cell: None,
+            mouse: false,
+            colours: grid::Colours::default(),
+        }
     }
 
     /// Consumes the terminal's dirty state. Everything after this call reads
     /// the render state, not the terminal — which is what lets the terminal
     /// lock be released immediately.
-    pub fn update(&mut self, term: &Term) {
-        let rc = unsafe { ghostty_render_state_update(self.state, term.raw) };
-        assert_eq!(rc, SUCCESS, "render_state_update");
-        self.links = term.viewport_links();
-        self.cols = term.size().0;
+    ///
+    /// `overscan` rows of history above the viewport and as many below it
+    /// come along where they exist.
+    pub fn update(&mut self, term: &Term, overscan: u16) {
+        let request = Overscan { above: overscan, below: overscan };
+        let mut captured = Overscan::default();
+        unsafe {
+            let value = &request as *const Overscan as *const c_void;
+            assert_eq!(ghostty_render_state_set(self.state, RS_OPT_OVERSCAN, value), SUCCESS, "overscan");
+            assert_eq!(ghostty_render_state_update(self.state, term.raw), SUCCESS, "render_state_update");
+            let out = &mut captured as *mut Overscan as *mut c_void;
+            assert_eq!(ghostty_render_state_get(self.state, RS_DATA_OVERSCAN, out), SUCCESS, "captured overscan");
+        }
+        (self.cols, self.rows) = term.size();
+        self.above = captured.above;
+        self.offset = term.scrollbar().offset;
+        self.cell = term.cell_pixels();
+        let count = u32::from(captured.above) + u32::from(self.rows) + u32::from(captured.below);
+        self.links = term.links(self.offset - u64::from(captured.above), count);
         // The render state carries no modes; the terminal is still borrowed.
         self.mouse = term.mouse_reporting();
         // Nor what of its palette is still the theme's.
@@ -951,8 +1008,15 @@ impl Renderer {
 
     pub fn frame(&mut self) -> Frame {
         let colours = &self.colours;
-        let mut frame =
-            Frame { cols: self.cols, mouse: self.mouse, fg: colours.fg, bg: colours.bg, ..Frame::default() };
+        let mut frame = Frame {
+            cols: self.cols,
+            mouse: self.mouse,
+            fg: colours.fg,
+            bg: colours.bg,
+            images: self.images.read(self.state, self.offset, self.cell),
+            ..Frame::default()
+        };
+        let (above, rows) = (usize::from(self.above), usize::from(self.rows));
         unsafe {
             let mut visible = false;
             let mut has_pos = false;
@@ -998,7 +1062,8 @@ impl Renderer {
             // joined emoji; those grow it once, and it stays grown.
             let mut utf8 = vec![0u8; 32];
             let mut links = self.links.iter().peekable();
-            let mut y: u16 = 0;
+            // Counted from the first captured row, as the links are.
+            let mut y: u32 = 0;
             while ghostty_render_state_row_iterator_next(self.iterator) {
                 let rc = ghostty_render_state_row_get(
                     self.iterator,
@@ -1075,6 +1140,9 @@ impl Renderer {
                     let lossy;
                     let text: &str = if rc == SUCCESS && buffer.len > 0 {
                         match std::str::from_utf8(&utf8[..buffer.len]) {
+                            // It holds a place for a picture, which is among
+                            // `images`; no font has a glyph for it.
+                            Ok(text) if text.starts_with(kitty::PLACEHOLDER) => " ",
                             Ok(text) => text,
                             Err(_) => {
                                 lossy = String::from_utf8_lossy(&utf8[..buffer.len]).into_owned();
@@ -1101,7 +1169,12 @@ impl Renderer {
                     push_cell(&mut spans, text, fg, bg, attrs, link, cells);
                     x += 1;
                 }
-                frame.rows.push(spans);
+                let to = match y as usize {
+                    y if y < above => &mut frame.above,
+                    y if y < above + rows => &mut frame.rows,
+                    _ => &mut frame.below,
+                };
+                to.push(spans);
                 y += 1;
             }
         }
@@ -1136,9 +1209,7 @@ fn apply_style(style: &Style, mut fg: Option<Colour>, mut bg: Option<Colour>) ->
 }
 
 /// One cell onto the runs of its row: it joins the last run when it looks
-/// the same, and starts one otherwise. The viewport and the history beyond it
-/// (`grid`) are cut into runs by this one rule, so a row reads the same from
-/// either side of the edge of the screen.
+/// the same, and starts one otherwise.
 fn push_cell(
     spans: &mut Vec<Span>,
     text: &str,
@@ -1180,6 +1251,7 @@ impl Drop for Renderer {
         unsafe {
             ghostty_render_state_row_cells_free(self.cells);
             ghostty_render_state_row_iterator_free(self.iterator);
+            self.images.free();
             ghostty_render_state_free(self.state);
         }
     }

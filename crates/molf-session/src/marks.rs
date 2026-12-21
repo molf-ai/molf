@@ -218,7 +218,7 @@ mod tests {
         let blob = term.snapshot_after(header(&kept)).unwrap();
         drop(marks);
         let (engine, saved) = unwrap(&blob);
-        let mut restored = Term::restore(engine, 1000).unwrap();
+        let mut restored = Term::restore(engine, 1000, 0).unwrap();
         let mut back = Marks::place(&restored, saved);
         assert!(back.waiting(), "no history on view to pin it to");
         assert_eq!(back.primary(&restored), kept, "a second checkpoint keeps it too");

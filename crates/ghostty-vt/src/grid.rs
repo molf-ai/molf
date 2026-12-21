@@ -1,5 +1,5 @@
-//! Reading what the terminal holds beyond the viewport: a range of text, a
-//! search, the hyperlinks of the viewport — and knowing when the row
+//! Reading the grid by address: a range of text, a search, the hyperlinks
+//! of the rows a frame shows — and knowing when the row
 //! numbers all of those speak in have stopped meaning what they meant.
 //!
 //! Rows here are absolute: counted from the oldest line of history, the same
@@ -11,8 +11,8 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 
 use crate::{
-    Cells, Colour, DATA_ACTIVE_SCREEN, DATA_COLOR_PALETTE_DEFAULT, Result_, Rgb, SUCCESS, Scroll, Span, Style,
-    StyleColor, Term, Terminal, apply_style, ghostty_free, ghostty_terminal_get, push_cell,
+    Colour, DATA_ACTIVE_SCREEN, DATA_COLOR_PALETTE_DEFAULT, Result_, Rgb, SUCCESS, Scroll, Style, StyleColor, Term,
+    Terminal, ghostty_free, ghostty_terminal_get,
 };
 
 mod output;
@@ -69,9 +69,10 @@ pub struct SearchMatch {
 
 type TrackedGridRef = *mut c_void;
 
-/// A stretch of one viewport row under one OSC 8 hyperlink.
+/// A stretch of one row under one OSC 8 hyperlink.
 pub(crate) struct LinkRun {
-    pub(crate) row: u16,
+    /// Counted from the first row asked about.
+    pub(crate) row: u32,
     pub(crate) first: u16,
     pub(crate) last: u16,
     pub(crate) uri: String,
@@ -79,7 +80,6 @@ pub(crate) struct LinkRun {
 
 // GhosttyPointTag
 const POINT_ACTIVE: c_int = 0;
-const POINT_VIEWPORT: c_int = 1;
 const POINT_SCREEN: c_int = 2;
 
 // GhosttyFormatterFormat
@@ -100,7 +100,6 @@ const DATA_CURSOR_Y: c_int = 4;
 const CELL_DATA_CODEPOINT: c_int = 1;
 const CELL_DATA_CONTENT_TAG: c_int = 2;
 const CELL_DATA_WIDE: c_int = 3;
-const CELL_DATA_HAS_STYLING: c_int = 5;
 const CELL_DATA_HAS_HYPERLINK: c_int = 7;
 const CELL_DATA_COLOR_PALETTE: c_int = 10;
 const CELL_DATA_COLOR_RGB: c_int = 11;
@@ -219,7 +218,6 @@ unsafe extern "C" {
         buf_len: usize,
         out_len: *mut usize,
     ) -> Result_;
-    fn ghostty_grid_ref_style(grid_ref: *const GridRef, out_style: *mut Style) -> Result_;
     fn ghostty_cell_get(cell: u64, data: c_int, out: *mut c_void) -> Result_;
     fn ghostty_cell_get_multi(
         cell: u64,
@@ -584,106 +582,6 @@ impl Term {
         Some(out)
     }
 
-    /// Rows of history and screen by absolute row, drawn as the renderer
-    /// draws the viewport: the same runs, colours already final. What lies
-    /// just beyond the viewport, so that a client can move its picture by
-    /// less than a row, or further than the daemon has answered yet, and
-    /// still have something to show there. A row past the end is left out,
-    /// so fewer rows may come back than were asked for.
-    ///
-    /// The render state only ever holds the viewport, and a second one would
-    /// take the dirty flags the first one needs (render.zig: "we're the only
-    /// consumer of dirty state"). So these rows are read through grid
-    /// references, and their colours by the same rule as the viewport's
-    /// (`Colours`).
-    pub fn rows_at(&self, first: u64, count: usize) -> Vec<Vec<Span>> {
-        let (cols, _) = self.size();
-        let colours = Colours::of(self.raw);
-        let mut graphemes = vec![0u32; 16];
-        let mut uri = vec![0u8; 256];
-        let mut out = Vec::with_capacity(count);
-        for row in first..first.saturating_add(count as u64) {
-            let Some(mut grid_ref) = self.grid_ref(Pos { row, col: 0 }) else { break };
-            let mut spans: Vec<Span> = Vec::new();
-            let mut text = String::new();
-            for col in 0..cols {
-                grid_ref.x = col;
-                let mut cell = 0u64;
-                if unsafe { ghostty_grid_ref_cell(&grid_ref, &mut cell) } != SUCCESS {
-                    continue;
-                }
-                let width = width(cell);
-                if width == Width::Spacer {
-                    continue;
-                }
-                let (mut codepoint, mut tag, mut styled, mut linked) = (0u32, 0 as c_int, false, false);
-                unsafe {
-                    ghostty_cell_get(cell, CELL_DATA_CODEPOINT, &mut codepoint as *mut u32 as *mut c_void);
-                    ghostty_cell_get(cell, CELL_DATA_CONTENT_TAG, &mut tag as *mut c_int as *mut c_void);
-                    ghostty_cell_get(cell, CELL_DATA_HAS_STYLING, &mut styled as *mut bool as *mut c_void);
-                    ghostty_cell_get(cell, CELL_DATA_HAS_HYPERLINK, &mut linked as *mut bool as *mut c_void);
-                }
-
-                text.clear();
-                if tag == CELL_CONTENT_CODEPOINT_GRAPHEME {
-                    let mut len = 0usize;
-                    let mut rc = unsafe {
-                        ghostty_grid_ref_graphemes(&grid_ref, graphemes.as_mut_ptr(), graphemes.len(), &mut len)
-                    };
-                    if rc == crate::OUT_OF_SPACE {
-                        graphemes.resize(len, 0);
-                        rc = unsafe {
-                            ghostty_grid_ref_graphemes(&grid_ref, graphemes.as_mut_ptr(), graphemes.len(), &mut len)
-                        };
-                    }
-                    let cluster = if rc == SUCCESS { &graphemes[..len] } else { std::slice::from_ref(&codepoint) };
-                    text.extend(cluster.iter().filter_map(|&cp| char::from_u32(cp)));
-                } else if let Some(c) = char::from_u32(codepoint).filter(|&c| c != '\0') {
-                    text.push(c);
-                }
-                if text.is_empty() {
-                    text.push(' ');
-                }
-
-                let mut style = Style::default();
-                let styled = styled && unsafe { ghostty_grid_ref_style(&grid_ref, &mut style) } == SUCCESS;
-                let style = styled.then_some(&style);
-                let (fg, bg) = colours.cell(cell, tag, style);
-                let (attrs, fg, bg) = match style {
-                    Some(style) => apply_style(style, fg, bg),
-                    None => (0, fg, bg),
-                };
-
-                let mut link = None;
-                if linked {
-                    let mut len = 0usize;
-                    let mut rc =
-                        unsafe { ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), uri.len(), &mut len) };
-                    if rc == crate::OUT_OF_SPACE {
-                        uri.resize(len, 0);
-                        rc =
-                            unsafe { ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), uri.len(), &mut len) };
-                    }
-                    if rc == SUCCESS && len > 0 {
-                        link = Some(String::from_utf8_lossy(&uri[..len]).into_owned());
-                    }
-                }
-
-                let wide = width == Width::Wide;
-                let cells = if text.chars().nth(1).is_some() {
-                    Cells::Cluster { wide }
-                } else if wide {
-                    Cells::Wide
-                } else {
-                    Cells::Narrow
-                };
-                push_cell(&mut spans, &text, fg, bg, attrs, link.as_deref(), cells);
-            }
-            out.push(spans);
-        }
-        out
-    }
-
     /// Whether a shell waits on the line its prompt began: the prompt
     /// marks (OSC 133) put the cursor at a prompt, and its row is the
     /// prompt's own. The engine marks every row after a prompt as its
@@ -710,20 +608,15 @@ impl Term {
         }
     }
 
-    /// Hyperlinks of the rows on screen. Rows say whether they may hold one,
-    /// so a screen without links — nearly every screen — costs a few calls
-    /// per row and no walk over cells.
-    pub(crate) fn viewport_links(&self) -> Vec<LinkRun> {
-        let (cols, rows) = self.size();
+    /// Hyperlinks of `count` rows from absolute row `first` on. Rows say
+    /// whether they may hold one, so rows without links — nearly all — cost
+    /// a few calls each and no walk over cells.
+    pub(crate) fn links(&self, first: u64, count: u32) -> Vec<LinkRun> {
+        let (cols, _) = self.size();
         let mut runs: Vec<LinkRun> = Vec::new();
         let mut uri = vec![0u8; 256];
-        for y in 0..rows {
-            let mut grid_ref = GridRef::empty();
-            let rc =
-                unsafe { ghostty_terminal_grid_ref(self.raw, Point::new(POINT_VIEWPORT, 0, y as u32), &mut grid_ref) };
-            if rc != SUCCESS || grid_ref.node.is_null() {
-                continue;
-            }
+        for y in 0..count {
+            let Some(mut grid_ref) = self.grid_ref(Pos { row: first + u64::from(y), col: 0 }) else { continue };
             let mut row = 0u64;
             let mut linked = false;
             unsafe {
@@ -869,8 +762,7 @@ impl Colours {
 
     /// A cell's text and background before inverse: what its style says,
     /// over the colour an erase left in the cell itself — a cell with no
-    /// text may still be painted. `tag` is the cell's [`content_tag`], which
-    /// the history's walk has in hand already.
+    /// text may still be painted. `tag` is the cell's [`content_tag`].
     pub(crate) fn cell(&self, cell: u64, tag: c_int, style: Option<&Style>) -> (Option<Colour>, Option<Colour>) {
         let erased = match tag {
             CELL_CONTENT_BG_COLOR_PALETTE => {
@@ -966,7 +858,6 @@ pub(crate) mod layout {
     pub(crate) fn enum_values() -> Vec<(&'static str, &'static str, c_int)> {
         vec![
             ("GhosttyPointTag", "ACTIVE", POINT_ACTIVE),
-            ("GhosttyPointTag", "VIEWPORT", POINT_VIEWPORT),
             ("GhosttyPointTag", "SCREEN", POINT_SCREEN),
             ("GhosttyFormatterFormat", "PLAIN", FORMAT_PLAIN),
             ("GhosttyFormatterOption", "EMIT", FORMATTER_OPT_EMIT),

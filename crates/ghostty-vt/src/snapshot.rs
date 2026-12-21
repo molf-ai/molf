@@ -19,6 +19,7 @@ pub(crate) const OPT_CONTINUATION_MAX_BYTES: c_int = 32;
 pub(crate) const CONTINUATION_LIMIT: usize = 64 * 1024;
 const DECODER_OPT_MAX_CONTINUATION_BYTES: c_int = 1;
 const DECODER_OPT_RETAIN_CONTINUATION: c_int = 2;
+const DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT: c_int = 4;
 
 /// The commit libghostty-vt was built from (`build.rs`, `vendor/ghostty.toml`).
 const ENGINE: &str = env!("GHOSTTY_REV");
@@ -72,8 +73,8 @@ fn check(rc: Result_) -> Result<(), SnapshotError> {
 }
 
 impl Term {
-    /// Screens, history, modes, cursor and an unfinished escape sequence, as
-    /// one blob headed by the engine's commit.
+    /// Screens, history, pictures, modes, cursor and an unfinished escape
+    /// sequence, as one blob headed by the engine's commit.
     pub fn snapshot(&self) -> Result<Vec<u8>, SnapshotError> {
         self.snapshot_after(Vec::new())
     }
@@ -93,9 +94,11 @@ impl Term {
     }
 
     /// The terminal a [`snapshot`](Self::snapshot) describes, with no hooks
-    /// and the given history limit. Anything else — another engine, a cut
-    /// or corrupted blob — is an error, never a crash.
-    pub fn restore(blob: &[u8], scrollback_lines: usize) -> Result<Self, SnapshotError> {
+    /// and the given limits of history and, in bytes a screen, of pictures:
+    /// the blob does not carry them, and the oldest pictures past the limit
+    /// stay behind. Anything else — another engine, a cut or corrupted blob
+    /// — is an error, never a crash.
+    pub fn restore(blob: &[u8], scrollback_lines: usize, image_storage: u64) -> Result<Self, SnapshotError> {
         let (&len, rest) = blob.split_first().ok_or(SnapshotError::Malformed)?;
         let (rev, bytes) = rest.split_at_checked(len as usize).ok_or(SnapshotError::Malformed)?;
         if rev != ENGINE.as_bytes() {
@@ -122,6 +125,15 @@ impl Term {
                     decoder,
                     DECODER_OPT_RETAIN_CONTINUATION,
                     &retain as *const bool as *const c_void,
+                )
+            })
+        })
+        .and_then(|()| {
+            check(unsafe {
+                ghostty_snapshot_decoder_set(
+                    decoder,
+                    DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+                    &image_storage as *const u64 as *const c_void,
                 )
             })
         })

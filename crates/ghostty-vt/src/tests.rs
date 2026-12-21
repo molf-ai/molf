@@ -64,6 +64,7 @@ mod layout {
             ("GhosttyClipboardWriteReply", std::mem::size_of::<ClipboardWriteReply>()),
             ("GhosttyColorRgb", std::mem::size_of::<Rgb>()),
             ("GhosttyBuffer", std::mem::size_of::<Buffer>()),
+            ("GhosttyRenderStateOverscan", std::mem::size_of::<Overscan>()),
             ("GhosttyStyleColor", std::mem::size_of::<StyleColor>()),
             ("GhosttyStyle", std::mem::size_of::<Style>()),
         ];
@@ -91,6 +92,7 @@ mod layout {
             ("GhosttyClipboardWrite", "reply", std::mem::offset_of!(ClipboardWrite, reply)),
             ("GhosttyClipboardWriteReply", "result", std::mem::offset_of!(ClipboardWriteReply, result)),
             ("GhosttyClipboardWriteReply", "remember", std::mem::offset_of!(ClipboardWriteReply, remember)),
+            ("GhosttyRenderStateOverscan", "below", std::mem::offset_of!(Overscan, below)),
             ("GhosttyStyleColor", "value", std::mem::offset_of!(StyleColor, value)),
             ("GhosttyStyle", "bg_color", std::mem::offset_of!(Style, bg_color)),
             ("GhosttyStyle", "flags", std::mem::offset_of!(Style, flags)),
@@ -148,6 +150,8 @@ mod layout {
             ("GhosttyTerminalScrollViewportTag", "DELTA", SCROLL_DELTA),
             ("GhosttyTerminalScrollViewportTag", "ROW", SCROLL_ROW),
             ("GhosttyRenderStateData", "ROW_ITERATOR", RS_DATA_ROW_ITERATOR),
+            ("GhosttyRenderStateData", "OVERSCAN", RS_DATA_OVERSCAN),
+            ("GhosttyRenderStateOption", "OVERSCAN", RS_OPT_OVERSCAN),
             ("GhosttyRenderStateData", "CURSOR_VISUAL_STYLE", RS_DATA_CURSOR_VISUAL_STYLE),
             ("GhosttyRenderStateData", "CURSOR_VISIBLE", RS_DATA_CURSOR_VISIBLE),
             ("GhosttyRenderStateData", "CURSOR_BLINKING", RS_DATA_CURSOR_BLINKING),
@@ -183,8 +187,13 @@ fn term() -> Term {
 }
 
 fn frame_of(term: &Term) -> Frame {
+    frame_around(term, 0)
+}
+
+/// With so many rows beyond the viewport on either side.
+fn frame_around(term: &Term, overscan: u16) -> Frame {
     let mut renderer = Renderer::new();
-    renderer.update(term);
+    renderer.update(term, overscan);
     renderer.frame()
 }
 
@@ -752,10 +761,8 @@ mod grid_access {
         assert_eq!(term.read_text(Pos { row: 5000, col: 0 }, Pos { row: 5001, col: 0 }), None);
     }
 
-    /// Rows beyond the viewport are read another way than the viewport is
-    /// (grid references, not the render state), and must come out the same:
-    /// a client draws one next to the other while the picture moves, and a
-    /// seam in colour or width would show as the row crosses the edge.
+    /// A row reads the same on the screen and beyond its edge, links and
+    /// all: a client draws one next to the other while the picture moves.
     #[test]
     fn rows_beyond_the_viewport_read_as_the_renderer_draws_them() {
         let mut term = Term::new(40, 8, 1000);
@@ -771,15 +778,24 @@ mod grid_access {
         term.feed(b"\x1b[44m\x1b[K\x1b[0mpainted by an erase\r\n");
         term.feed(b"\x1b[8msecret\x1b[0m plain\r\n");
 
-        let frame = frame_of(&term);
+        let shown = frame_of(&term).rows;
+        assert!(shown.iter().flatten().any(|span| span.link.is_some()), "a link among them");
         let top = term.scrollbar().offset;
-        let beyond = term.rows_at(top, frame.rows.len());
-        assert_eq!(beyond, frame.rows, "the viewport, read as history is read");
 
         // The same rows once they have scrolled off into history.
         term.feed("\r\n".repeat(20).as_bytes());
-        assert!(term.scrollbar().offset > top + 8, "the rows are history now");
-        assert_eq!(term.rows_at(top, frame.rows.len()), frame.rows, "and still read the same");
+        let moved = (term.scrollbar().offset - top) as usize;
+        assert!(moved > shown.len(), "the rows are history now");
+        let around = frame_around(&term, moved as u16);
+        assert_eq!(around.above[..shown.len()], shown);
+        assert!(around.below.is_empty(), "nothing below the bottom");
+
+        // And with the viewport above them.
+        term.scroll(Scroll::Top);
+        let around = frame_around(&term, 100);
+        assert!(around.above.is_empty(), "nothing above the top");
+        let all = [around.rows, around.below].concat();
+        assert_eq!(all[top as usize..][..shown.len()], shown);
     }
 
     #[test]
@@ -787,8 +803,10 @@ mod grid_access {
         let mut term = Term::new(20, 5, 1000);
         numbered(&mut term, 10);
         let total = term.scrollbar().total;
-        assert_eq!(term.rows_at(total - 2, 5).len(), 2);
-        assert!(term.rows_at(total + 10, 5).is_empty());
+        // Eleven rows, five on the screen; two of them scrolled off it.
+        term.scroll(Scroll::By(-2));
+        let around = frame_around(&term, 5);
+        assert_eq!((total, around.above.len(), around.rows.len(), around.below.len()), (11, 4, 5, 2));
     }
 
     #[test]
@@ -1026,7 +1044,7 @@ mod bench {
         let runs = 500;
         let started = Instant::now();
         for _ in 0..runs {
-            renderer.update(&term);
+            renderer.update(&term, 0);
             std::hint::black_box(renderer.frame());
         }
         let each = started.elapsed() / runs;
@@ -1114,8 +1132,8 @@ fn bench_compression_of_a_full_history() {
 }
 
 #[test]
-#[ignore = "a measurement: cargo test --release -p ghostty-vt measure_rows_at -- --ignored --nocapture"]
-fn measure_rows_at() {
+#[ignore = "a measurement: cargo test --release -p ghostty-vt measure_overscan -- --ignored --nocapture"]
+fn measure_overscan() {
     let mut term = Term::new(120, 50, 10_000);
     for n in 0..2000 {
         term.feed(
@@ -1126,20 +1144,16 @@ fn measure_rows_at() {
             .as_bytes(),
         );
     }
-    let top = term.scrollbar().offset;
-    let start = std::time::Instant::now();
     let runs = 100;
-    for _ in 0..runs {
-        std::hint::black_box(term.rows_at(top - 100, 100));
-    }
-    let per = start.elapsed() / runs;
-    let start = std::time::Instant::now();
-    for _ in 0..runs {
+    for overscan in [0, 100] {
         let mut renderer = Renderer::new();
-        renderer.update(&term);
-        std::hint::black_box(renderer.frame());
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            renderer.update(&term, overscan);
+            std::hint::black_box(renderer.frame());
+        }
+        eprintln!("a frame of 50 rows and {overscan} above: {:?}", start.elapsed() / runs);
     }
-    eprintln!("rows_at 100×120: {per:?}; a full 50-row frame: {:?}", start.elapsed() / runs);
 }
 
 mod clipboard {
@@ -1241,8 +1255,10 @@ mod clipboard {
 mod snapshot {
     use super::*;
 
+    const IMAGES: u64 = 1024 * 1024;
+
     fn round_trip(term: &Term) -> Term {
-        Term::restore(&term.snapshot().expect("encode"), 1000).expect("decode")
+        Term::restore(&term.snapshot().expect("encode"), 1000, IMAGES).expect("decode")
     }
 
     #[test]
@@ -1311,7 +1327,7 @@ mod snapshot {
             term.feed(format!("compressed line {line}\r\n").as_bytes());
         }
         while term.compress_step() == Compression::Pending {}
-        let mut back = Term::restore(&term.snapshot().unwrap(), 5000).unwrap();
+        let mut back = Term::restore(&term.snapshot().unwrap(), 5000, IMAGES).unwrap();
         back.scroll(Scroll::Top);
         term.scroll(Scroll::Top);
         assert_eq!(text_of(&frame_of(&back)), text_of(&frame_of(&term)));
@@ -1320,11 +1336,11 @@ mod snapshot {
 
     #[test]
     fn garbage_is_refused_not_a_crash() {
-        assert_eq!(Term::restore(b"", 1000).err(), Some(SnapshotError::Malformed));
-        assert!(Term::restore(b"not a snapshot", 1000).is_err());
+        assert_eq!(Term::restore(b"", 1000, IMAGES).err(), Some(SnapshotError::Malformed));
+        assert!(Term::restore(b"not a snapshot", 1000, IMAGES).is_err());
         let mut bytes = term().snapshot().unwrap();
         bytes.truncate(bytes.len() / 2);
-        assert!(matches!(Term::restore(&bytes, 1000), Err(SnapshotError::Engine(_))));
+        assert!(matches!(Term::restore(&bytes, 1000, IMAGES), Err(SnapshotError::Engine(_))));
     }
 
     /// The format promises nothing across commits: a blob of another engine
@@ -1333,7 +1349,7 @@ mod snapshot {
     fn a_snapshot_of_another_engine_is_refused() {
         let mut bytes = term().snapshot().unwrap();
         bytes[1] ^= 1;
-        assert!(matches!(Term::restore(&bytes, 1000), Err(SnapshotError::OtherEngine(_))));
+        assert!(matches!(Term::restore(&bytes, 1000, IMAGES), Err(SnapshotError::OtherEngine(_))));
     }
 
     #[test]
@@ -1350,7 +1366,7 @@ mod snapshot {
         let bytes = term.snapshot().unwrap();
         let encoded = start.elapsed();
         let start = std::time::Instant::now();
-        let back = Term::restore(&bytes, 10_000).unwrap();
+        let back = Term::restore(&bytes, 10_000, IMAGES).unwrap();
         eprintln!("10k lines: {} KiB, encode {encoded:?}, decode {:?}", bytes.len() / 1024, start.elapsed());
         assert_eq!(back.scrollbar(), term.scrollbar());
     }
@@ -1406,6 +1422,11 @@ mod images {
     use super::*;
 
     const CELL: CellPixels = CellPixels { width: 10, height: 20 };
+
+    /// The pictures on the screen and in the history around it.
+    fn placements(term: &Term) -> Vec<ImagePlacement> {
+        frame_around(term, 1000).images
+    }
 
     /// A terminal of 80 by 24 cells of ten by twenty pixels, and what it
     /// answers.
@@ -1489,7 +1510,7 @@ mod images {
         term.feed(&apc("a=T,f=32,s=2,v=2,i=7,c=3,r=2", &pixels));
         assert_eq!(replies(&seen), "\x1b_Gi=7;OK\x1b\\");
 
-        let placements = term.image_placements();
+        let placements = placements(&term);
         let [placement] = placements.as_slice() else { panic!("one placement: {placements:?}") };
         assert_ne!(placement.image, 0);
         assert_eq!(
@@ -1521,13 +1542,13 @@ mod images {
         let (mut term, _) = sized();
         // 12 by 21 pixels of grey in cells of 10 by 20: two cells each way.
         term.feed(&apc("a=T,f=24,s=12,v=21,i=1", &vec![7u8; 12 * 21 * 3]));
-        let native = term.image_placements()[0];
+        let native = placements(&term)[0];
         assert_eq!((native.cols, native.rows, native.width, native.height), (2, 2, 12, 21));
         assert_eq!(term.image(native.image, |info, _| info.format), Some(PixelFormat::Rgb));
 
         term.feed(b"\x1b[5;1H");
         term.feed(&apc("a=T,f=32,s=8,v=8,i=2,c=4,r=1,X=3,Y=5,x=1,y=2,w=4,h=3,z=-7", &rgba(8, 8)));
-        let placements = term.image_placements();
+        let placements = placements(&term);
         assert_eq!(placements.len(), 2);
         // Below the text first.
         let part = placements[0];
@@ -1547,7 +1568,7 @@ mod images {
         let rgb = png(2, 1, png::ColorType::Rgb, &[10, 20, 30, 40, 50, 60]);
         term.feed(&apc("a=T,f=100,i=3", &rgb));
         assert_eq!(replies(&seen), "\x1b_Gi=3;OK\x1b\\");
-        let key = term.image_placements()[0].image;
+        let key = placements(&term)[0].image;
         assert_eq!(
             term.image(key, |info, bytes| (info, bytes.to_vec())),
             Some((
@@ -1558,7 +1579,7 @@ mod images {
 
         let grey = png(3, 1, png::ColorType::GrayscaleAlpha, &[1, 2, 3, 4, 5, 6]);
         term.feed(&apc("a=T,f=100,i=4", &grey));
-        let key = term.image_placements().iter().map(|p| p.image).max().unwrap();
+        let key = placements(&term).iter().map(|p| p.image).max().unwrap();
         assert_eq!(
             term.image(key, |_, bytes| bytes.to_vec()),
             Some(vec![1, 1, 1, 2, 3, 3, 3, 4, 5, 5, 5, 6]),
@@ -1567,7 +1588,7 @@ mod images {
 
         // A single grey pixel: the narrowest case of widening in place.
         term.feed(&apc("a=T,f=100,i=5", &png(1, 1, png::ColorType::Grayscale, &[9])));
-        let key = term.image_placements().iter().map(|p| p.image).max().unwrap();
+        let key = placements(&term).iter().map(|p| p.image).max().unwrap();
         assert_eq!(term.image(key, |_, bytes| bytes.to_vec()), Some(vec![9, 9, 9, 255]));
     }
 
@@ -1583,7 +1604,7 @@ mod images {
         let whole = png(4, 4, png::ColorType::Rgba, &rgba(4, 4));
         term.feed(&apc("a=T,f=100,i=9", &whole[..whole.len() - 20]));
         assert!(replies(&seen).starts_with("\x1b_Gi=9;E"), "refused");
-        assert!(term.image_placements().is_empty());
+        assert!(placements(&term).is_empty());
 
         // The header alone says twenty thousand pixels a side.
         let mut huge = Vec::new();
@@ -1597,7 +1618,7 @@ mod images {
         png::Encoder::new(&mut large, 2_000, 2_000).write_header().unwrap();
         term.feed(&apc("a=T,f=100,i=11", &large));
         assert!(replies(&seen).starts_with("\x1b_Gi=11;E"), "refused");
-        assert!(term.image_placements().is_empty());
+        assert!(placements(&term).is_empty());
     }
 
     /// Only pixels sent in the stream are taken. A file, a temporary file
@@ -1613,7 +1634,7 @@ mod images {
             assert!(replies(&seen).starts_with(&format!("\x1b_Gi={id};E")), "medium {medium} refused");
         }
         let _ = std::fs::remove_file(&file);
-        assert!(term.image_placements().is_empty());
+        assert!(placements(&term).is_empty());
     }
 
     /// The row of a placement is absolute: output that scrolls it up and a
@@ -1626,7 +1647,7 @@ mod images {
         let (mut term, _) = sized();
         term.feed(b"\x1b[3;1H");
         term.feed(&apc("a=T,f=32,s=2,v=2,i=1,c=2,r=2", &rgba(2, 2)));
-        assert_eq!(term.image_placements()[0].row, 2);
+        assert_eq!(placements(&term)[0].row, 2);
 
         // A hundred lines push it into the history: far above the viewport.
         for line in 0..100 {
@@ -1634,23 +1655,23 @@ mod images {
         }
         let bar = term.scrollbar();
         assert!(bar.offset > 50, "{bar:?}");
-        let above = term.image_placements();
+        let above = placements(&term);
         assert_eq!(above.len(), 1, "told of although the viewport does not show it");
         assert_eq!(above[0].row, 2, "the same row, counted from the top of the history");
 
         // The viewport on top of it, partly over it, and past it again.
         term.scroll(Scroll::Row(0));
-        assert_eq!(term.image_placements()[0].row, 2);
+        assert_eq!(placements(&term)[0].row, 2);
         term.scroll(Scroll::Row(3));
-        assert_eq!(term.image_placements()[0].row, 2, "its top row is above the viewport now");
+        assert_eq!(placements(&term)[0].row, 2, "its top row is above the viewport now");
         term.scroll(Scroll::Top);
         // A second one at the bottom of the screen: below a viewport that
         // looks at the top of the history.
         term.scroll(Scroll::Bottom);
         term.feed(&apc("a=T,f=32,s=2,v=2,i=2,c=1,r=1", &rgba(2, 2)));
-        let low = term.image_placements().iter().map(|p| p.row).max().unwrap();
+        let low = placements(&term).iter().map(|p| p.row).max().unwrap();
         term.scroll(Scroll::Top);
-        let rows: Vec<i64> = term.image_placements().iter().map(|p| p.row).collect();
+        let rows: Vec<i64> = placements(&term).iter().map(|p| p.row).collect();
         assert_eq!(rows.len(), 2);
         assert!(rows.contains(&2) && rows.contains(&low), "{rows:?} with {low} below the viewport");
         assert!(low as u64 >= term.scrollbar().len, "it is below what the viewport shows");
@@ -1663,19 +1684,19 @@ mod images {
     fn the_alternate_screen_has_pictures_of_its_own() {
         let (mut term, _) = sized();
         term.feed(&apc("a=T,f=32,s=2,v=2,i=1", &rgba(2, 2)));
-        let main = term.image_placements();
+        let main = placements(&term);
         assert_eq!(main.len(), 1);
 
         term.feed(b"\x1b[?1049h");
-        assert!(term.image_placements().is_empty());
+        assert!(placements(&term).is_empty());
         assert_eq!(term.image(main[0].image, |_, _| ()), None, "not on this screen");
         term.feed(&apc("a=T,f=32,s=2,v=2,i=1", &rgba(2, 2)));
-        let alternate = term.image_placements();
+        let alternate = placements(&term);
         assert_eq!(alternate.len(), 1);
         assert_ne!(alternate[0].image, main[0].image, "the same number, another screen, another stamp");
 
         term.feed(b"\x1b[?1049l");
-        assert_eq!(term.image_placements(), main);
+        assert_eq!(placements(&term), main);
     }
 
     /// The stamp names pixels, not the program's number: sent again under
@@ -1685,29 +1706,140 @@ mod images {
     fn a_picture_sent_again_has_another_stamp() {
         let (mut term, _) = sized();
         term.feed(&apc("a=T,f=32,s=2,v=2,i=5,p=1", &rgba(2, 2)));
-        let before = term.image_placements()[0].image;
+        let before = placements(&term)[0].image;
         term.feed(b"\x1b[1;1H");
         term.feed(&apc("a=T,f=32,s=2,v=2,i=5,p=1", &[9u8; 16]));
-        let placements = term.image_placements();
-        assert_eq!(placements.len(), 1);
-        let after = placements[0].image;
+        let standing = placements(&term);
+        assert_eq!(standing.len(), 1);
+        let after = standing[0].image;
         assert!(after > before, "stamps only grow");
         assert_eq!(term.image(before, |_, _| ()), None);
         assert_eq!(term.image(after, |_, bytes| bytes.to_vec()), Some(vec![9u8; 16]));
 
         term.feed(b"\x1b_Ga=d,d=I,i=5\x1b\\");
-        assert!(term.image_placements().is_empty());
+        assert!(placements(&term).is_empty());
         assert_eq!(term.image(after, |_, _| ()), None);
     }
 
-    /// A placement by Unicode placeholders stands where its cells are,
-    /// which the engine does not tell: it is passed over, not placed at
-    /// the origin.
+    /// The diacritics that number the rows and columns of a picture, from
+    /// zero (kitty's `rowcolumn-diacritics.txt`).
+    const NUMBERS: [char; 5] = ['\u{305}', '\u{30d}', '\u{30e}', '\u{310}', '\u{312}'];
+
+    /// What a program prints on row `row` of picture `id` for `cols` cells.
+    fn placeholders(id: u8, row: usize, cols: usize) -> String {
+        let cells: String = (0..cols).map(|col| format!("\u{10eeee}{}{}", NUMBERS[row], NUMBERS[col])).collect();
+        format!("\x1b[38;5;{id}m{cells}\x1b[39m")
+    }
+
+    /// Picture `id` of 40 by 60 pixels on four cells by three, which it
+    /// fills exactly, printed from the third column of the current row on.
+    fn by_placeholders(id: u8) -> Vec<u8> {
+        let mut bytes = apc(&format!("a=T,U=1,q=2,f=32,s=40,v=60,i={id},c=4,r=3"), &rgba(40, 60));
+        for row in 0..3 {
+            bytes.extend_from_slice(format!("a {}b\r\n", placeholders(id, row, 4)).as_bytes());
+        }
+        bytes
+    }
+
+    /// A picture placed by Unicode placeholders, as Claude Code places its
+    /// own, stands where its cells are, whole; the cells read as blanks,
+    /// and it can be asked for as any other.
     #[test]
-    fn a_virtual_placement_is_passed_over() {
+    fn a_picture_by_placeholders_stands_where_its_cells_are() {
         let (mut term, _) = sized();
-        term.feed(&apc("a=T,f=32,s=2,v=2,i=6,U=1,c=2,r=1", &rgba(2, 2)));
-        assert!(term.image_placements().is_empty());
+        term.feed(b"one\r\n");
+        term.feed(&by_placeholders(6));
+        let shown = placements(&term);
+        let [placement] = shown.as_slice() else { panic!("one picture: {shown:?}") };
+        assert_eq!(
+            *placement,
+            ImagePlacement {
+                image: placement.image,
+                row: 1,
+                col: 2,
+                cols: 4,
+                rows: 3,
+                x_offset: 0,
+                y_offset: 0,
+                width: 40,
+                height: 60,
+                source: SourceRect { x: 0, y: 0, width: 40, height: 60 },
+                z: -1,
+            }
+        );
+        assert_eq!(text_of(&frame_of(&term))[1..4], ["a     b"; 3]);
+        assert_eq!(term.pictures(), [placement.image]);
+        assert_eq!(term.image(placement.image, |_, bytes| bytes.to_vec()), Some(rgba(40, 60)));
+    }
+
+    /// It scrolls with its cells, and what of it is beyond the rows asked
+    /// about is left out; deleted, it is gone though the cells stay.
+    #[test]
+    fn a_picture_by_placeholders_goes_with_its_cells() {
+        let (mut term, _) = sized();
+        term.feed(&by_placeholders(6));
+        let whole = placements(&term);
+        term.feed("\r\n".repeat(22).as_bytes());
+        assert_eq!(term.scrollbar().offset, 2);
+        assert_eq!(placements(&term), whole, "the row it had, half of it in the history");
+
+        let [part] = frame_of(&term).images[..] else { panic!("one part on the screen") };
+        assert_eq!((part.row, part.rows, part.height), (2, 1, 20));
+        assert_eq!(part.source, SourceRect { x: 0, y: 40, width: 40, height: 20 });
+        assert_eq!(term.pictures(), [part.image], "one picture, wherever it stands");
+
+        term.feed(b"\x1b_Ga=d,d=I,i=6,q=2\x1b\\");
+        assert!(placements(&term).is_empty());
+        assert!(term.pictures().is_empty());
+    }
+
+    /// The same rows of a picture printed one under the other, or two
+    /// pictures, are not one.
+    #[test]
+    fn only_what_continues_is_joined() {
+        let (mut term, _) = sized();
+        term.feed(&by_placeholders(6));
+        term.feed(&by_placeholders(7));
+        term.feed(format!("a {}\r\n", placeholders(7, 1, 4)).as_bytes());
+        term.feed(format!("a {}\r\n", placeholders(7, 1, 4)).as_bytes());
+        let shown = placements(&term);
+        let rows: Vec<(i64, u32)> = shown.iter().map(|p| (p.row, p.rows)).collect();
+        assert_eq!(rows, [(0, 3), (3, 3), (6, 1), (7, 1)]);
+        assert_eq!(term.pictures().len(), 2);
+    }
+
+    /// A picture that does not fill its cells is centred in them, with
+    /// whole rows of blanks and strips of uneven pixels: still one.
+    #[test]
+    fn a_centred_picture_is_one_piece() {
+        let (mut term, _) = sized();
+        term.feed(&apc("a=T,U=1,q=2,f=24,s=37,v=11,i=6,c=5,r=5", &[7; 37 * 11 * 3]));
+        for row in 0..5 {
+            term.feed(format!("{}\r\n", placeholders(6, row, 5)).as_bytes());
+        }
+        let shown = placements(&term);
+        let [placement] = shown.as_slice() else { panic!("one picture: {shown:?}") };
+        assert_eq!((placement.width, placement.source.width, placement.source.height), (50, 37, 11));
+        assert!(placement.height.abs_diff(15) <= 1, "{placement:?}");
+        let top = placement.row as u32 * 20 + placement.y_offset;
+        assert!((top + placement.height / 2).abs_diff(50) <= 1, "in the middle of five rows: {placement:?}");
+    }
+
+    /// Both kinds come back from a snapshot, pixels and all.
+    #[test]
+    fn pictures_come_back_from_a_snapshot() {
+        let (mut term, _) = sized();
+        term.feed(&by_placeholders(6));
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=7,c=3,r=2", &rgba(2, 2)));
+        let blob = term.snapshot().unwrap();
+        let back = Term::restore(&blob, 1000, 1024 * 1024).unwrap();
+        let place = |p: &ImagePlacement| ImagePlacement { image: 0, ..*p };
+        let (was, is) = (placements(&term), placements(&back));
+        assert_eq!(is.iter().map(place).collect::<Vec<_>>(), was.iter().map(place).collect::<Vec<_>>());
+        assert_eq!(back.image(is[0].image, |_, bytes| bytes.to_vec()), Some(rgba(40, 60)));
+
+        let none = Term::restore(&blob, 1000, 0).unwrap();
+        assert!(placements(&none).is_empty(), "no storage, no pictures");
     }
 
     /// Two walks over the same pictures give the same list: the engine
@@ -1720,11 +1852,11 @@ mod images {
             term.feed(format!("\x1b[{};{}H", id, id).as_bytes());
             term.feed(&apc(&format!("a=T,f=32,s=1,v=1,i={id},z={}", id % 3 - 1), &[1, 2, 3, 4]));
         }
-        let first = term.image_placements();
+        let first = placements(&term);
         assert_eq!(first.len(), 20);
         assert!(first.windows(2).all(|pair| pair[0].z <= pair[1].z), "lower layers first");
         for _ in 0..5 {
-            assert_eq!(term.image_placements(), first);
+            assert_eq!(placements(&term), first);
         }
     }
 
@@ -1733,8 +1865,8 @@ mod images {
     fn no_storage_keeps_no_pictures() {
         let (mut term, _) = sized();
         term.feed(&apc("a=T,f=32,s=2,v=2,i=1", &rgba(2, 2)));
-        assert_eq!(term.image_placements().len(), 1);
+        assert_eq!(placements(&term).len(), 1);
         term.set_image_storage_limit(0);
-        assert!(term.image_placements().is_empty());
+        assert!(placements(&term).is_empty());
     }
 }

@@ -2,15 +2,12 @@
 //! whoever draws them.
 //!
 //! The engine parses the protocol, stores the pixels and pins every
-//! placement to its row. What it leaves to its host is here: decoding PNG —
-//! a callback, for the whole process — and reading the placements and the
+//! placement to its row, and its render state tells which of them the rows
+//! of a frame show. What it leaves to its host is here: decoding PNG — a
+//! callback, for the whole process — and reading the placements and the
 //! pixels back out. Nothing is drawn in this process, so a placement leaves
 //! as numbers: which picture, on which absolute row and column, over how
 //! many cells, in which pixels of the cell it was computed for.
-//!
-//! Only placements pinned to a row are read. A virtual one (Unicode
-//! placeholders, `U=1`) stands wherever its placeholder cells are, which
-//! the engine's C interface does not tell.
 
 use std::{
     ffi::c_void,
@@ -22,13 +19,19 @@ use std::{
 };
 
 use crate::{
-    BorrowedString, DATA_SCROLLBAR, RawScrollbar, Result_, SUCCESS, Term, Terminal, bytes, cell_pixels, ghostty_free,
-    ghostty_terminal_get,
+    BorrowedString, CellPixels, RenderState, Result_, SUCCESS, Term, Terminal, bytes, ghostty_free,
+    ghostty_render_state_get, ghostty_terminal_get,
 };
+
+/// The character a program prints where a picture placed by Unicode
+/// placeholders (`U=1`) is to stand: diacritics on it say which cell of the
+/// picture it is, its colour which picture.
+pub(crate) const PLACEHOLDER: char = '\u{10EEEE}';
 
 type Graphics = *mut c_void;
 type Image = *const c_void;
-pub(crate) type PlacementIterator = *mut c_void;
+type PlacementIterator = *mut c_void;
+type ImageIterator = *mut c_void;
 
 // GhosttyTerminalData
 const DATA_KITTY_IMAGE_STORAGE_LIMIT: c_int = 26;
@@ -39,11 +42,31 @@ const GRAPHICS_PLACEMENT_ITERATOR: c_int = 1;
 
 // GhosttyKittyGraphicsPlacementData
 const PLACEMENT_IMAGE_ID: c_int = 1;
-const PLACEMENT_ID: c_int = 2;
-const PLACEMENT_IS_VIRTUAL: c_int = 3;
-const PLACEMENT_X_OFFSET: c_int = 4;
-const PLACEMENT_Y_OFFSET: c_int = 5;
-const PLACEMENT_Z: c_int = 12;
+
+// GhosttyRenderStateData
+const RS_DATA_IMAGE_ITERATOR: c_int = 22;
+
+// GhosttyRenderStateImageData
+const SHOWN_IMAGE_ID: c_int = 2;
+const SHOWN_GENERATION: c_int = 3;
+const SHOWN_Z: c_int = 5;
+const SHOWN_COL: c_int = 6;
+const SHOWN_ROW: c_int = 7;
+const SHOWN_COLS: c_int = 8;
+const SHOWN_ROWS: c_int = 9;
+const SHOWN_OFFSET_X: c_int = 10;
+const SHOWN_OFFSET_Y: c_int = 11;
+const SHOWN_WIDTH: c_int = 12;
+const SHOWN_HEIGHT: c_int = 13;
+const SHOWN_SOURCE_X: c_int = 14;
+const SHOWN_SOURCE_Y: c_int = 15;
+const SHOWN_SOURCE_WIDTH: c_int = 16;
+const SHOWN_SOURCE_HEIGHT: c_int = 17;
+const SHOWN_PLACEMENT_ID: c_int = 18;
+const SHOWN_KIND: c_int = 19;
+
+// GhosttyRenderStateKittyPlacementKind
+const KIND_VIRTUAL: c_int = 0;
 
 // GhosttyKittyGraphicsImageData
 const IMAGE_WIDTH: c_int = 3;
@@ -62,25 +85,6 @@ const FORMAT_GRAY: c_int = 4;
 // GhosttySysOption
 const SYS_DECODE_PNG: c_int = 2;
 
-/// `GhosttyKittyGraphicsPlacementRenderInfo`, a sized struct: everything
-/// about where one placement is drawn, in one call.
-#[repr(C)]
-#[derive(Default)]
-struct RenderInfo {
-    size: usize,
-    pixel_width: u32,
-    pixel_height: u32,
-    grid_cols: u32,
-    grid_rows: u32,
-    viewport_col: i32,
-    viewport_row: i32,
-    viewport_visible: bool,
-    source_x: u32,
-    source_y: u32,
-    source_width: u32,
-    source_height: u32,
-}
-
 /// `GhosttySysImage`: what the PNG decoder hands back.
 #[repr(C)]
 struct SysImage {
@@ -98,12 +102,10 @@ unsafe extern "C" {
     fn ghostty_kitty_graphics_placement_iterator_free(iterator: PlacementIterator);
     fn ghostty_kitty_graphics_placement_next(iterator: PlacementIterator) -> bool;
     fn ghostty_kitty_graphics_placement_get(iterator: PlacementIterator, data: c_int, out: *mut c_void) -> Result_;
-    fn ghostty_kitty_graphics_placement_render_info(
-        iterator: PlacementIterator,
-        image: Image,
-        terminal: Terminal,
-        out: *mut RenderInfo,
-    ) -> Result_;
+    fn ghostty_render_state_image_iterator_new(allocator: *const c_void, out: *mut ImageIterator) -> Result_;
+    fn ghostty_render_state_image_iterator_free(iterator: ImageIterator);
+    fn ghostty_render_state_image_iterator_next(iterator: ImageIterator) -> bool;
+    fn ghostty_render_state_image_get(iterator: ImageIterator, data: c_int, out: *mut c_void) -> Result_;
     fn ghostty_sys_set(option: c_int, value: *const c_void) -> Result_;
     fn ghostty_alloc(allocator: *const c_void, len: usize) -> *mut u8;
 }
@@ -155,7 +157,9 @@ pub struct SourceRect {
 ///
 /// Pixels here are the terminal's — of the cell it was last sized with
 /// ([`Term::resize`]) — not the picture's: `width` by `height` of them are
-/// drawn, starting `x_offset`, `y_offset` into the cell at `col` of `row`.
+/// drawn, starting `x_offset`, `y_offset` from the corner of the cell at
+/// `col` of `row` — past that cell for a picture centred in more cells than
+/// it fills.
 /// `cols` by `rows` is how many cells that covers, by the same cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImagePlacement {
@@ -310,10 +314,132 @@ impl Placements {
     }
 }
 
-/// One step of a walk: the placement the iterator stands on, and its
-/// picture.
-struct Standing {
+/// The pictures the captured rows of a render state show: one iterator,
+/// filled anew for every frame.
+pub(crate) struct Images(ImageIterator);
+
+/// A placement with what orders it among the others.
+struct Shown {
     image_id: u32,
+    placement_id: u32,
+    is_virtual: bool,
+    at: ImagePlacement,
+}
+
+impl Images {
+    pub(crate) fn new() -> Self {
+        let mut iterator: ImageIterator = std::ptr::null_mut();
+        let rc = unsafe { ghostty_render_state_image_iterator_new(std::ptr::null(), &mut iterator) };
+        assert_eq!(rc, SUCCESS, "ghostty_render_state_image_iterator_new");
+        Self(iterator)
+    }
+
+    pub(crate) fn free(&mut self) {
+        unsafe { ghostty_render_state_image_iterator_free(self.0) };
+        self.0 = std::ptr::null_mut();
+    }
+
+    /// Every placement on the captured rows, lower layers first and in one
+    /// order from one call to the next: the engine keeps them in a hash
+    /// map, and whoever compares two sets to learn whether anything moved
+    /// must not be told so by the map. `offset` is the absolute row the
+    /// viewport begins at.
+    pub(crate) fn read(&mut self, state: RenderState, offset: u64, cell: Option<CellPixels>) -> Vec<ImagePlacement> {
+        // Without a cell the engine places no picture.
+        let Some(cell) = cell else { return Vec::new() };
+        // The handle is passed by address: the call fills the iterator it
+        // was given, it does not make one.
+        let out = &mut self.0 as *mut ImageIterator as *mut c_void;
+        if unsafe { ghostty_render_state_get(state, RS_DATA_IMAGE_ITERATOR, out) } != SUCCESS {
+            return Vec::new();
+        }
+        let mut shown = Vec::new();
+        while unsafe { ghostty_render_state_image_iterator_next(self.0) } {
+            shown.extend(self.current(offset));
+        }
+        shown.sort_unstable_by_key(|s| (s.at.z, s.image_id, s.placement_id, s.at.col, s.at.row));
+        let mut joined: Vec<Shown> = Vec::with_capacity(shown.len());
+        for next in shown {
+            match joined.last_mut() {
+                Some(last) if last.continues_in(&next, cell) => last.join(&next, cell),
+                _ => joined.push(next),
+            }
+        }
+        joined.into_iter().map(|shown| shown.at).collect()
+    }
+
+    /// The placement the iterator stands on.
+    fn current(&self, offset: u64) -> Option<Shown> {
+        let get = |data: c_int, out: *mut c_void| {
+            (unsafe { ghostty_render_state_image_get(self.0, data, out) } == SUCCESS).then_some(())
+        };
+        let unsigned = |data: c_int| {
+            let mut value = 0u32;
+            get(data, &mut value as *mut u32 as *mut c_void).map(|()| value)
+        };
+        let signed = |data: c_int| {
+            let mut value = 0i32;
+            get(data, &mut value as *mut i32 as *mut c_void).map(|()| value)
+        };
+        let mut image = 0u64;
+        get(SHOWN_GENERATION, &mut image as *mut u64 as *mut c_void)?;
+        Some(Shown {
+            image_id: unsigned(SHOWN_IMAGE_ID)?,
+            placement_id: unsigned(SHOWN_PLACEMENT_ID)?,
+            is_virtual: signed(SHOWN_KIND)? == KIND_VIRTUAL,
+            at: ImagePlacement {
+                image,
+                row: offset as i64 + i64::from(signed(SHOWN_ROW)?),
+                col: signed(SHOWN_COL)?,
+                cols: unsigned(SHOWN_COLS)?,
+                rows: unsigned(SHOWN_ROWS)?,
+                x_offset: unsigned(SHOWN_OFFSET_X)?,
+                y_offset: unsigned(SHOWN_OFFSET_Y)?,
+                width: unsigned(SHOWN_WIDTH)?,
+                height: unsigned(SHOWN_HEIGHT)?,
+                source: SourceRect {
+                    x: unsigned(SHOWN_SOURCE_X)?,
+                    y: unsigned(SHOWN_SOURCE_Y)?,
+                    width: unsigned(SHOWN_SOURCE_WIDTH)?,
+                    height: unsigned(SHOWN_SOURCE_HEIGHT)?,
+                },
+                z: signed(SHOWN_Z)?,
+            },
+        })
+    }
+}
+
+/// The engine cuts a picture placed by placeholders into a strip per row of
+/// them. Strips that lie one under the other and show one part of the
+/// picture under the other are put back together: drawn apart, each scaled
+/// on its own, they leave seams.
+impl Shown {
+    fn continues_in(&self, next: &Shown, cell: CellPixels) -> bool {
+        // Each strip is rounded to whole pixels on its own.
+        let meet = |end: u32, start: u32| end.abs_diff(start) <= 1;
+        let (a, b) = (&self.at, &next.at);
+        self.is_virtual
+            && next.is_virtual
+            && (a.image, self.placement_id) == (b.image, next.placement_id)
+            && (a.col, a.cols, a.x_offset, a.width) == (b.col, b.cols, b.x_offset, b.width)
+            && (a.source.x, a.source.width) == (b.source.x, b.source.width)
+            && a.row + i64::from(a.rows) == b.row
+            && b.y_offset == 0
+            && meet(a.y_offset + a.height, a.rows * u32::from(cell.height))
+            && b.source.y > a.source.y
+            && meet(a.source.y + a.source.height, b.source.y)
+    }
+
+    fn join(&mut self, next: &Shown, cell: CellPixels) {
+        let (a, b) = (&mut self.at, &next.at);
+        a.height = a.rows * u32::from(cell.height) + b.height - a.y_offset;
+        a.rows += b.rows;
+        a.source.height = b.source.y + b.source.height - a.source.y;
+    }
+}
+
+/// One step of a walk: the picture of the placement the iterator stands on.
+struct Standing {
     image: Image,
     /// The picture's stamp.
     key: u64,
@@ -344,28 +470,16 @@ impl Term {
         (rc == SUCCESS).then_some(graphics)
     }
 
-    /// The next placement that can be drawn from here, and its picture.
-    /// Passed over: a virtual one, one whose picture is gone, and one whose
-    /// pixels have not all come yet — the storage changes when they do,
-    /// and the next walk finds it.
+    /// The picture of the next placement that has one. Passed over: a
+    /// placement whose picture is gone, and one whose pixels have not all
+    /// come yet — the storage changes when they do, and the next walk
+    /// finds it.
     fn next_standing(&self, graphics: Graphics) -> Option<Standing> {
         let iterator = self.placements.0;
         while unsafe { ghostty_kitty_graphics_placement_next(iterator) } {
             let mut image_id = 0u32;
-            let mut is_virtual = false;
-            let read = unsafe {
-                ghostty_kitty_graphics_placement_get(
-                    iterator,
-                    PLACEMENT_IMAGE_ID,
-                    &mut image_id as *mut u32 as *mut c_void,
-                ) == SUCCESS
-                    && ghostty_kitty_graphics_placement_get(
-                        iterator,
-                        PLACEMENT_IS_VIRTUAL,
-                        &mut is_virtual as *mut bool as *mut c_void,
-                    ) == SUCCESS
-            };
-            if !read || is_virtual {
+            let out = &mut image_id as *mut u32 as *mut c_void;
+            if unsafe { ghostty_kitty_graphics_placement_get(iterator, PLACEMENT_IMAGE_ID, out) } != SUCCESS {
                 continue;
             }
             let image = unsafe { ghostty_kitty_graphics_image(graphics, image_id) };
@@ -384,76 +498,20 @@ impl Term {
                     ) == SUCCESS
             };
             if whole && key != 0 {
-                return Some(Standing { image_id, image, key });
+                return Some(Standing { image, key });
             }
         }
         None
     }
 
-    /// Every picture standing on the active screen, wherever the viewport
-    /// is: below the others first, and in one order from one call to the
-    /// next — the engine keeps them in a hash map, and whoever compares two
-    /// sets to learn whether anything moved must not be told so by the map.
-    pub fn image_placements(&self) -> Vec<ImagePlacement> {
+    /// The key of every picture placed anywhere on the active screen, each
+    /// once and in order: what [`image`](Self::image) can be asked for.
+    pub fn pictures(&self) -> Vec<u64> {
         let Some(graphics) = self.walk() else { return Vec::new() };
-        let Some(cell) = cell_pixels(self.raw) else { return Vec::new() };
-        let mut bar = RawScrollbar::default();
-        if unsafe { ghostty_terminal_get(self.raw, DATA_SCROLLBAR, &mut bar as *mut RawScrollbar as *mut c_void) }
-            != SUCCESS
-        {
-            return Vec::new();
-        }
-        let iterator = self.placements.0;
-        let mut found: Vec<((i32, u32, u32), ImagePlacement)> = Vec::new();
-        while let Some(standing) = self.next_standing(graphics) {
-            let mut info = RenderInfo { size: std::mem::size_of::<RenderInfo>(), ..RenderInfo::default() };
-            let (mut placement_id, mut x_offset, mut y_offset, mut z) = (0u32, 0u32, 0u32, 0i32);
-            let read = unsafe {
-                let get = |data: c_int, out: *mut c_void| ghostty_kitty_graphics_placement_get(iterator, data, out);
-                ghostty_kitty_graphics_placement_render_info(iterator, standing.image, self.raw, &mut info) == SUCCESS
-                    && get(PLACEMENT_ID, &mut placement_id as *mut u32 as *mut c_void) == SUCCESS
-                    && get(PLACEMENT_X_OFFSET, &mut x_offset as *mut u32 as *mut c_void) == SUCCESS
-                    && get(PLACEMENT_Y_OFFSET, &mut y_offset as *mut u32 as *mut c_void) == SUCCESS
-                    && get(PLACEMENT_Z, &mut z as *mut i32 as *mut c_void) == SUCCESS
-            };
-            if !read || info.grid_cols == 0 || info.grid_rows == 0 || info.pixel_width == 0 || info.pixel_height == 0 {
-                continue;
-            }
-            // The engine tells where a placement is whether or not the
-            // viewport shows it; "not visible" at the very origin is its
-            // word for one it cannot place at all — its row was dropped
-            // from the history, or it hangs on a virtual one. A placement
-            // that really is at the origin and covers a cell is visible.
-            // The header calls the position of an invisible placement
-            // meaningless; the tests here hold the engine to what it does.
-            if !info.viewport_visible && info.viewport_col == 0 && info.viewport_row == 0 {
-                continue;
-            }
-            let placement = ImagePlacement {
-                image: standing.key,
-                row: bar.offset as i64 + i64::from(info.viewport_row),
-                col: info.viewport_col,
-                cols: info.grid_cols,
-                rows: info.grid_rows,
-                // As the engine counts them into the size: kept inside the
-                // first cell.
-                x_offset: x_offset.min(u32::from(cell.width) - 1),
-                y_offset: y_offset.min(u32::from(cell.height) - 1),
-                width: info.pixel_width,
-                height: info.pixel_height,
-                source: SourceRect {
-                    x: info.source_x,
-                    y: info.source_y,
-                    width: info.source_width,
-                    height: info.source_height,
-                },
-                z,
-            };
-            found.push(((z, standing.image_id, placement_id), placement));
-        }
-        // Ghostty's own order of drawing: by layer, then by picture.
-        found.sort_unstable_by_key(|(order, _)| *order);
-        found.into_iter().map(|(_, placement)| placement).collect()
+        let mut keys: Vec<u64> = std::iter::from_fn(|| self.next_standing(graphics)).map(|s| s.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
     }
 
     /// The picture a placement named, lent for one look: what it is and
@@ -495,29 +553,11 @@ pub(crate) mod layout {
     use super::*;
 
     pub(crate) fn sizes() -> Vec<(&'static str, usize)> {
-        vec![
-            ("GhosttyKittyGraphicsPlacementRenderInfo", std::mem::size_of::<RenderInfo>()),
-            ("GhosttySysImage", std::mem::size_of::<SysImage>()),
-        ]
+        vec![("GhosttySysImage", std::mem::size_of::<SysImage>())]
     }
 
     pub(crate) fn offsets() -> Vec<(&'static str, &'static str, usize)> {
         vec![
-            ("GhosttyKittyGraphicsPlacementRenderInfo", "pixel_width", std::mem::offset_of!(RenderInfo, pixel_width)),
-            ("GhosttyKittyGraphicsPlacementRenderInfo", "grid_cols", std::mem::offset_of!(RenderInfo, grid_cols)),
-            ("GhosttyKittyGraphicsPlacementRenderInfo", "viewport_col", std::mem::offset_of!(RenderInfo, viewport_col)),
-            ("GhosttyKittyGraphicsPlacementRenderInfo", "viewport_row", std::mem::offset_of!(RenderInfo, viewport_row)),
-            (
-                "GhosttyKittyGraphicsPlacementRenderInfo",
-                "viewport_visible",
-                std::mem::offset_of!(RenderInfo, viewport_visible),
-            ),
-            ("GhosttyKittyGraphicsPlacementRenderInfo", "source_x", std::mem::offset_of!(RenderInfo, source_x)),
-            (
-                "GhosttyKittyGraphicsPlacementRenderInfo",
-                "source_height",
-                std::mem::offset_of!(RenderInfo, source_height),
-            ),
             ("GhosttySysImage", "height", std::mem::offset_of!(SysImage, height)),
             ("GhosttySysImage", "data", std::mem::offset_of!(SysImage, data)),
             ("GhosttySysImage", "data_len", std::mem::offset_of!(SysImage, data_len)),
@@ -530,11 +570,25 @@ pub(crate) mod layout {
             ("GhosttyTerminalData", "KITTY_GRAPHICS", DATA_KITTY_GRAPHICS),
             ("GhosttyKittyGraphicsData", "PLACEMENT_ITERATOR", GRAPHICS_PLACEMENT_ITERATOR),
             ("GhosttyKittyGraphicsPlacementData", "IMAGE_ID", PLACEMENT_IMAGE_ID),
-            ("GhosttyKittyGraphicsPlacementData", "PLACEMENT_ID", PLACEMENT_ID),
-            ("GhosttyKittyGraphicsPlacementData", "IS_VIRTUAL", PLACEMENT_IS_VIRTUAL),
-            ("GhosttyKittyGraphicsPlacementData", "X_OFFSET", PLACEMENT_X_OFFSET),
-            ("GhosttyKittyGraphicsPlacementData", "Y_OFFSET", PLACEMENT_Y_OFFSET),
-            ("GhosttyKittyGraphicsPlacementData", "Z", PLACEMENT_Z),
+            ("GhosttyRenderStateData", "IMAGE_ITERATOR", RS_DATA_IMAGE_ITERATOR),
+            ("GhosttyRenderStateImageData", "IMAGE_ID", SHOWN_IMAGE_ID),
+            ("GhosttyRenderStateImageData", "IMAGE_GENERATION", SHOWN_GENERATION),
+            ("GhosttyRenderStateImageData", "Z", SHOWN_Z),
+            ("GhosttyRenderStateImageData", "VIEWPORT_COL", SHOWN_COL),
+            ("GhosttyRenderStateImageData", "VIEWPORT_ROW", SHOWN_ROW),
+            ("GhosttyRenderStateImageData", "GRID_COLS", SHOWN_COLS),
+            ("GhosttyRenderStateImageData", "GRID_ROWS", SHOWN_ROWS),
+            ("GhosttyRenderStateImageData", "CELL_OFFSET_X", SHOWN_OFFSET_X),
+            ("GhosttyRenderStateImageData", "CELL_OFFSET_Y", SHOWN_OFFSET_Y),
+            ("GhosttyRenderStateImageData", "PIXEL_WIDTH", SHOWN_WIDTH),
+            ("GhosttyRenderStateImageData", "PIXEL_HEIGHT", SHOWN_HEIGHT),
+            ("GhosttyRenderStateImageData", "SOURCE_X", SHOWN_SOURCE_X),
+            ("GhosttyRenderStateImageData", "SOURCE_Y", SHOWN_SOURCE_Y),
+            ("GhosttyRenderStateImageData", "SOURCE_WIDTH", SHOWN_SOURCE_WIDTH),
+            ("GhosttyRenderStateImageData", "SOURCE_HEIGHT", SHOWN_SOURCE_HEIGHT),
+            ("GhosttyRenderStateImageData", "KITTY_PLACEMENT_ID", SHOWN_PLACEMENT_ID),
+            ("GhosttyRenderStateImageData", "KITTY_KIND", SHOWN_KIND),
+            ("GhosttyRenderStateKittyPlacementKind", "VIRTUAL", KIND_VIRTUAL),
             ("GhosttyKittyGraphicsImageData", "WIDTH", IMAGE_WIDTH),
             ("GhosttyKittyGraphicsImageData", "HEIGHT", IMAGE_HEIGHT),
             ("GhosttyKittyGraphicsImageData", "FORMAT", IMAGE_FORMAT),

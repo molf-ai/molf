@@ -578,7 +578,7 @@ mod images {
         probe.wait_text("ready>");
         let snapshot = probe.session.frame_snapshot(0);
         assert_eq!(snapshot.cell, CellPixels::NOMINAL);
-        let [placed] = snapshot.images.as_slice() else { panic!("one picture: {:?}", snapshot.images) };
+        let [placed] = snapshot.frame.images.as_slice() else { panic!("one picture: {:?}", snapshot.frame.images) };
         assert_eq!((placed.row, placed.col, placed.cols, placed.rows), (1, 0, 2, 2));
         assert_eq!((placed.width, placed.height), (16, 32), "two nominal cells each way");
         let placed = *placed;
@@ -586,15 +586,19 @@ mod images {
         // Sixty lines push it out of the viewport and into the history.
         probe.session.write(b"\r").unwrap();
         probe.wait_text("done>");
-        assert!(probe.session.frame_snapshot(0).images.is_empty(), "no row of it is on view");
-        assert_eq!(probe.session.frame_snapshot(100).images, [placed], "the rows around bring it, on the row it had");
+        assert!(probe.session.frame_snapshot(0).frame.images.is_empty(), "no row of it is on view");
+        assert_eq!(
+            probe.session.frame_snapshot(100).frame.images,
+            [placed],
+            "the rows around bring it, on the row it had"
+        );
 
         // Another window's cell: the same cells, counted in other pixels.
         probe.session.resize(80, 24, CellPixels { width: 10, height: 20 });
         let resized = probe.session.frame_snapshot(100);
         assert_eq!(resized.cell, CellPixels { width: 10, height: 20 });
-        assert_eq!((resized.images[0].cols, resized.images[0].rows), (2, 2));
-        assert_eq!((resized.images[0].width, resized.images[0].height), (20, 40));
+        assert_eq!((resized.frame.images[0].cols, resized.frame.images[0].rows), (2, 2));
+        assert_eq!((resized.frame.images[0].width, resized.frame.images[0].height), (20, 40));
         probe.session.kill();
     }
 }

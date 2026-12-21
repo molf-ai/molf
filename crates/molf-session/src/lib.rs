@@ -61,18 +61,10 @@ pub struct Snapshot {
     pub frame: Frame,
     pub scrollbar: Scrollbar,
     pub revision: u64,
-    /// Rows right above the viewport, oldest first; fewer than asked for near
-    /// the top of history.
-    pub above: Vec<Vec<Span>>,
-    /// Rows right below it, when it is scrolled back; none at the bottom.
-    pub below: Vec<Vec<Span>>,
-    /// The marks on the rows above, on and below the viewport that come
-    /// along, by absolute row.
+    /// The marks on the rows of the frame — above, on and below the
+    /// viewport — by absolute row.
     pub marks: Vec<(u64, MarkKind)>,
-    /// The pictures standing on any of those rows, lower layers
-    /// first, and the cell their pixels are counted in — read under the
-    /// lock the rows were, so a picture never comes with rows it is not on.
-    pub images: Vec<ImagePlacement>,
+    /// The cell the pixels of the frame's pictures are counted in.
     pub cell: CellPixels,
     /// The key of every picture standing anywhere on the screen now, each
     /// once: what the screen can still be asked for ([`Session::image`]).
@@ -589,7 +581,7 @@ impl Session {
         } else if snapshot.is_empty() {
             (fresh(), false)
         } else {
-            match Term::restore(snapshot, launch.scrollback) {
+            match Term::restore(snapshot, launch.scrollback, launch.image_storage) {
                 Ok(term) => (term, false),
                 Err(error) => {
                     tracing::warn!(session = id.0, "the holder's snapshot is not readable: {error}");
@@ -762,44 +754,23 @@ impl Session {
     ///
     /// `overscan` rows of history above the viewport and as many below it
     /// come along, read under the same lock: rows a client may show while
-    /// its picture moves ahead of the daemon's. Read every time rather than
-    /// kept: a hundred rows of 120 columns cost 0.2 ms (release,
-    /// `ghostty-vt::measure_rows_at`), about a frame and a half, and a copy
-    /// kept here would have to learn every way the engine renumbers,
-    /// recolours or reflows them.
+    /// its picture moves ahead of the daemon's.
     pub fn frame_snapshot(&self, overscan: u16) -> Snapshot {
         let mut renderer = self.renderer.lock().unwrap();
-        let (scrollbar, revision, above, below, marks, images, cell, pictures) = {
+        let (scrollbar, revision, marks, cell, pictures) = {
             let term = self.shared.term.lock().unwrap();
-            renderer.update(&term);
+            renderer.update(&term, overscan);
             let scrollbar = term.scrollbar();
             let n = u64::from(overscan);
             let first = scrollbar.offset.saturating_sub(n);
-            let above = term.rows_at(first, (scrollbar.offset - first) as usize);
-            let below = if overscan == 0 {
-                Vec::new()
-            } else {
-                term.rows_at(scrollbar.offset + scrollbar.len, overscan as usize)
-            };
             // In the numbering of these rows, read under the same lock.
             let last = scrollbar.offset + scrollbar.len + n;
             let mut marks = self.shared.marks.lock().unwrap().on_view(&term);
             marks.retain(|(row, _)| (first..last).contains(row));
-            // Every picture of the screen is walked — the engine has no
-            // "those near here" — and those on the rows above are kept:
-            // a session without pictures pays for an empty walk.
-            let mut images = term.image_placements();
-            let mut pictures: Vec<u64> = images.iter().map(|image| image.image).collect();
-            pictures.sort_unstable();
-            pictures.dedup();
-            images.retain(|image| {
-                image.row < last.min(i64::MAX as u64) as i64
-                    && image.row.saturating_add(i64::from(image.rows)) > first as i64
-            });
             let cell = term.cell_pixels().unwrap_or_default();
-            (scrollbar, term.history_revision(), above, below, marks, images, cell, pictures)
+            (scrollbar, term.history_revision(), marks, cell, term.pictures())
         };
-        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below, marks, images, cell, pictures }
+        Snapshot { frame: renderer.frame(), scrollbar, revision, marks, cell, pictures }
     }
 
     /// Both halves of a resize: the grid reflows, the program is told.

@@ -143,6 +143,10 @@ pub struct Control(Mutex<Stream>);
 /// allocation of that size in the holder.
 const INPUT_FRAME: usize = 64 * 1024;
 
+/// The largest snapshot a checkpoint carries: a frame, less its tag and the
+/// offset.
+pub const MOST_CHECKPOINTED: usize = wire::MAX_FRAME - wire::HEADER - 8;
+
 impl Control {
     pub fn checkpoint(&self, offset: u64, blob: &[u8]) -> io::Result<()> {
         self.send(&wire::checkpoint(offset, blob))

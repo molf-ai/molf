@@ -146,7 +146,7 @@ impl Capture {
         match self {
             Capture::Primary(saved) => Ok(saved),
             Capture::Alternate { frame, snapshot, lines, marks } => {
-                let mut copy = Term::restore(&snapshot, COPY_SCROLLBACK)?;
+                let mut copy = Term::restore(&snapshot, COPY_SCROLLBACK, 0)?;
                 drop(snapshot);
                 copy.feed(LEAVE_ALTERNATE);
                 let mut saved = copy.primary_tail(lines, &marks);
@@ -249,7 +249,12 @@ mod tests {
         {
             last -= 1;
         }
-        term.rows_at(last + 1 - count as u64, count)
+        let mut renderer = crate::Renderer::new();
+        renderer.update(term, count as u16);
+        let frame = renderer.frame();
+        let mut rows = [frame.above, frame.rows].concat();
+        rows.truncate(rows.len() - (total - 1 - last) as usize);
+        rows.split_off(rows.len() - count)
     }
 
     #[test]

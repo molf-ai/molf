@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds vendor/crates/<name> for every crate in vendor/patches/crates.toml:
 # the `.crate` at the pinned version and checksum, unpacked, with
-# vendor/patches/<name>/*.patch applied in name order. Cargo takes the
+# vendor/patches/<name>/*.patch, if any, applied in name order. Cargo takes the
 # result through `[patch.crates-io]` and cannot resolve the workspace without
 # it. The dev shell runs this on entry; a stamp of the pin and the patches
 # makes that free when nothing moved, and a moved patch never builds stale.
@@ -17,8 +17,11 @@ awk '/^\[/ { gsub(/[][]/, ""); name = $0 }
      /^checksum/ { gsub(/"/, "", $3); print name, version, $3 }' "$here/patches/crates.toml" |
   while read -r name version checksum; do
     dest="$here/crates/$name"
+    # A crate may have none. The `+` form: macOS's bash 3.2 calls an empty
+    # array unbound.
     patches=("$here/patches/$name"/*.patch)
-    stamp="$({ echo "$version $checksum"; cat "${patches[@]}" "$here/patches/lints.toml"; } | sha256)"
+    [ -e "${patches[0]}" ] || patches=()
+    stamp="$({ echo "$version $checksum"; cat ${patches[@]+"${patches[@]}"} "$here/patches/lints.toml"; } | sha256)"
     if [ "$(cat "$dest/.patched" 2>/dev/null || true)" = "$stamp" ]; then
       continue
     fi
@@ -38,7 +41,7 @@ awk '/^\[/ { gsub(/[][]/, ""); name = $0 }
     rm -rf "$dest"
     mkdir -p "$dest"
     tar -xzf "$crate" -C "$dest" --strip-components=1
-    for patch in "${patches[@]}"; do
+    for patch in ${patches[@]+"${patches[@]}"}; do
       patch -d "$dest" -p1 -s <"$patch"
     done
     cat "$here/patches/lints.toml" >>"$dest/Cargo.toml"

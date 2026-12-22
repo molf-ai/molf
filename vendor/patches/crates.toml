@@ -13,6 +13,13 @@
 version = "0.3.0"
 checksum = "c824aeadb7d718d6407c7cb61912844a89e948085419446b641af737657d3afd"
 
+# No patches: it is here to lie beside `gpui`. Its build script reads GPUI's
+# sources from `../gpui` and otherwise asks `cargo metadata`, which fails in
+# the package's sandbox: the vendored registry has no `gpui`, a patched crate.
+[gpui_platform_apple]
+version = "0.3.0"
+checksum = "40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52"
+
 [gpui]
 version = "0.3.0"
 checksum = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"

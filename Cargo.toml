@@ -79,8 +79,10 @@ parking_lot = "0.13"
 # gpui, gpui_platform_macos, gpui_platform_windows, gpui-component: a system
 # notification says whether it sounds.
 # gpui_platform_linux: files copied in a file manager are files, not text.
+# gpui_platform_apple: unpatched, but its build script looks for GPUI next door.
 [patch.crates-io]
 gpui = { path = "vendor/crates/gpui" }
+gpui_platform_apple = { path = "vendor/crates/gpui_platform_apple" }
 gpui_platform_linux = { path = "vendor/crates/gpui_platform_linux" }
 gpui_platform_macos = { path = "vendor/crates/gpui_platform_macos" }
 gpui_platform_windows = { path = "vendor/crates/gpui_platform_windows" }

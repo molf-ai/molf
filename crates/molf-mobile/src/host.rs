@@ -341,12 +341,13 @@ impl HostLink {
         self.pictures_moved();
     }
 
-    /// A swipe over the showing, with the finger over the cell (`col`,
-    /// `row`). The answer is where the picture is now, or `None` when the
+    /// A swipe over the showing, with the finger `col` cells from the
+    /// left edge and `down` rows from the top one, fractions of one
+    /// included. The answer is where the picture is now, or `None` when the
     /// swipe went to the program as the wheel; `incarnation` is the
     /// session's process the wheel is for.
-    pub fn swipe(&self, session: SessionId, incarnation: Option<u32>, rows: f32, col: u16, row: u16) -> Option<View> {
-        let swipe = self.model.lock().showings.get_mut(&session)?.swipe(rows);
+    pub fn swipe(&self, session: SessionId, incarnation: Option<u32>, rows: f32, col: f32, down: f32) -> Option<View> {
+        let swipe = self.model.lock().showings.get_mut(&session)?.swipe(rows, down);
         match swipe {
             Swipe::Moved(view, ask) => {
                 if let Some(to) = ask {
@@ -357,30 +358,31 @@ impl HostLink {
                 }
                 Some(view)
             }
-            Swipe::Wheel(presses) => {
+            Swipe::Wheel(presses, row) => {
                 let button = if presses < 0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
                 for _ in 0..presses.unsigned_abs() {
-                    self.input(session, incarnation, mouse_at(MouseKind::Press, button, col, row));
+                    self.input(session, incarnation, mouse_at(MouseKind::Press, button, (col, row)));
                 }
                 None
             }
         }
     }
 
-    /// A tap over the cell (`col`, `row`). While the program has the mouse
-    /// it is that program's click — pressed and let go there, as a
+    /// A tap `col` cells from the left edge and `down` rows from the top one.
+    /// While the program has the mouse, and the row is of its screen and not
+    /// of the history, it is that program's click — pressed and let go there, as a
     /// mouse would — and the answer is `true`; otherwise nothing is sent,
     /// and the tap is the interface's to show the keyboard. The
     /// core decides, as for the swipe: it holds the copy of the screen
     /// that knows the mode.
-    pub fn tap(&self, session: SessionId, incarnation: Option<u32>, col: u16, row: u16) -> bool {
-        let mouse = self.model.lock().showings.get(&session).is_some_and(|s| s.replica.screen.mouse);
-        if mouse {
+    pub fn tap(&self, session: SessionId, incarnation: Option<u32>, col: f32, down: f32) -> bool {
+        let row = self.model.lock().showings.get_mut(&session).and_then(|showing| showing.program_row(down));
+        if let Some(row) = row {
             for kind in [MouseKind::Press, MouseKind::Release] {
-                self.input(session, incarnation, mouse_at(kind, MouseButton::Left, col, row));
+                self.input(session, incarnation, mouse_at(kind, MouseButton::Left, (col, row)));
             }
         }
-        mouse
+        row.is_some()
     }
 
     /// Input to the session's current process; nothing without the
@@ -473,23 +475,12 @@ impl HostLink {
     }
 }
 
-/// `Attach` for a showing, answered to the host's thread with the try it
-/// was asked in.
-/// A mouse event over the middle of the finger's cell. The engine wants
-/// pixels and the cell they are measured in; a cell of one by one makes
-/// the finger's cell the pixel.
-fn mouse_at(kind: MouseKind, button: MouseButton, col: u16, row: u16) -> InputEvent {
-    InputEvent::Mouse(MouseInput {
-        kind,
-        button,
-        mods: 0,
-        x: f32::from(col) + 0.5,
-        y: f32::from(row) + 0.5,
-        cell_width: 1.0,
-        cell_height: 1.0,
-    })
+fn mouse_at(kind: MouseKind, button: MouseButton, (col, row): (f32, f32)) -> InputEvent {
+    InputEvent::Mouse(MouseInput { kind, button, mods: 0, col, row })
 }
 
+/// `Attach` for a showing, answered to the host's thread with the try it
+/// was asked in.
 fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, attempt: Attempt, session: SessionId) {
     let (cols, rows, cell) = {
         let mut model = model.lock();

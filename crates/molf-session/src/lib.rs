@@ -46,7 +46,7 @@ use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 /// question a panic hook asks about it (`ghostty_vt::unwind`).
 pub use ghostty_vt::{contained, panic_is_contained};
 use input::InputQueue;
-pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
+pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, MouseAction, MouseButton, MouseEvent, mods};
 pub use marks::MarkKind;
 pub use molf_hold::client::Refused;
 pub use process::Foreground;
@@ -691,8 +691,8 @@ impl Session {
     /// The mouse, for a program that turned a mouse mode on; for any other
     /// the engine encodes nothing and nothing is sent. Whether to call this
     /// at all is [`mouse_reporting`](Self::mouse_reporting)'s answer.
-    pub fn input_mouse(&self, mouse: &Mouse) -> Result<(), InputError> {
-        self.send(false, |term| term.encode_mouse(&mouse.event()))
+    pub fn input_mouse(&self, mouse: &MouseEvent) -> Result<(), InputError> {
+        self.send(false, |term| term.encode_mouse(mouse))
     }
 
     /// The terminal gained or lost focus. Sent on only to a program that

@@ -172,20 +172,22 @@ impl Core {
     }
 
     /// A swipe of `rows` rows — any fraction of one — negative for older,
-    /// with the finger over the cell (`col`, `row`). The answer is where
+    /// with the finger `col` cells from the left edge and `down` rows from
+    /// the top one, both fractional. The answer is where
     /// the picture is now; `None` when the program has the mouse and the
     /// swipe went to it as the wheel (`HostLink::swipe`).
-    pub fn scroll(&self, host: String, session: u64, rows: f32, col: u16, row: u16) -> Option<ScrollPosition> {
+    pub fn scroll(&self, host: String, session: u64, rows: f32, col: f32, down: f32) -> Option<ScrollPosition> {
         let incarnation = self.incarnation(&host, session);
-        self.with_link_value(&host, |link| link.swipe(SessionId(session), incarnation, rows, col, row))?.map(Into::into)
+        self.with_link_value(&host, |link| link.swipe(SessionId(session), incarnation, rows, col, down))?
+            .map(Into::into)
     }
 
-    /// A tap over the cell (`col`, `row`) of the screen: the program's
-    /// click while it has the mouse, answered `true`; `false` leaves the
+    /// A tap `col` cells from the left edge and `down` rows from the top
+    /// one, both fractional: the program's click while it has the mouse, answered `true`; `false` leaves the
     /// tap to the interface — the keyboard (`HostLink::tap`).
-    pub fn tap(&self, host: String, session: u64, col: u16, row: u16) -> bool {
+    pub fn tap(&self, host: String, session: u64, col: f32, down: f32) -> bool {
         let incarnation = self.incarnation(&host, session);
-        self.with_link_value(&host, |link| link.tap(SessionId(session), incarnation, col, row)).unwrap_or(false)
+        self.with_link_value(&host, |link| link.tap(SessionId(session), incarnation, col, down)).unwrap_or(false)
     }
 
     /// The finger is off and no fling carries the picture: it comes to rest

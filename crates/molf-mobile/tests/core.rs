@@ -561,9 +561,9 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     // Attached at 12 rows and resized to 20: the rows above are the new
     // screen's worth, not the first one's.
     assert_eq!(before.first_row + 20, before.scroll_offset, "a screen's worth of rows above it");
-    let moved = core.scroll(host.clone(), session.id.0, -0.5, 0, 0).expect("a position");
+    let moved = core.scroll(host.clone(), session.id.0, -0.5, 0.5, 0.5).expect("a position");
     assert_eq!((moved.top, moved.fraction), (before.scroll_offset - 1, 0.5), "half a row, at once");
-    core.scroll(host.clone(), session.id.0, -9.5, 0, 0);
+    core.scroll(host.clone(), session.id.0, -9.5, 0.5, 0.5);
     let rest = core.scroll_settle(host.clone(), session.id.0).expect("a position");
     assert_eq!((rest.top, rest.fraction), (before.scroll_offset - 10, 0.0));
     assert!(
@@ -580,15 +580,15 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     // A program with the mouse: the swipe is its wheel, pressed
     // once a row over the finger's cell, and the viewport stays put.
     // Without the mouse a tap is the interface's: nothing is sent.
-    assert!(!core.tap(host.clone(), session.id.0, 3, 2));
+    assert!(!core.tap(host.clone(), session.id.0, 3.5, 2.5));
     core.paste(host.clone(), session.id.0, "printf '\\033[?1000h\\033[?1006h'; cat -v".into());
     core.key(host.clone(), session.id.0, "enter".into(), 0, None);
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.mouse)), "mouse mode not seen");
-    core.scroll(host.clone(), session.id.0, -1.5, 3, 2);
-    core.scroll(host.clone(), session.id.0, -0.5, 3, 2);
-    core.scroll(host.clone(), session.id.0, 1.0, 3, 2);
+    core.scroll(host.clone(), session.id.0, -1.5, 3.5, 2.5);
+    core.scroll(host.clone(), session.id.0, -0.5, 3.5, 2.5);
+    core.scroll(host.clone(), session.id.0, 1.0, 3.5, 2.5);
     // A tap is its click there: the left button pressed and let go.
-    assert!(core.tap(host.clone(), session.id.0, 3, 2));
+    assert!(core.tap(host.clone(), session.id.0, 3.5, 2.5));
     // `cat -v` prints them once the line ends. Linux's tty shows them as
     // they come too (`echoctl`); Cygwin's console under ConPTY echoes no
     // mouse report (seen on the Windows stand), so the line is ended here.
@@ -1184,7 +1184,7 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     core.key(host.clone(), id, "enter".into(), 0, None);
     assert!(until(|| screen_text(&core, &host, id).contains("\nseq-done")), "{}", screen_text(&core, &host, id));
     for _ in 0..8 {
-        core.scroll(host.clone(), id, -8.0, 0, 0);
+        core.scroll(host.clone(), id, -8.0, 0.5, 0.5);
         std::thread::sleep(Duration::from_millis(100));
     }
     core.scroll_settle(host.clone(), id);
@@ -1198,7 +1198,7 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     });
     core.select_word(host.clone(), id, 0.2, three).expect("a word");
     for _ in 0..8 {
-        core.scroll(host.clone(), id, 8.0, 0, 0);
+        core.scroll(host.clone(), id, 8.0, 0.5, 0.5);
         std::thread::sleep(Duration::from_millis(100));
     }
     core.scroll_settle(host.clone(), id);
@@ -1320,7 +1320,7 @@ fn a_held_handle_at_the_edge_keeps_the_selection_while_the_picture_scrolls() {
     core.select_hold(host.clone(), id, false);
     // What the view does each frame while the finger rests at the top.
     for _ in 0..200 {
-        let at = core.scroll(host.clone(), id, -0.5, 5, 0).expect("a position");
+        let at = core.scroll(host.clone(), id, -0.5, 5.5, 0.5).expect("a position");
         let now = core.select_extend(host.clone(), id, 5.05, at.top);
         assert!(now.is_some(), "lost at top {}", at.top);
         std::thread::sleep(Duration::from_millis(16));

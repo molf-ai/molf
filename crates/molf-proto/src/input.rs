@@ -131,10 +131,11 @@ pub struct MouseInput {
     pub kind: MouseKind,
     pub button: MouseButton,
     pub mods: u8,
-    /// Position in pixels inside the grid, plus the cell size the window drew
-    /// with: the engine needs both for SGR-pixel reporting.
-    pub x: f32,
-    pub y: f32,
-    pub cell_width: f32,
-    pub cell_height: f32,
+    /// Where on the program's own screen, in cells from its top left corner:
+    /// the middle of the first cell is 0.5 by 0.5. Not in pixels: every
+    /// client draws cells of its own size, and the pixels a program hears of
+    /// are the daemon's to count, from the cell it told the program. A place
+    /// off the screen — a drag that left it — is the nearest one on it.
+    pub col: f32,
+    pub row: f32,
 }

@@ -59,8 +59,9 @@ pub struct SelectionRead {
 
 /// What a swipe comes to (`Showing::swipe`).
 pub(crate) enum Swipe {
-    /// Whole wheel presses for the program, negative for older.
-    Wheel(i32),
+    /// Whole wheel presses for the program, negative for older, and the row
+    /// of its screen they are over.
+    Wheel(i32, f32),
     /// The picture moved; the daemon is asked for the row it reached.
     Moved(View, Option<molf_proto::ScrollTo>),
 }
@@ -204,15 +205,24 @@ impl Showing {
     /// wheel presses, one a row, as the window's trackpad does. Otherwise
     /// the picture moves ahead of the daemon's viewport over the rows the
     /// phone holds around it.
-    pub(crate) fn swipe(&mut self, rows: f32) -> Swipe {
+    /// `down` is how far below the top edge the finger is, in rows.
+    pub(crate) fn swipe(&mut self, rows: f32, down: f32) -> Swipe {
         if self.replica.screen.mouse {
             self.wheel_debt += rows;
             let whole = self.wheel_debt.trunc();
             self.wheel_debt -= whole;
-            return Swipe::Wheel(whole as i32);
+            let row = self.view().program_row(self.replica.screen.scrollback, down);
+            return Swipe::Wheel(whole as i32, row);
         }
         let (view, ask) = self.scroller.by(&self.replica, f64::from(rows));
         Swipe::Moved(view, ask)
+    }
+
+    /// The row of the program's screen drawn `down` rows below the top edge,
+    /// while the program has the mouse; `None` too for a row of the history.
+    pub(crate) fn program_row(&mut self, down: f32) -> Option<f32> {
+        let row = self.view().program_row(self.replica.screen.scrollback, down);
+        (self.replica.screen.mouse && row >= 0.0).then_some(row)
     }
 
     /// The finger is off: the picture rests on a whole row.

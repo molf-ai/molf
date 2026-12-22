@@ -117,7 +117,9 @@ fn a_link_opens_while_the_program_has_the_mouse(cx: &mut TestAppContext) {
         })
     };
     let mice = |cx: &mut TestAppContext| {
-        cx.update(|cx| shell::shell(cx).read(cx).view(SessionId::new(0, 1)).expect("a view").read(cx).mice.get())
+        cx.update(|cx| {
+            shell::shell(cx).read(cx).view(SessionId::new(0, 1)).expect("a view").read(cx).mice.borrow().len()
+        })
     };
     let modifier = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
 

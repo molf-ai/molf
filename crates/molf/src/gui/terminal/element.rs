@@ -23,17 +23,12 @@ use std::{
 };
 
 use gpui_kit::{
-    App, Bounds, Element, ElementId, ElementInputHandler, Entity, FocusHandle, Font, FontStyle, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point, ShapedLine,
-    SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline, point, px,
-    relative, rgb, size,
+    App, Bounds, DispatchPhase, Element, ElementId, ElementInputHandler, Entity, FocusHandle, Font, FontStyle,
+    FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ShapedLine, SharedString, StrikethroughStyle, Style, TextAlign, TextRun,
+    UnderlineStyle, Window, fill, outline, point, px, relative, rgb, size,
 };
-use molf_client::{
-    grid::RowText,
-    links::Link,
-    search::Match,
-    selection::{Selection, Side},
-};
+use molf_client::{grid::RowText, links::Link, search::Match, selection::Selection};
 use molf_proto::{Cell, CellPixels, Cells, CursorShape, Line, Placement, Span, Theme, attrs};
 
 use super::{
@@ -62,32 +57,14 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    /// The cell under a window position, clamped to the grid.
-    pub fn cell_at(&self, position: Point<Pixels>, cols: u16, rows: u16) -> Cell {
+    /// Where a window position is, in cells from the grid's top left corner:
+    /// fractional, and beyond the grid for a position outside it. Every use
+    /// of the pointer starts here.
+    pub fn cells(&self, position: Point<Pixels>) -> (f32, f32) {
         if self.cell_width <= px(0.) || self.line_height <= px(0.) {
-            return Cell::default();
+            return (0.0, 0.0);
         }
-        let x = f32::from(position.x - self.origin.x) / f32::from(self.cell_width);
-        let y = f32::from(position.y - self.origin.y) / f32::from(self.line_height);
-        let col = (x.max(0.0) as u32).min(cols.saturating_sub(1) as u32) as u16;
-        let row = (y.max(0.0) as u32).min(rows.saturating_sub(1) as u32) as u16;
-        Cell { col, row }
-    }
-
-    /// Which half of its cell a window position is over, for a selection
-    /// by cells: left of the grid is the left half of the first column,
-    /// right of it the right half of the last.
-    pub fn side_at(&self, position: Point<Pixels>, cell: Cell) -> Side {
-        if self.cell_width <= px(0.) {
-            return Side::Left;
-        }
-        let x = f32::from(position.x - self.origin.x) / f32::from(self.cell_width);
-        if x - cell.col as f32 >= 0.5 { Side::Right } else { Side::Left }
-    }
-
-    /// Pixels inside the grid, for mouse reporting.
-    pub fn local(&self, position: Point<Pixels>) -> (f32, f32) {
-        (f32::from(position.x - self.origin.x).max(0.0), f32::from(position.y - self.origin.y).max(0.0))
+        ((position.x - self.origin.x) / self.cell_width, (position.y - self.origin.y) / self.line_height)
     }
 }
 
@@ -594,6 +571,22 @@ impl Element for TerminalElement {
             },
             &layout.hitbox,
         );
+
+        // Heard on the window, not on the element: a press is followed
+        // wherever it goes and let go, and ahead of whatever is there. A
+        // pointer that merely passes is heard only over the terminal.
+        let (view, hitbox) = (self.view.clone(), layout.hitbox.clone());
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| match phase {
+            DispatchPhase::Capture => view.update(cx, |view, cx| view.on_drag(event, cx)),
+            DispatchPhase::Bubble if hitbox.is_hovered(window) => view.update(cx, |view, cx| view.on_hover(event, cx)),
+            DispatchPhase::Bubble => {}
+        });
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture {
+                view.update(cx, |view, cx| view.on_mouse_up(event, cx));
+            }
+        });
 
         // Committed IME text arrives through this handler, and only
         // while this terminal has the keyboard.

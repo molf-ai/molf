@@ -385,15 +385,7 @@ mod mouse {
     use super::*;
 
     fn event(action: MouseAction, button: MouseButton, col: u16, row: u16) -> MouseEvent {
-        MouseEvent {
-            action,
-            button,
-            mods: 0,
-            x: col as f32 * 8.0 + 3.0,
-            y: row as f32 * 16.0 + 5.0,
-            cell_width: 8.0,
-            cell_height: 16.0,
-        }
+        MouseEvent { action, button, mods: 0, col: f32::from(col) + 0.4, row: f32::from(row) + 0.3 }
     }
 
     fn encode(term: &mut Term, event: MouseEvent) -> String {
@@ -422,21 +414,45 @@ mod mouse {
         assert_eq!(encode(&mut term, event(MouseAction::Press, MouseButton::Left, 2, 1)), "");
     }
 
+    /// A program that takes the mouse in pixels divides by the cell it asked
+    /// for, as Claude Code does: every cell comes back as itself, whatever
+    /// part of it the pointer is over.
     #[test]
-    fn a_fractional_cell_reports_the_cell_under_the_pointer() {
+    fn a_pixel_report_is_in_pixels_of_the_cell_the_program_was_told_of() {
         let mut term = term();
-        term.feed(b"\x1b[?1000h\x1b[?1006h");
-        // Lilex at 13 px: the middle of column 60 is at 471.9 px.
-        let click = MouseEvent {
-            x: 60.5 * 7.8,
-            y: 1.5 * 17.0,
-            cell_width: 7.8,
-            cell_height: 17.0,
-            ..event(MouseAction::Press, MouseButton::Left, 0, 0)
-        };
-        assert_eq!(encode(&mut term, click), "\x1b[<0;61;2M");
-        let edge = MouseEvent { x: 79.9 * 7.8, ..click };
-        assert_eq!(encode(&mut term, edge), "\x1b[<0;80;2M");
+        let told = CellPixels { width: 18, height: 38 };
+        term.resize(80, 24, told);
+        term.feed(b"\x1b[?1000h\x1b[?1006h\x1b[?1016h");
+        for (col, row) in [(0, 0), (60, 20), (79, 23)] {
+            for part in [0.0, 0.5, 0.99] {
+                let click = MouseEvent {
+                    col: f32::from(col) + part,
+                    row: f32::from(row) + part,
+                    ..event(MouseAction::Press, MouseButton::Left, 0, 0)
+                };
+                let report = encode(&mut term, click);
+                let fields: Vec<u16> = report
+                    .trim_start_matches("\x1b[<")
+                    .trim_end_matches('M')
+                    .split(';')
+                    .map(|field| field.parse().unwrap())
+                    .collect();
+                assert_eq!((fields[1] / told.width, fields[2] / told.height), (col, row), "{part}: {report:?}");
+            }
+        }
+    }
+
+    /// A drag that left the screen, or a client that says nonsense.
+    #[test]
+    fn a_place_off_the_screen_is_the_nearest_on_it() {
+        let mut term = term();
+        term.resize(80, 24, CellPixels { width: 9, height: 19 });
+        term.feed(b"\x1b[?1002h\x1b[?1006h");
+        let mut at =
+            |col, row| encode(&mut term, MouseEvent { col, row, ..event(MouseAction::Press, MouseButton::Left, 0, 0) });
+        assert_eq!(at(-3.0, 30.5), "\x1b[<0;1;24M");
+        assert_eq!(at(80.0, -0.1), "\x1b[<0;80;1M");
+        assert_eq!(at(f32::INFINITY, f32::NAN), "\x1b[<0;80;1M");
     }
 
     #[test]
@@ -445,7 +461,7 @@ mod mouse {
         term.feed(b"\x1b[?1003h\x1b[?1006h");
         assert_eq!(encode(&mut term, event(MouseAction::Motion, MouseButton::None, 5, 5)), "\x1b[<35;6;6M");
         let mut same_cell = event(MouseAction::Motion, MouseButton::None, 5, 5);
-        same_cell.x += 2.0;
+        same_cell.col += 0.25;
         assert_eq!(encode(&mut term, same_cell), "");
         assert_eq!(encode(&mut term, event(MouseAction::Motion, MouseButton::Left, 6, 5)), "\x1b[<32;7;6M");
     }

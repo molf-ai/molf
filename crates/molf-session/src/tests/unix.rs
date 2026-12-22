@@ -298,15 +298,7 @@ mod paste_mouse_focus {
 
     #[test]
     fn the_mouse_is_sent_only_to_a_program_in_a_mouse_mode() {
-        let click = Mouse {
-            kind: MouseKind::Press,
-            button: MouseButton::Left,
-            mods: 0,
-            x: 2.0 * 8.0 + 1.0,
-            y: 16.0 + 1.0,
-            cell_width: 8.0,
-            cell_height: 16.0,
-        };
+        let click = MouseEvent { action: MouseAction::Press, button: MouseButton::Left, mods: 0, col: 2.5, row: 1.5 };
 
         let mut deaf = echo_back("");
         assert!(!deaf.session.mouse_reporting());
@@ -321,7 +313,7 @@ mod paste_mouse_focus {
         assert!(listening.session.mouse_reporting());
         assert!(listening.session.frame().mouse, "the frame carries the mode the window acts on");
         listening.session.input_mouse(&click).unwrap();
-        listening.session.input_mouse(&Mouse { kind: MouseKind::Release, ..click }).unwrap();
+        listening.session.input_mouse(&MouseEvent { action: MouseAction::Release, ..click }).unwrap();
         let screen = listening.wait_text("3;2m");
         assert!(screen.contains("ready>^[[<0;3;2M^[[<0;3;2m"), "{screen}");
         listening.session.kill();

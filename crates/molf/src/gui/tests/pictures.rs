@@ -8,7 +8,7 @@ use molf_proto::{CellPixels, ImageFormat, Placement, ScreenDelta, Scrollbar};
 use super::*;
 
 /// A screen of five blank rows whose first is absolute row `offset`.
-fn screen(session: u64, generation: u64, offset: u64, images: Option<Vec<Placement>>) -> Update {
+pub(super) fn screen(session: u64, generation: u64, offset: u64, images: Option<Vec<Placement>>) -> Update {
     let blank: molf_proto::Line = std::sync::Arc::from(Vec::new());
     Update::Screen {
         delta: ScreenDelta {
@@ -48,7 +48,7 @@ fn placed(image: u64, row: i64) -> Placement {
     }
 }
 
-fn send(cx: &mut TestAppContext, update: Update) {
+pub(super) fn send(cx: &mut TestAppContext, update: Update) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::LOCAL, update, cx)));
     cx.run_until_parked();
 }
@@ -277,10 +277,14 @@ fn a_picture_no_longer_named_while_on_its_way_is_cancelled(cx: &mut TestAppConte
 
 // ------------------------------------------------------------ the viewer
 
-/// The same screen with the program holding the mouse.
-fn with_mouse(mut update: Update) -> Update {
+/// The same rows as the screen of a program holding the mouse: no row below
+/// them.
+pub(super) fn with_mouse(mut update: Update) -> Update {
     if let Update::Screen { delta } = &mut update {
         delta.mouse = Some(true);
+        if let Some(bar) = &mut delta.scrollback {
+            bar.total = bar.offset + bar.len;
+        }
     }
     update
 }
@@ -291,13 +295,13 @@ fn modifier() -> Modifiers {
 }
 
 /// The middle of a cell of session 1's terminal.
-fn cell(cx: &mut TestAppContext, col: u16, row: u16) -> Point<gpui_kit::Pixels> {
+pub(super) fn cell(cx: &mut TestAppContext, col: u16, row: u16) -> Point<gpui_kit::Pixels> {
     cx.update(|cx| shell::shell(cx).read(cx).view(SessionId::new(0, 1)).expect("a view").read(cx).cell_center(col, row))
 }
 
 /// How many mouse events session 1's program was sent.
-fn mice(cx: &mut TestAppContext) -> u32 {
-    cx.update(|cx| shell::shell(cx).read(cx).view(SessionId::new(0, 1)).expect("a view").read(cx).mice.get())
+fn mice(cx: &mut TestAppContext) -> usize {
+    cx.update(|cx| shell::shell(cx).read(cx).view(SessionId::new(0, 1)).expect("a view").read(cx).mice.borrow().len())
 }
 
 /// Whether a picture is open over the first window, as the shell has it.

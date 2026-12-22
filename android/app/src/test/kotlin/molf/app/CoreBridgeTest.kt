@@ -703,7 +703,7 @@ class CoreBridgeTest {
         bridge.terminal.text("ls")
         bridge.terminal.key("Enter", 0, null)
         bridge.terminal.paste("p")
-        bridge.terminal.scroll(-3f, 4, 5)
+        bridge.terminal.scroll(-3f, 4.5f, 5.5f)
         assertEquals(emptyList<String>(), core.calls)
 
         bridge.openTerminal("a", 1u)
@@ -711,8 +711,8 @@ class CoreBridgeTest {
         bridge.terminal.text("ls")
         bridge.terminal.key("c", 2, null)
         bridge.terminal.paste("p")
-        bridge.terminal.scroll(-3f, 4, 5)
-        assertEquals(listOf("text a 1 ls", "key a 1 c mods=2 text=null", "paste a 1 p", "scroll a 1 -3.0 at 4,5"), core.calls)
+        bridge.terminal.scroll(-3f, 4.5f, 5.5f)
+        assertEquals(listOf("text a 1 ls", "key a 1 c mods=2 text=null", "paste a 1 p", "scroll a 1 -3.0 at 4.5,5.5"), core.calls)
     }
 
     @Test
@@ -1037,12 +1037,12 @@ private class ScriptedCore : CoreInterface {
     override fun text(host: String, session: ULong, text: String) { calls += "text $host $session $text" }
     override fun extraKey(host: String, session: ULong, name: String, mods: UByte) { calls += "extraKey $host $session $name mods=$mods" }
     override fun paste(host: String, session: ULong, text: String) { calls += "paste $host $session $text" }
-    override fun scroll(host: String, session: ULong, rows: Float, col: UShort, row: UShort): ScrollPosition? {
-        calls += "scroll $host $session $rows at $col,$row"
+    override fun scroll(host: String, session: ULong, rows: Float, col: Float, down: Float): ScrollPosition? {
+        calls += "scroll $host $session $rows at $col,$down"
         return null
     }
-    override fun tap(host: String, session: ULong, col: UShort, row: UShort): Boolean {
-        calls += "tap $host $session at $col,$row"
+    override fun tap(host: String, session: ULong, col: Float, down: Float): Boolean {
+        calls += "tap $host $session at $col,$down"
         return false
     }
     override fun linkAt(host: String, session: ULong, col: Float, row: ULong): String? = null

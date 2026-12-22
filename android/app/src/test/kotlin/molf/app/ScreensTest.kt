@@ -557,9 +557,9 @@ class ScreensTest {
         override fun key(key: String, mods: Int, text: String?) {}
         override fun extraKey(name: String, mods: Int) {}
         override fun paste(text: String) {}
-        override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
+        override fun scroll(rows: Float, col: Float, down: Float): ScrollPosition? = null
         override fun settle(): ScrollPosition? = null
-        override fun tap(col: Int, row: Int): Boolean = false
+        override fun tap(col: Float, down: Float): Boolean = false
         override fun linkAt(col: Float, row: ULong): String? = null
         override fun pictureAt(col: Float, row: ULong, down: Float): ULong? = null
         override fun viewPicture(image: ULong) {}
@@ -587,10 +587,10 @@ class ScreensTest {
             asked += "key $name"
         }
         override fun paste(text: String) {}
-        override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
+        override fun scroll(rows: Float, col: Float, down: Float): ScrollPosition? = null
         override fun settle(): ScrollPosition? = null
-        override fun tap(col: Int, row: Int): Boolean {
-            asked += "tap $col $row"
+        override fun tap(col: Float, down: Float): Boolean {
+            asked += "tap ${col.toInt()} ${down.toInt()}"
             return mouse
         }
         override fun linkAt(col: Float, row: ULong): String? = link

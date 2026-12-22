@@ -71,14 +71,14 @@ interface TerminalActions {
     /// modifiers the rows hold: what it means is the core's.
     fun extraKey(name: String, mods: Int)
     fun paste(text: String)
-    /// Rows — any fraction — negative for older, and the cell under the
-    /// finger; the answer is where the picture is now.
-    fun scroll(rows: Float, col: Int, row: Int): ScrollPosition?
+    /// Rows — any fraction — negative for older, and where the finger
+    /// is in cells from the top left corner; the answer is where the picture is now.
+    fun scroll(rows: Float, col: Float, down: Float): ScrollPosition?
     /// The finger is off: the picture comes to rest on a whole row.
     fun settle(): ScrollPosition?
-    /// A tap on the cell (`col`, `row`) of the screen: `true` when it was
+    /// A tap, in cells from the top left corner: `true` when it was
     /// the program's click — it has the mouse — and so not the keyboard.
-    fun tap(col: Int, row: Int): Boolean
+    fun tap(col: Float, down: Float): Boolean
     /// The link at `col` cells — fractional — on the absolute row `row`,
     /// for the phone to open.
     fun linkAt(col: Float, row: ULong): String?
@@ -182,9 +182,9 @@ fun TerminalScreen(
                                 actions.resize(cols, rows, cellWidth, cellHeight)
                             override fun onText(text: String) = actions.text(text)
                             override fun onKey(key: String, mods: Int, text: String?) = actions.key(key, mods, text)
-                            override fun onScroll(rows: Float, col: Int, row: Int) = actions.scroll(rows, col, row)
+                            override fun onScroll(rows: Float, col: Float, down: Float) = actions.scroll(rows, col, down)
                             override fun onSettle() = actions.settle()
-                            override fun onTap(col: Int, row: Int) = actions.tap(col, row)
+                            override fun onTap(col: Float, down: Float) = actions.tap(col, down)
                             override fun linkAt(col: Float, row: ULong) = actions.linkAt(col, row)
                             override fun pictureAt(col: Float, row: ULong, down: Float) = actions.pictureAt(col, row, down)
                             override fun onViewPicture(image: ULong) = actions.viewPicture(image)

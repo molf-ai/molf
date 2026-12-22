@@ -10,7 +10,7 @@
 //! another window scrolling — is the daemon's again.
 
 use super::ScreenReplica;
-use molf_proto::ScrollTo;
+use molf_proto::{ScrollTo, Scrollbar};
 
 /// Rows a client keeps beyond each edge of a viewport `rows` tall
 /// (`Attach::overscan`): a screen's worth. A fling runs at up to a couple
@@ -29,6 +29,15 @@ pub fn overscan(rows: u16) -> u16 {
 pub struct View {
     pub top: u64,
     pub fraction: f32,
+}
+
+impl View {
+    /// The row of the program's own screen that is drawn `down` rows below
+    /// the top edge; negative for a row of the history, which is not the
+    /// program's to be clicked on.
+    pub fn program_row(&self, scrollback: Scrollbar, down: f32) -> f32 {
+        (self.top as i64 - scrollback.screen_top() as i64) as f32 + self.fraction + down
+    }
 }
 
 #[derive(Debug, Default)]

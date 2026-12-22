@@ -60,17 +60,18 @@ class TerminalView(context: Context) : View(context) {
         fun onText(text: String)
         /// A key by the engine's name with modifier bits (1 shift, 2 ctrl, 4 alt).
         fun onKey(key: String, mods: Int, text: String?)
-        /// Rows — any fraction of one — negative for older, and the cell
-        /// under the finger: a program with the mouse gets the swipe as its
+        /// Rows — any fraction of one — negative for older, and where the
+        /// finger is, in cells from the top left corner, fractions
+        /// included: a program with the mouse gets the swipe as its
         /// wheel there. Otherwise the answer is where the picture is
         /// now, `null` while it is the program's.
-        fun onScroll(rows: Float, col: Int, row: Int): ScrollPosition?
+        fun onScroll(rows: Float, col: Float, down: Float): ScrollPosition?
         /// The finger is off and nothing carries the picture on.
         fun onSettle(): ScrollPosition?
-        /// A tap on the cell (`col`, `row`) of the screen; `true` when it
-        /// was the program's click (it has the mouse), which leaves
+        /// A tap `col` cells from the left edge and `down` rows from the
+        /// top one, fractions included; `true` when it was the program's click (it has the mouse), which leaves
         /// the keyboard as it was.
-        fun onTap(col: Int, row: Int): Boolean
+        fun onTap(col: Float, down: Float): Boolean
         /// The address of the link at `col` cells — fractional — on the
         /// absolute row `row`, if the phone may open it.
         fun linkAt(col: Float, row: ULong): String?
@@ -228,18 +229,12 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private fun moveBy(pixels: Float, x: Float, y: Float) {
-        val (col, row) = cellOf(x, y)
-        val moved = host?.onScroll(pixels / cellHeight, col, row) ?: return
+        val moved = host?.onScroll(pixels / cellHeight, x / cellWidth, y / cellHeight) ?: return
         if (moved != position) {
             position = moved
             invalidate()
         }
     }
-
-    /// The cell of the screen under a point of the view, as a program
-    /// with the mouse counts them.
-    private fun cellOf(x: Float, y: Float): Pair<Int, Int> =
-        (x / cellWidth).toInt().coerceIn(0, maxOf(0, cols - 1)) to (y / cellHeight).toInt().coerceIn(0, maxOf(0, rows - 1))
 
     private fun settle() {
         val rest = host?.onSettle() ?: return
@@ -284,8 +279,7 @@ class TerminalView(context: Context) : View(context) {
             // A program with the mouse takes the tap as its click — a tab,
             // a button — and the keyboard is the rows' key there.
             // A tap is a finger that did not move: a swipe never gets here.
-            val (col, row) = cellOf(e.x, e.y)
-            if (host?.onTap(col, row) == true) return true
+            if (host?.onTap(e.x / cellWidth, e.y / cellHeight) == true) return true
             showKeyboard()
             return true
         }

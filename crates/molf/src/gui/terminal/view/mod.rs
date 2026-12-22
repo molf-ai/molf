@@ -131,7 +131,9 @@ pub struct TerminalView {
     focus: FocusHandle,
     look: TerminalLook,
     selection: Option<Selection>,
-    selecting: bool,
+    /// The buttons pressed on this terminal and not yet let go, and whose
+    /// each press is.
+    held: Vec<(MouseButton, mouse::Press)>,
     /// Changes when absolute rows stop meaning what they meant.
     history_revision: u64,
     /// By absolute row.
@@ -139,9 +141,6 @@ pub struct TerminalView {
     /// The picture under the pointer while the modifier is held:
     /// a click there opens it, as one on a link opens the link.
     hovered_picture: Option<Placement>,
-    /// A press opened a link or a picture: its release is not the program's
-    /// either, which never saw the press.
-    press_opened: bool,
     /// The picture under the trackpad, ahead of the daemon's viewport by
     /// any fraction of a row, and where it was last drawn from.
     scroller: Scroller,
@@ -195,7 +194,7 @@ pub struct TerminalView {
     pub(crate) pasted: RefCell<Vec<String>>,
     /// Mouse events sent to the program.
     #[cfg(test)]
-    pub(crate) mice: std::cell::Cell<u32>,
+    pub(crate) mice: RefCell<Vec<MouseInput>>,
 }
 
 impl gpui_kit::EventEmitter<TerminalEvent> for TerminalView {}
@@ -253,11 +252,10 @@ impl TerminalView {
             focus: cx.focus_handle(),
             look,
             selection: None,
-            selecting: false,
+            held: Vec::new(),
             history_revision: 0,
             hovered_link: None,
             hovered_picture: None,
-            press_opened: false,
             scroller: Scroller::new(),
             at: ScrollView { top: 0, fraction: 0.0 },
             settle: None,
@@ -282,7 +280,7 @@ impl TerminalView {
             #[cfg(test)]
             pasted: RefCell::default(),
             #[cfg(test)]
-            mice: std::cell::Cell::new(0),
+            mice: RefCell::default(),
         }
     }
 
@@ -692,6 +690,11 @@ impl TerminalView {
         self.on_view
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_selection(&self) -> bool {
+        self.selection.is_some()
+    }
+
     /// The window position of the middle of a cell of the picture, as last
     /// laid out.
     #[cfg(test)]
@@ -744,8 +747,8 @@ impl TerminalView {
             self.pasted.borrow_mut().push(String::from_utf8_lossy(data).into_owned());
         }
         #[cfg(test)]
-        if let InputEvent::Mouse(_) = &event {
-            self.mice.set(self.mice.get() + 1);
+        if let InputEvent::Mouse(mouse) = &event {
+            self.mice.borrow_mut().push(*mouse);
         }
         if self.takes_input() {
             self.client.input(self.session, self.info.incarnation, event);
@@ -1086,11 +1089,6 @@ impl Render for TerminalView {
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
-                    .on_mouse_move(cx.listener(Self::on_mouse_move))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                    .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
-                    .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
                     .on_scroll(cx.listener(Self::on_scroll))
                     .on_action(cx.listener(Self::on_send_keystroke))
                     .on_action(cx.listener(Self::on_copy))

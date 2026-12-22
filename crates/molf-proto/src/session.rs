@@ -119,6 +119,12 @@ impl Scrollbar {
     pub fn at_bottom(&self) -> bool {
         self.offset + self.len >= self.total
     }
+
+    /// The absolute row the program's own screen begins at: every row above
+    /// it is history, which the program no longer has.
+    pub fn screen_top(&self) -> u64 {
+        self.total.saturating_sub(self.len)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

@@ -14,8 +14,7 @@ use std::{
     sync::{Condvar, Mutex},
 };
 
-pub use ghostty_vt::{KeyAction, MouseButton, mods};
-use ghostty_vt::{MouseAction, MouseEvent};
+pub use ghostty_vt::{KeyAction, MouseAction, MouseButton, MouseEvent, mods};
 
 /// A key press as the window saw it, in GPUI's vocabulary: `a`, `enter`,
 /// `f5`, `pageup`. Turning it into bytes is the engine's business, because
@@ -33,47 +32,6 @@ pub struct Key {
 impl Key {
     pub fn press(key: impl Into<String>, mods: u8) -> Self {
         Self { key: key.into(), mods, text: None, action: KeyAction::Press }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MouseKind {
-    Press,
-    Release,
-    Motion,
-}
-
-/// The mouse as the window saw it: where in pixels from the corner of the
-/// grid, and the size of the cells it drew — the engine reports in cells for
-/// most programs and in pixels for the few that ask. A wheel notch is a
-/// `Press` of a wheel button, and a drag is `Motion` with the button held.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Mouse {
-    pub kind: MouseKind,
-    pub button: MouseButton,
-    /// Bits of [`mods`].
-    pub mods: u8,
-    pub x: f32,
-    pub y: f32,
-    pub cell_width: f32,
-    pub cell_height: f32,
-}
-
-impl Mouse {
-    pub(crate) fn event(&self) -> MouseEvent {
-        MouseEvent {
-            action: match self.kind {
-                MouseKind::Press => MouseAction::Press,
-                MouseKind::Release => MouseAction::Release,
-                MouseKind::Motion => MouseAction::Motion,
-            },
-            button: self.button,
-            mods: self.mods,
-            x: self.x,
-            y: self.y,
-            cell_width: self.cell_width,
-            cell_height: self.cell_height,
-        }
     }
 }
 

@@ -64,18 +64,16 @@ pub enum MouseButton {
     WheelRight,
 }
 
-/// Position in pixels from the grid's top-left corner, plus the cell size the
-/// window drew with: SGR-pixel reporting needs the former, every other format
-/// the latter.
+/// `col` and `row` are cells from the top left corner of the screen, with the
+/// fraction of the cell: the engine alone knows which pixels, if any, the
+/// program hears of.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MouseEvent {
     pub action: MouseAction,
     pub button: MouseButton,
     pub mods: u8,
-    pub x: f32,
-    pub y: f32,
-    pub cell_width: f32,
-    pub cell_height: f32,
+    pub col: f32,
+    pub row: f32,
 }
 
 type KeyEncoder = *mut c_void;
@@ -104,7 +102,6 @@ const MOUSE_BUTTON_SEVEN: c_int = 7;
 
 // GhosttyMouseEncoderOption
 const MOUSE_OPT_SIZE: c_int = 3;
-const MOUSE_OPT_ANY_BUTTON_PRESSED: c_int = 4;
 const MOUSE_OPT_TRACK_LAST_CELL: c_int = 5;
 
 // GhosttyFocusEvent
@@ -359,17 +356,22 @@ impl Term {
     pub fn encode_mouse(&mut self, event: &MouseEvent) -> Vec<u8> {
         let encoders = &self.encoders;
         let (cols, rows) = self.size();
-        // The encoder takes whole-pixel cells, as Ghostty's own grid has, but
-        // the window's cell is the font's advance, 7.8 px for Lilex at 13.
-        // Truncated, the error adds up along the row — three columns by the
-        // 27th — so the position is rescaled into a grid of whole cells
-        // instead: the cell under the pointer stays the one it is drawn on.
-        let (x, cell_width) = whole_cells(event.x, event.cell_width);
-        let (y, cell_height) = whole_cells(event.y, event.cell_height);
+        // In pixels of the cell the program was told of (`CSI 16 t`, the
+        // pty's own size): one that takes the mouse in pixels (mode 1016)
+        // divides by it. A place off the screen is the nearest one on it, so
+        // the encoder never meets one it would drop.
+        let cell = self.cell_pixels().unwrap_or_default();
+        let (cell_width, cell_height) = (u32::from(cell.width), u32::from(cell.height));
+        let (screen_width, screen_height) = (u32::from(cols) * cell_width, u32::from(rows) * cell_height);
+        let pixel = |at: f32, cell: u32, screen: u32| ((at * cell as f32) as u32).min(screen.saturating_sub(1)) as f32;
+        let position = MousePosition {
+            x: pixel(event.col, cell_width, screen_width),
+            y: pixel(event.row, cell_height, screen_height),
+        };
         let size = MouseEncoderSize {
             size: std::mem::size_of::<MouseEncoderSize>(),
-            screen_width: cols as u32 * cell_width,
-            screen_height: rows as u32 * cell_height,
+            screen_width,
+            screen_height,
             cell_width,
             cell_height,
             padding_top: 0,
@@ -392,10 +394,6 @@ impl Term {
             MouseButton::WheelLeft => Some(MOUSE_BUTTON_SIX),
             MouseButton::WheelRight => Some(MOUSE_BUTTON_SEVEN),
         };
-        // A drag that leaves the grid is still reported while a button is
-        // held; the event itself says whether one is.
-        let pressed = button.is_some() && event.action != MouseAction::Release;
-
         unsafe {
             ghostty_mouse_encoder_set_from_terminal(encoders.mouse, self.raw);
             ghostty_mouse_encoder_set(
@@ -403,18 +401,13 @@ impl Term {
                 MOUSE_OPT_SIZE,
                 &size as *const MouseEncoderSize as *const c_void,
             );
-            ghostty_mouse_encoder_set(
-                encoders.mouse,
-                MOUSE_OPT_ANY_BUTTON_PRESSED,
-                &pressed as *const bool as *const c_void,
-            );
             ghostty_mouse_event_set_action(encoders.mouse_event, action);
             match button {
                 Some(button) => ghostty_mouse_event_set_button(encoders.mouse_event, button),
                 None => ghostty_mouse_event_clear_button(encoders.mouse_event),
             };
             ghostty_mouse_event_set_mods(encoders.mouse_event, (event.mods & 0x0f) as u16);
-            ghostty_mouse_event_set_position(encoders.mouse_event, MousePosition { x, y });
+            ghostty_mouse_event_set_position(encoders.mouse_event, position);
             encode_with(|buf, cap, len| {
                 ghostty_mouse_encoder_encode(encoders.mouse, encoders.mouse_event, buf, cap, len)
             })
@@ -570,15 +563,6 @@ fn resolve(event: &KeyEvent) -> Resolved {
     let consumed = if mods & shift != 0 && text.chars().ne(std::iter::once(unshifted)) { shift } else { 0 };
 
     Resolved { key, unshifted: unshifted as u32, mods, consumed, text: Some(text) }
-}
-
-/// A pixel coordinate and a fractional cell size, restated in a grid whose
-/// cell is the nearest whole pixel: the column is the same, and a pixel report
-/// is off by less than a pixel per cell.
-fn whole_cells(at: f32, cell: f32) -> (f32, u32) {
-    let cell = cell.max(1.0);
-    let whole = cell.round();
-    (at * whole / cell, whole as u32)
 }
 
 fn single_lowercase(c: char) -> Option<char> {
@@ -783,7 +767,6 @@ pub(crate) mod layout {
             ("GhosttyMouseButton", "SIX", MOUSE_BUTTON_SIX),
             ("GhosttyMouseButton", "SEVEN", MOUSE_BUTTON_SEVEN),
             ("GhosttyMouseEncoderOption", "SIZE", MOUSE_OPT_SIZE),
-            ("GhosttyMouseEncoderOption", "ANY_BUTTON_PRESSED", MOUSE_OPT_ANY_BUTTON_PRESSED),
             ("GhosttyMouseEncoderOption", "TRACK_LAST_CELL", MOUSE_OPT_TRACK_LAST_CELL),
             ("GhosttyFocusEvent", "GAINED", FOCUS_GAINED),
             ("GhosttyFocusEvent", "LOST", FOCUS_LOST),

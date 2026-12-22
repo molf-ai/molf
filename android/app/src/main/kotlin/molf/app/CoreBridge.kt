@@ -442,9 +442,9 @@ class CoreBridge(
 
         // On the caller's thread, not the pty's queue: the answer is where
         // to draw this frame, and the call only sends.
-        override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? {
+        override fun scroll(rows: Float, col: Float, down: Float): ScrollPosition? {
             val t = shown() ?: return null
-            return core.scroll(t.host, t.session, rows, col.toUShort(), row.toUShort())
+            return core.scroll(t.host, t.session, rows, col, down)
         }
 
         override fun settle(): ScrollPosition? {
@@ -454,9 +454,9 @@ class CoreBridge(
 
         // On the caller's thread too, as the swipe that is its wheel: the
         // answer says whether the keyboard comes up for this tap.
-        override fun tap(col: Int, row: Int): Boolean {
+        override fun tap(col: Float, down: Float): Boolean {
             val t = shown() ?: return false
-            return core.tap(t.host, t.session, col.toUShort(), row.toUShort())
+            return core.tap(t.host, t.session, col, down)
         }
 
         override fun linkAt(col: Float, row: ULong): String? {

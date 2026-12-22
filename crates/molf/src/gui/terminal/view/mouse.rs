@@ -23,6 +23,17 @@ pub(super) fn take_whole(debt: &mut f32, travel: f32) -> i32 {
     whole as i32
 }
 
+/// Whose a press is. Decided as the button goes down and kept until it is let
+/// go, whatever the pointer, the modifiers or the program do in between: the
+/// moves and the release belong to whoever had the press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Press {
+    Program,
+    Selection,
+    /// It opened a link or a picture, and there is no more to it.
+    Opened,
+}
+
 impl TerminalView {
     // ------------------------------------------------------------ the mouse
 
@@ -30,26 +41,25 @@ impl TerminalView {
         self.replica.screen.cols.max(self.grid.0)
     }
 
-    /// The cell under a window position, in rows of the picture as it is
-    /// drawn: from `at.top`, shifted up by the part of it scrolled past.
-    pub(super) fn cell(&self, mut position: gpui_kit::Point<Pixels>) -> Cell {
-        let rows = self.replica.screen.rows.len() as u16;
-        let geometry = self.geometry.get();
-        position.y += geometry.line_height * self.at.fraction;
-        geometry.cell_at(position, self.cols(), rows.max(1))
-    }
-
-    pub(super) fn position(&self, position: gpui_kit::Point<Pixels>) -> Pos {
-        let cell = self.cell(position);
-        Pos { row: self.at.top + cell.row as u64, col: cell.col }
-    }
-
-    /// The cell under a window position and the half of it the pointer is
-    /// over: what a selection needs to end at the nearest edge.
+    /// The cell of the picture under a window position — the nearest one, for
+    /// a position outside it — and the half of it the pointer is over: what
+    /// a selection needs to end at the nearest edge.
     pub(super) fn pointer(&self, position: gpui_kit::Point<Pixels>) -> (Pos, Side) {
-        let cell = self.cell(position);
-        let at = Pos { row: self.at.top + cell.row as u64, col: cell.col };
-        (at, self.geometry.get().side_at(position, cell))
+        let (x, down) = self.geometry.get().cells(position);
+        let col = (x as u16).min(self.cols().saturating_sub(1));
+        // Kept to the panel before the part of a row scrolled past is added:
+        // the row at the bottom edge may be one more than the screen has.
+        let last = self.replica.screen.rows.len().max(1) as f32 - 0.001;
+        let row = (down.clamp(0.0, last) + self.at.fraction) as u64;
+        let side = if x - f32::from(col) >= 0.5 { Side::Right } else { Side::Left };
+        (Pos { row: self.at.top + row, col }, side)
+    }
+
+    /// Where on the program's own screen a window position is, in cells;
+    /// above it, in negative rows, is the history.
+    fn on_program(&self, position: gpui_kit::Point<Pixels>) -> (f32, f32) {
+        let (col, down) = self.geometry.get().cells(position);
+        (col, self.at.program_row(self.replica.screen.scrollback, down))
     }
 
     pub(super) fn row_at(&self, pos: Pos) -> Option<&Line> {
@@ -57,7 +67,7 @@ impl TerminalView {
     }
 
     pub(super) fn link_at(&self, position: gpui_kit::Point<Pixels>, cx: &App) -> Option<(u64, Link)> {
-        let at = self.position(position);
+        let (at, _) = self.pointer(position);
         let here = molf_platform::system::hostname();
         let link = links::link_at(self.row_at(at)?, at.col, here)?;
         self.opens_here(&link.url, cx).then_some((at.row, link))
@@ -79,10 +89,8 @@ impl TerminalView {
         }
         // From the top of the first row drawn, which is the part of it
         // scrolled past above the panel.
-        let at = (
-            f32::from(position.x - geometry.origin.x),
-            f32::from(position.y - geometry.origin.y) + cell.1 * self.at.fraction,
-        );
+        let (col, down) = geometry.cells(position);
+        let at = (col * cell.0, (down + self.at.fraction) * cell.1);
         // Among what the frame draws (`painted`): a picture the daemon has
         // no more, or one not yet said to be on its way, is not there to
         // hide the one under it.
@@ -110,13 +118,19 @@ impl TerminalView {
             || crate::gui::shell::shell(cx).read(cx).machine_of(self.host).hostname == molf_platform::system::hostname()
     }
 
-    /// Whether this click belongs to the program: it asked for the mouse, and
-    /// the person is not holding shift to keep it.
-    pub(super) fn for_program(&self, shift: bool) -> bool {
+    /// Whether the mouse here is the program's: it asked for it, and the
+    /// person is not holding shift to keep it.
+    fn for_program(&self, shift: bool) -> bool {
         self.replica.screen.mouse && !shift && self.running()
     }
 
-    pub(super) fn report_mouse(
+    /// [`for_program`](Self::for_program), over a row the program has: one
+    /// of the history is the person's to select.
+    fn over_program(&self, position: gpui_kit::Point<Pixels>, shift: bool) -> bool {
+        self.for_program(shift) && self.on_program(position).1 >= 0.0
+    }
+
+    fn report_mouse(
         &self,
         kind: MouseKind,
         button: WireButton,
@@ -124,20 +138,8 @@ impl TerminalView {
         position: gpui_kit::Point<Pixels>,
         cx: &App,
     ) {
-        let geometry = self.geometry.get();
-        let (x, y) = geometry.local(position);
-        self.send(
-            InputEvent::Mouse(MouseInput {
-                kind,
-                button,
-                mods: keys::modifiers(modifiers),
-                x,
-                y,
-                cell_width: f32::from(geometry.cell_width),
-                cell_height: f32::from(geometry.line_height),
-            }),
-            cx,
-        );
+        let (col, row) = self.on_program(position);
+        self.send(InputEvent::Mouse(MouseInput { kind, button, mods: keys::modifiers(modifiers), col, row }), cx);
     }
 
     pub(super) fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -148,13 +150,12 @@ impl TerminalView {
         // the mouse for the whole session, and a link that only opens with
         // shift held as well is a link nobody finds. Only what `links`
         // allows is a link at all; anywhere else the click is the program's.
-        // A press begins a click of its own: the release of one that opened
-        // something may never have come here — a picture's viewer lies over
-        // the terminal by then.
-        self.press_opened = false;
+        // A press begins a click of its own, also when the release of the
+        // last one never came here.
+        self.held.retain(|(held, _)| *held != event.button);
         if event.button == MouseButton::Left && event.modifiers.secondary(cx) {
             if let Some((_, link)) = self.link_at(event.position, cx) {
-                self.press_opened = true;
+                self.held.push((event.button, Press::Opened));
                 cx.open_url(&link.url);
                 return;
             }
@@ -162,7 +163,7 @@ impl TerminalView {
             // link wins: it is the smaller of the two, and was put there on
             // purpose.
             if let Some(placement) = self.picture_at(event.position, cx) {
-                self.press_opened = true;
+                self.held.push((event.button, Press::Opened));
                 // Nothing here hears the pointer or the modifier while the
                 // viewer is open: what they marked would stay marked.
                 self.hovered_link = None;
@@ -173,7 +174,8 @@ impl TerminalView {
                 return;
             }
         }
-        if self.for_program(event.modifiers.shift) {
+        if self.over_program(event.position, event.modifiers.shift) {
+            self.held.push((event.button, Press::Program));
             return self.report_mouse(MouseKind::Press, button, &event.modifiers, event.position, cx);
         }
         match event.button {
@@ -194,7 +196,7 @@ impl TerminalView {
                     };
                     self.selection = Some(Selection::start(at, side, granularity, row.as_deref(), cols));
                 }
-                self.selecting = true;
+                self.held.push((event.button, Press::Selection));
                 cx.notify();
             }
             MouseButton::Middle => {
@@ -209,26 +211,49 @@ impl TerminalView {
         }
     }
 
-    pub(super) fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.for_program(event.modifiers.shift) {
-            // The link under the modifier is shown while the program has the
-            // mouse too: a click there opens it rather than reaching the
-            // program.
-            self.hover(event.position, event.modifiers.secondary(cx), cx);
-            let button = event.pressed_button.and_then(wire_button).unwrap_or(WireButton::None);
-            return self.report_mouse(MouseKind::Motion, button, &event.modifiers, event.position, cx);
-        }
-        if self.selecting && event.pressed_button == Some(MouseButton::Left) {
-            let (at, side) = self.pointer(event.position);
-            let cols = self.cols();
-            let row = self.row_at(at).cloned();
-            if let Some(selection) = self.selection.as_mut() {
-                selection.extend(at, side, row.as_deref(), cols);
+    /// The pointer moved, wherever in the window it is: news for a press
+    /// that began here.
+    pub(in crate::gui::terminal) fn on_drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(pressed) = event.pressed_button else {
+            // Let go where this window did not hear it.
+            for (button, press) in std::mem::take(&mut self.held) {
+                self.let_go(button, press, &event.modifiers, event.position, cx);
             }
-            cx.notify();
+            return;
+        };
+        match self.held.iter().find(|(button, _)| *button == pressed) {
+            Some((_, Press::Program)) => {
+                if let Some(button) = wire_button(pressed) {
+                    self.report_mouse(MouseKind::Motion, button, &event.modifiers, event.position, cx);
+                }
+            }
+            Some((_, Press::Selection)) => {
+                let (at, side) = self.pointer(event.position);
+                let cols = self.cols();
+                let row = self.row_at(at).cloned();
+                if let Some(selection) = self.selection.as_mut() {
+                    selection.extend(at, side, row.as_deref(), cols);
+                }
+                cx.notify();
+            }
+            Some((_, Press::Opened)) | None => {}
+        }
+    }
+
+    /// The pointer passes over the terminal. With a button down it is
+    /// somebody's drag: of a press here, which [`on_drag`](Self::on_drag)
+    /// follows, or of something from elsewhere, which is not the program's.
+    pub(in crate::gui::terminal) fn on_hover(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button.is_some() {
             return;
         }
+        // The link under the modifier is shown while the program has the
+        // mouse too: a click there opens it rather than reaching the
+        // program.
         self.hover(event.position, event.modifiers.secondary(cx), cx);
+        if self.over_program(event.position, event.modifiers.shift) {
+            self.report_mouse(MouseKind::Motion, WireButton::None, &event.modifiers, event.position, cx);
+        }
     }
 
     pub(super) fn hover(&mut self, position: gpui_kit::Point<Pixels>, modifier: bool, cx: &mut Context<Self>) {
@@ -252,24 +277,40 @@ impl TerminalView {
         self.hover(position, event.modifiers.secondary(cx), cx);
     }
 
-    pub(super) fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.button == MouseButton::Left && std::mem::take(&mut self.press_opened) {
-            return;
+    /// A button let go, wherever in the window: of a press that began here,
+    /// or nothing to this terminal.
+    pub(in crate::gui::terminal) fn on_mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if let Some(at) = self.held.iter().position(|(button, _)| *button == event.button) {
+            let (button, press) = self.held.remove(at);
+            self.let_go(button, press, &event.modifiers, event.position, cx);
         }
-        if self.for_program(event.modifiers.shift) {
-            let Some(button) = wire_button(event.button) else { return };
-            return self.report_mouse(MouseKind::Release, button, &event.modifiers, event.position, cx);
-        }
-        if self.selecting {
-            self.selecting = false;
-            if self.selection.as_ref().is_some_and(Selection::is_empty) {
-                self.selection = None;
+    }
+
+    fn let_go(
+        &mut self,
+        button: MouseButton,
+        press: Press,
+        modifiers: &gpui_kit::Modifiers,
+        position: gpui_kit::Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        match press {
+            Press::Program => {
+                if let Some(button) = wire_button(button) {
+                    self.report_mouse(MouseKind::Release, button, modifiers, position, cx);
+                }
             }
-            self.primary_from_selection(cx);
-            if self.look.copy_on_select {
-                self.copy_selection(cx);
+            Press::Selection => {
+                if self.selection.as_ref().is_some_and(Selection::is_empty) {
+                    self.selection = None;
+                }
+                self.primary_from_selection(cx);
+                if self.look.copy_on_select {
+                    self.copy_selection(cx);
+                }
+                cx.notify();
             }
-            cx.notify();
+            Press::Opened => {}
         }
     }
 

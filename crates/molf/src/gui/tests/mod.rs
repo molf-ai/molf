@@ -11,6 +11,7 @@ mod layout;
 mod link;
 mod list;
 mod marks;
+mod mouse;
 mod pairing;
 mod pictures;
 mod problems;

@@ -344,6 +344,12 @@ class TerminalView(context: Context) : View(context) {
         inputMethods().showSoftInput(this, 0)
     }
 
+    /// Down, whoever is typed into. Not Compose's controller: it drops the
+    /// request while a view of its own right, as this one, has the focus.
+    fun hideKeyboard() {
+        inputMethods().hideSoftInputFromWindow(windowToken, 0)
+    }
+
     private fun inputMethods() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
 
     /// The daemon's picture, whole. The accessibility description is the

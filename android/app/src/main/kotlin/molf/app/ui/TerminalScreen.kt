@@ -267,7 +267,7 @@ fun TerminalScreen(
                     KeyRole.CTRL -> sticky.intValue = sticky.intValue xor 2
                     KeyRole.ALT -> sticky.intValue = sticky.intValue xor 4
                     KeyRole.SHIFT -> sticky.intValue = sticky.intValue xor 1
-                    KeyRole.KEYBOARD -> if (keyboardShown) softKeyboard?.hide() else showKeyboard()
+                    KeyRole.KEYBOARD -> if (keyboardShown) terminal?.hideKeyboard() else showKeyboard()
                     KeyRole.ENGINE, KeyRole.TEXT -> {
                         terminal?.endSelection()
                         val mods = sticky.intValue

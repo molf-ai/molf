@@ -99,10 +99,10 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     // As the dump writes `<`.
     emulator.wait_for_text("^[[&lt;64;")?;
     // A tap is its click: the left button, button 0, pressed and
-    // let go. The keyboard comes from its key in the rows.
+    // let go. The keyboard, up since the first tap, stays as it was.
     emulator.tap_tag("terminal")?;
     emulator.wait_for_text("^[[&lt;0;")?;
-    emulator.tap_tag("key-KEYBOARD")?;
+    emulator.wait_for_keyboard(true)?;
     emulator.tap_text("CTRL")?;
     emulator.type_text("c")?;
     // The desk types over its own connection: before `^C` is through, the
@@ -113,7 +113,6 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
 
     // The text line: one paste, then Enter. The keyboard is open before the
     // switch, stays open through it, and types into the line at once.
-    emulator.wait_for_keyboard(true)?;
     emulator.tap_tag("text-line-key")?;
     emulator.keyboard_stays()?;
     emulator.wait_for_tag("text-line")?;
@@ -144,6 +143,12 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.type_text("echo keys-again")?;
     emulator.key(66)?;
     emulator.wait_for_text("keys-again")?;
+
+    // The keyboard's key hides and brings it for the terminal too.
+    emulator.tap_tag("key-KEYBOARD")?;
+    emulator.wait_for_keyboard(false)?;
+    emulator.tap_tag("key-KEYBOARD")?;
+    emulator.wait_for_keyboard(true)?;
 
     // The shell ends on CTRL+d: the daemon drops the session and
     // the phone is back on the list, with no row for it.

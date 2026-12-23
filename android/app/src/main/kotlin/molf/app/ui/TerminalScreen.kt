@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -135,14 +136,35 @@ fun TerminalScreen(
     val alt = sticky.intValue and 4 != 0
     var terminal by remember { mutableStateOf<TerminalView?>(null) }
     val keyboardShown = WindowInsets.isImeVisible
-    // The keyboard's target is the terminal unless the text line is open.
-    // Taken once when that changes, never on a frame: a frame comes with
-    // every screen, and a running agent sends them without pause, so a
-    // terminal that took focus on each one took the keyboard away from the
-    // text line as it was being typed in.
+    val lineFocus = remember { FocusRequester() }
+    val softKeyboard = LocalSoftwareKeyboardController.current
+    // The keyboard types into the text line while it is open and into the
+    // terminal otherwise; whatever brings it up asks here.
+    val showKeyboard by rememberUpdatedState<() -> Unit> {
+        if (textLine) {
+            lineFocus.requestFocus()
+            softKeyboard?.show()
+        } else {
+            terminal?.showKeyboard()
+        }
+    }
+    // Focus is taken once when that changes, never on a frame: a frame
+    // comes with every screen, and a running agent sends them without
+    // pause, so a terminal that took focus on each one took the keyboard
+    // away from the text line as it was being typed in. The line, opened,
+    // is typed in at once.
     LaunchedEffect(terminal, textLine) {
         val view = terminal ?: return@LaunchedEffect
-        if (!textLine) view.post { view.takeFocus() }
+        if (textLine) showKeyboard() else view.post { view.takeFocus() }
+    }
+    // An open keyboard stays open through the switch: the terminal takes it
+    // while the line is still there, because a focused field that goes away
+    // takes the keyboard with it.
+    val switchTextLine = {
+        if (textLine) {
+            if (keyboardShown) terminal?.showKeyboard() else terminal?.takeFocus()
+        }
+        onTextLine(!textLine)
     }
     Column(Modifier.fillMaxSize().imePadding().testTag("terminal-screen")) {
         TopBar {
@@ -185,6 +207,7 @@ fun TerminalScreen(
                             override fun onScroll(rows: Float, col: Float, down: Float) = actions.scroll(rows, col, down)
                             override fun onSettle() = actions.settle()
                             override fun onTap(col: Float, down: Float) = actions.tap(col, down)
+                            override fun onKeyboard() = showKeyboard()
                             override fun linkAt(col: Float, row: ULong) = actions.linkAt(col, row)
                             override fun pictureAt(col: Float, row: ULong, down: Float) = actions.pictureAt(col, row, down)
                             override fun onViewPicture(image: ULong) = actions.viewPicture(image)
@@ -217,6 +240,7 @@ fun TerminalScreen(
         if (textLine) {
             TextLine(
                 line = line,
+                focus = lineFocus,
                 onSend = {
                     if (line.text.isNotEmpty()) {
                         terminal?.endSelection()
@@ -243,13 +267,7 @@ fun TerminalScreen(
                     KeyRole.CTRL -> sticky.intValue = sticky.intValue xor 2
                     KeyRole.ALT -> sticky.intValue = sticky.intValue xor 4
                     KeyRole.SHIFT -> sticky.intValue = sticky.intValue xor 1
-                    KeyRole.KEYBOARD -> when {
-                        keyboardShown -> terminal?.hideKeyboard()
-                        // The keyboard the key brings is the terminal's;
-                        // the text line had its own.
-                        textLine -> onTextLine(false)
-                        else -> terminal?.showKeyboard()
-                    }
+                    KeyRole.KEYBOARD -> if (keyboardShown) softKeyboard?.hide() else showKeyboard()
                     KeyRole.ENGINE, KeyRole.TEXT -> {
                         terminal?.endSelection()
                         val mods = sticky.intValue
@@ -258,8 +276,8 @@ fun TerminalScreen(
                     }
                 }
             },
-            onTextLine = { onTextLine(!textLine) },
-            onSwipeRows = { onTextLine(!textLine) },
+            onTextLine = switchTextLine,
+            onSwipeRows = switchTextLine,
         )
     }
 }
@@ -267,14 +285,7 @@ fun TerminalScreen(
 /// The thin line with autocorrect and the keyboard's own voice; Enter
 /// sends it as one paste.
 @Composable
-private fun TextLine(line: TextFieldState, onSend: () -> Unit) {
-    // Opened means typed in: the field takes the keyboard at once.
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        keyboard?.show()
-    }
+private fun TextLine(line: TextFieldState, focus: FocusRequester, onSend: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().height(44.dp).background(Ayu.bg).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

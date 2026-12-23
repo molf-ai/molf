@@ -921,6 +921,27 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/terminal-text-line.png")
     }
 
+    /// The text line's key moves the typing there and back, and a tap on
+    /// the terminal does not take it from an open line.
+    @Test
+    fun terminalTextLineSwitches() {
+        var textLine by androidx.compose.runtime.mutableStateOf(false)
+        var root: android.view.View? = null
+        compose.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = noActions, onBack = {}, textLine = textLine, onTextLine = { textLine = it }) }
+        }
+        compose.onNodeWithTag("text-line-key").performClick()
+        compose.onNodeWithTag("text-line").assertIsFocused()
+        compose.onNodeWithTag("terminal").performTouchInput { click(Offset(40f, 40f)) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("text-line").assertIsFocused()
+        compose.onNodeWithTag("text-line-key").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("text-line").assertDoesNotExist()
+        assertTrue(root?.findFocus() is molf.app.ui.TerminalView)
+    }
+
     @Test
     fun pair() {
         compose.setContent { MolfTheme { PairScreen(pairing = false, error = null, onBack = {}, onLink = {}, camera = false) } }

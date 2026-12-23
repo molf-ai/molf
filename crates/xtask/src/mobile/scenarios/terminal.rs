@@ -111,17 +111,42 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     desk.type_line(&term, "printf '\\033[?1000l'; echo after-cat-v")?;
     emulator.wait_for_text("after-cat-v")?;
 
-    // The text line: one paste, then Enter.
+    // The text line: one paste, then Enter. The keyboard is open before the
+    // switch, stays open through it, and types into the line at once.
+    emulator.wait_for_keyboard(true)?;
     emulator.tap_tag("text-line-key")?;
+    emulator.keyboard_stays()?;
     emulator.wait_for_tag("text-line")?;
-    emulator.tap_tag("text-line")?;
     emulator.type_text("echo from-the-line")?;
     emulator.key(66)?;
     emulator.wait_for_text("from-the-line")?;
 
+    // A tap on the terminal and the keyboard's key leave the line the one
+    // typed into.
+    emulator.tap_tag("key-KEYBOARD")?;
+    emulator.wait_for_keyboard(false)?;
+    emulator.tap_tag("terminal")?;
+    emulator.wait_for_keyboard(true)?;
+    emulator.tap_tag("key-KEYBOARD")?;
+    emulator.wait_for_keyboard(false)?;
+    emulator.tap_tag("key-KEYBOARD")?;
+    emulator.wait_for_keyboard(true)?;
+    emulator.type_text("echo line-again")?;
+    emulator.key(66)?;
+    emulator.wait_for_text("line-again")?;
+
+    // And back, the keyboard still open: the keys are the terminal's.
+    emulator.tap_tag("text-line-key")?;
+    emulator.keyboard_stays()?;
+    if emulator.has_tag("text-line")? {
+        return Err("the text line is still there after its key".into());
+    }
+    emulator.type_text("echo keys-again")?;
+    emulator.key(66)?;
+    emulator.wait_for_text("keys-again")?;
+
     // The shell ends on CTRL+d: the daemon drops the session and
     // the phone is back on the list, with no row for it.
-    emulator.tap_tag("terminal")?;
     emulator.tap_text("CTRL")?;
     emulator.type_text("d")?;
     desk.wait_for_sessions("the shell gone", |list| list.is_empty())?;

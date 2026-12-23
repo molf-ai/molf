@@ -72,6 +72,8 @@ class TerminalView(context: Context) : View(context) {
         /// top one, fractions included; `true` when it was the program's click (it has the mouse), which leaves
         /// the keyboard as it was.
         fun onTap(col: Float, down: Float): Boolean
+        /// A tap that was nobody's: it asks for the keyboard.
+        fun onKeyboard()
         /// The address of the link at `col` cells — fractional — on the
         /// absolute row `row`, if the phone may open it.
         fun linkAt(col: Float, row: ULong): String?
@@ -280,7 +282,7 @@ class TerminalView(context: Context) : View(context) {
             // a button — and the keyboard is the rows' key there.
             // A tap is a finger that did not move: a swipe never gets here.
             if (host?.onTap(e.x / cellWidth, e.y / cellHeight) == true) return true
-            showKeyboard()
+            host?.onKeyboard()
             return true
         }
 
@@ -340,10 +342,6 @@ class TerminalView(context: Context) : View(context) {
     fun showKeyboard() {
         takeFocus()
         inputMethods().showSoftInput(this, 0)
-    }
-
-    fun hideKeyboard() {
-        inputMethods().hideSoftInputFromWindow(windowToken, 0)
     }
 
     private fun inputMethods() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager

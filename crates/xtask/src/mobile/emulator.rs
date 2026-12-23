@@ -556,6 +556,34 @@ impl Emulator {
         self.adb(&["shell", "input", "keyevent", &code.to_string()])
     }
 
+    /// Whether the system shows its on-screen keyboard now.
+    fn keyboard_shown(&self) -> Result<bool, String> {
+        Ok(self.adb_output(&["shell", "dumpsys", "input_method"])?.contains("mInputShown=true"))
+    }
+
+    pub fn wait_for_keyboard(&self, shown: bool) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if self.keyboard_shown()? == shown {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(format!("the keyboard is not {}", if shown { "up" } else { "down" }))
+    }
+
+    /// The keyboard is up now and does not go down in the next second and a
+    /// half, not even to come back.
+    pub fn keyboard_stays(&self) -> Result<(), String> {
+        let until = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < until {
+            if !self.keyboard_shown()? {
+                return Err("the keyboard went down".into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn rotate(&self, landscape: bool) -> Result<(), String> {
         self.adb(&["shell", "settings", "put", "system", "accelerometer_rotation", "0"])?;
         self.adb(&["shell", "settings", "put", "system", "user_rotation", if landscape { "1" } else { "0" }])

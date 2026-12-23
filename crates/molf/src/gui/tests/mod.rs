@@ -7,6 +7,7 @@ mod attention;
 mod fake_daemon;
 mod files;
 mod hosts;
+mod keys;
 mod layout;
 mod link;
 mod list;

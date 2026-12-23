@@ -162,6 +162,9 @@ pub struct TerminalView {
     flash: bool,
     /// Whether this terminal has the keyboard, as its focus events said.
     has_focus: bool,
+    /// A key went down here since the keyboard came: what repeats is that
+    /// press, and not one made before, in another terminal.
+    pressed: bool,
     /// Focus in and out of this terminal, in the window it is drawn in now;
     /// a tab carried to another window subscribes there anew.
     focus_events: Option<(gpui_kit::AnyWindowHandle, [Subscription; 2])>,
@@ -195,6 +198,9 @@ pub struct TerminalView {
     /// Mouse events sent to the program.
     #[cfg(test)]
     pub(crate) mice: RefCell<Vec<MouseInput>>,
+    /// What became of keys sent to the program.
+    #[cfg(test)]
+    pub(crate) keys: RefCell<Vec<KeyAction>>,
 }
 
 impl gpui_kit::EventEmitter<TerminalEvent> for TerminalView {}
@@ -267,6 +273,7 @@ impl TerminalView {
             spoken: Rc::new([]),
             flash: false,
             has_focus: false,
+            pressed: false,
             focus_events: None,
             marked: None,
             connected: true,
@@ -281,6 +288,8 @@ impl TerminalView {
             pasted: RefCell::default(),
             #[cfg(test)]
             mice: RefCell::default(),
+            #[cfg(test)]
+            keys: RefCell::default(),
         }
     }
 
@@ -307,6 +316,8 @@ impl TerminalView {
             // Another process: what was selected and searched belonged to the
             // old one's rows.
             self.selection = None;
+            // As did a key still held.
+            self.pressed = false;
             self.attached = false;
             // Whatever was refused was refused of another connection or showing.
             self.refused_at = None;
@@ -750,6 +761,10 @@ impl TerminalView {
         if let InputEvent::Mouse(mouse) = &event {
             self.mice.borrow_mut().push(*mouse);
         }
+        #[cfg(test)]
+        if let InputEvent::Key(key) = &event {
+            self.keys.borrow_mut().push(key.action);
+        }
         if self.takes_input() {
             self.client.input(self.session, self.info.incarnation, event);
         }
@@ -766,6 +781,16 @@ impl TerminalView {
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         // While the IME is composing, keys are the IME's.
         if self.marked.is_some() || !self.takes_input() {
+            return;
+        }
+        // A press is its terminal's to the end: the ctrl-d that ended one
+        // shell goes on repeating in the tab that came forward, and held a
+        // moment too long would end every session in turn. Stopped here, or
+        // the character would come in through the input handler.
+        if !event.is_held {
+            self.pressed = true;
+        } else if !self.pressed {
+            cx.stop_propagation();
             return;
         }
         // A character the layout made with ctrl+alt — AltGr — or a dead
@@ -816,6 +841,7 @@ impl TerminalView {
             return false;
         }
         self.has_focus = focused;
+        self.pressed = false;
         self.send(InputEvent::Focus { focused }, cx);
         true
     }

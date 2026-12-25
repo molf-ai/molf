@@ -19,7 +19,7 @@ use std::{
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    dialog::DialogButtonProps,
+    dialog::DialogFooter,
     h_flex,
     input::{Input, InputEvent as FieldEvent, InputState},
 };
@@ -916,26 +916,48 @@ impl TerminalView {
         if self.look.confirm_multiline_paste && lines > 1 {
             let (client, session, incarnation) = (self.client.clone(), self.session, self.info.incarnation);
             let view = cx.entity().downgrade();
+            // The Kit gives a new dialog's focus to its first button, which
+            // is Cancel; here Enter pastes.
+            let focus = cx.focus_handle();
+            let ok = focus.clone();
+            let paste = Rc::new(move |cx: &mut App| {
+                client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
+                if let Some(view) = view.upgrade() {
+                    #[cfg(test)]
+                    view.read(cx).pasted.borrow_mut().push(text.clone());
+                    view.update(cx, |_, cx| cx.emit(TerminalEvent::Typed));
+                }
+            });
             window.open_alert_dialog(cx, move |alert, _, _| {
-                let (text, view, client) = (text.clone(), view.clone(), client.clone());
+                let (on_enter, on_click) = (paste.clone(), paste.clone());
                 alert
-                    .confirm()
                     .title(SharedString::from(t!("paste-confirm-title")))
                     .description(SharedString::from(t!("paste-confirm-body", lines = lines)))
-                    .button_props(
-                        DialogButtonProps::default()
-                            .show_cancel(true)
-                            .ok_text(t!("paste-confirm-ok"))
-                            .cancel_text(t!("dialog-cancel")),
+                    .footer(
+                        DialogFooter::new()
+                            .child(
+                                Button::new("paste-cancel")
+                                    .label(t!("dialog-cancel"))
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            )
+                            .child(
+                                Button::new("paste-confirm")
+                                    .label(t!("paste-confirm-ok"))
+                                    .primary()
+                                    .track_focus(&ok)
+                                    .on_click(move |_, window, cx| {
+                                        window.close_dialog(cx);
+                                        on_click(cx);
+                                    }),
+                            ),
                     )
+                    // Enter before the button is drawn.
                     .on_ok(move |_, _, cx| {
-                        client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
-                        if let Some(view) = view.upgrade() {
-                            view.update(cx, |_, cx| cx.emit(TerminalEvent::Typed));
-                        }
+                        on_enter(cx);
                         true
                     })
             });
+            focus.focus(window, cx);
             return;
         }
         self.send(InputEvent::Paste { data: text.into_bytes() }, cx);

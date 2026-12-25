@@ -200,3 +200,35 @@ fn a_file_that_did_not_arrive_is_sent_again_on_retry(cx: &mut TestAppContext) {
     assert_eq!(pasted(cx, session), ["/r/files/shot.png "]);
     assert!(!has(cx, window, "activity"), "the entry went with the retry");
 }
+
+/// Several lines are asked about first, and Enter answers yes: whoever
+/// pasted them meant to. Escape and Cancel paste nothing.
+#[gpui_kit::test]
+fn enter_pastes_the_lines_asked_about(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let session = SessionId::new(0, 1);
+    cx.write_to_clipboard(ClipboardItem::new_string("echo a\necho b\n".into()));
+    let ask = |cx: &mut TestAppContext| {
+        cx.simulate_keystrokes(window, "ctrl-shift-v");
+        assert!(has(cx, window, "paste-confirm"), "the question");
+    };
+
+    ask(cx);
+    cx.simulate_keystrokes(window, "escape");
+    assert!(!dialog_open(cx, window));
+    ask(cx);
+    press(cx, window, "paste-cancel");
+    assert!(!dialog_open(cx, window));
+    assert_eq!(pasted(cx, session), Vec::<String>::new());
+
+    ask(cx);
+    // A button acts on the release of the key.
+    cx.simulate_keystrokes(window, "enter");
+    let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+    act(cx, window, |window, cx| {
+        window.dispatch_event(gpui_kit::KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    assert!(!dialog_open(cx, window));
+    assert_eq!(pasted(cx, session), ["echo a\necho b\n"], "once");
+    assert!(terminal_focused(window, 1, cx), "back to the terminal");
+}
